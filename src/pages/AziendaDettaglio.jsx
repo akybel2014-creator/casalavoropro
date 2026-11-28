@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, MapPin, Star, ShieldCheck, Phone, Globe, FileText, Building2, Siren, PhoneCall, CalendarCheck, Moon, Camera, MessageSquareHeart, Megaphone, Mail, MessageCircle, ExternalLink } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { supabase, normalizeAziendaFlags } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/pages/Aziende";
 import { Stars } from "@/components/StarRating";
@@ -34,84 +33,31 @@ export default function AziendaDettaglio() {
     useEffect(() => {
         let active = true;
 
-        const load = async () => {
-            // 1. Prova prima da Supabase
-            try {
-                const { data: supaAzienda, error: supaErr } = await supabase
-                    .from("aziende")
-                    .select("*")
-                    .eq("id", id)
-                    .maybeSingle();
-
-                if (!supaErr && supaAzienda && active) {
-                    const parsed = parseAziendaDescrizione(supaAzienda.descrizione);
-                    const flags = normalizeAziendaFlags(supaAzienda);
+        api.get(`/aziende/${id}`)
+            .then(({ data }) => {
+                if (active && data) {
+                    const parsed = parseAziendaDescrizione(data.descrizione);
                     setA({
-                        id: supaAzienda.id,
-                        owner_id: supaAzienda.owner_id || null,
-                        ...flags,
-                        nome: supaAzienda.nome,
-                        categorie: Array.isArray(supaAzienda.categorie) ? supaAzienda.categorie : [],
-                        zone: Array.isArray(supaAzienda.zone) ? supaAzienda.zone : [],
+                        ...data,
                         descrizione: parsed.descrizione,
-                        piva: supaAzienda.piva || "",
-                        telefono: supaAzienda.telefono || "",
-                        tipo_telefono: supaAzienda.tipo_telefono || parsed.tipo_telefono || "",
-                        email: supaAzienda.email || "",
-                        indirizzo: supaAzienda.indirizzo || "",
-                        sito: supaAzienda.sito || parsed.sito || "",
-                        whatsapp: supaAzienda.whatsapp || parsed.whatsapp || "",
-                        logo: supaAzienda.logo_url || supaAzienda.logo || null,
-                        foto: Array.isArray(supaAzienda.foto) ? supaAzienda.foto : [],
-                        emergenze: Boolean(supaAzienda.emergenze),
-                        emergenze_weekend: Boolean(supaAzienda.emergenze_weekend),
-                        emergenze_notturno: Boolean(supaAzienda.emergenze_notturno),
-                        emergenze_telefono: supaAzienda.emergenze_telefono || "",
-                        rating: Number(supaAzienda.rating) || 0,
-                        recensioni: Number(supaAzienda.recensioni_count ?? supaAzienda.recensioni ?? 0),
-                        created_at: supaAzienda.created_at,
+                        tipo_telefono: data.tipo_telefono || parsed.tipo_telefono || "",
+                        sito: data.sito || parsed.sito || "",
+                        whatsapp: data.whatsapp || parsed.whatsapp || "",
+                        logo: data.logo || data.logo_url || null,
+                        categorie: Array.isArray(data.categorie) ? data.categorie : [],
+                        zone: Array.isArray(data.zone) ? data.zone : [],
+                        foto: Array.isArray(data.foto) ? data.foto : [],
                     });
                     setError("");
-                    return;
                 }
-            } catch {
-                /* fallback */
-            }
+            })
+            .catch((e) => {
+                if (active) setError(formatApiError(e));
+            });
 
-            // 2. Fallback su API locale
-            api.get(`/aziende/${id}`)
-                .then(({ data }) => {
-                    if (active && data) {
-                        setA(data);
-                        setError("");
-                    }
-                })
-                .catch((e) => {
-                    if (active) setError(formatApiError(e));
-                });
-        };
-
-        load();
-
-        const loadRecensioni = async () => {
-            try {
-                const { data: supaRevs, error: revErr } = await supabase
-                    .from("recensioni")
-                    .select("*")
-                    .eq("azienda_id", id)
-                    .order("created_at", { ascending: false });
-                if (!revErr && Array.isArray(supaRevs) && supaRevs.length > 0) {
-                    if (active) setRecensioni(supaRevs);
-                    return;
-                }
-            } catch {
-                /* fallback su API */
-            }
-            api.get(`/aziende/${id}/recensioni`)
-                .then(({ data }) => { if (active) setRecensioni(Array.isArray(data) ? data : []); })
-                .catch(() => {});
-        };
-        loadRecensioni();
+        api.get(`/aziende/${id}/recensioni`)
+            .then(({ data }) => { if (active) setRecensioni(Array.isArray(data) ? data : []); })
+            .catch(() => {});
 
         api.get(`/aziende/${id}/offerte-lavoro`)
             .then(({ data }) => { if (active) setOfferte(Array.isArray(data) ? data : []); })

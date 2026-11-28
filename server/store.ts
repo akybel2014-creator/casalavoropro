@@ -2,8 +2,9 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
+import { serverEnv } from "./env.ts";
 
-export const JWT_SECRET = process.env.JWT_SECRET || "casalavoropro-dev-secret-key-2026";
+export const JWT_SECRET = serverEnv.jwtSecret;
 export const FOUNDER_LIMIT = 50;
 export const PRO_UPSELL =
   "Funzione riservata al piano PRO. Attiva CasaLavoroPRO con 14 giorni di prova gratuita per sbloccare cantieri, annunci e offerte di lavoro.";
@@ -65,9 +66,10 @@ export interface UserDoc {
   password_hash: string;
   extra_passwords?: string[];
   name: string;
-  role: "privato" | "azienda";
+  role: "privato" | "azienda" | "admin";
   suspended?: boolean;
   telefono?: string;
+  avatar_url?: string | null;
   created_at: string;
 }
 
@@ -337,6 +339,7 @@ export const db = {
   files: new Map<string, StoredFile>(),
   password_reset_tokens: [] as Array<{ token: string; email: string; used: boolean; expires_at: number }>,
   payment_transactions: [] as PaymentTxDoc[],
+  site_visits: 0,
 };
 
 export function cleanUser(u: UserDoc) {
@@ -465,7 +468,7 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   next();
 }
 
-export function requireRoles(...roles: Array<"privato" | "azienda">) {
+export function requireRoles(...roles: Array<"privato" | "azienda" | "admin">) {
   return (req: AuthedRequest, res: Response, next: NextFunction) => {
     const u = getUserFromRequest(req);
     if (!u) {

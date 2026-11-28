@@ -14,11 +14,6 @@ import {
     CheckCircle2,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import {
-    supabase,
-    isSupabaseConfiguredNow,
-    ensureSupabaseConfig,
-} from "@/lib/supabaseClient";
 import { useAuth } from "@/context/AuthContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -31,7 +26,7 @@ const COPY = {
         eyebrow: "Noleggio Attrezzi",
         icon: Truck,
         title: "Macchinari e attrezzature a noleggio",
-        text: "Catalogo in tempo reale sincronizzato con Supabase: attrezzature professionali verificate, noleggio a giornata e tariffe trasparenti.",
+        text: "Catalogo aggiornato su PostgreSQL: attrezzature professionali verificate, noleggio a giornata e tariffe trasparenti.",
         empty: "Nessun attrezzo disponibile con i filtri selezionati.",
     },
     usato: {
@@ -79,6 +74,8 @@ function CardSkeleton() {
     );
 }
 
+const PAGE_SIZE = 24;
+
 export default function Annunci({ tipo = "noleggio" }) {
     const [params, setParams] = useSearchParams();
     const { user } = useAuth();
@@ -90,14 +87,21 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [categoria, setCategoria] = useState(params.get("categoria") || "Tutti");
     const [min, setMin] = useState(params.get("min") || "");
     const [max, setMax] = useState(params.get("max") || "");
+    const [debouncedFilters, setDebouncedFilters] = useState({
+        q: params.get("q") || "",
+        comune: params.get("comune") || params.get("zona") || "",
+        min: params.get("min") || "",
+        max: params.get("max") || "",
+    });
 
     const [items, setItems] = useState([]);
+    const [page, setPage] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [rawCount, setRawCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
-    const [authKeyError, setAuthKeyError] = useState(null);
     const [savedIds, setSavedIds] = useState(new Set());
-    const [isLiveSupabase, setIsLiveSupabase] = useState(false);
 
 
 
@@ -135,107 +139,75 @@ export default function Annunci({ tipo = "noleggio" }) {
         }
     };
 
-    // Query in tempo reale da Supabase con gestione robusta degli errori di chiave API
-    const fetchSupabaseItems = useCallback(async () => {
-        setLoading(true);
+    // Debounce su input testuali/prezzo (350 ms) prima di interrogare il server
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedFilters({ q, comune, min, max });
+            setPage(0);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [q, comune, min, max]);
+
+    // Query paginata e filtrata lato server su Neon PostgreSQL
+    const fetchItems = useCallback(async (targetPage = 0, append = false) => {
+        if (append) setLoadingMore(true);
+        else setLoading(true);
         setError(null);
 
         try {
-            // Assicura che le credenziali siano sincronizzate
-            await ensureSupabaseConfig();
-            const configured = isSupabaseConfiguredNow();
-            setIsLiveSupabase(configured);
+            const query = new URLSearchParams();
+            query.set("tipo", tipo);
+            query.set("limit", String(PAGE_SIZE));
+            query.set("offset", String(targetPage * PAGE_SIZE));
+            query.set("paginated", "1");
+            if (debouncedFilters.q.trim()) query.set("q", debouncedFilters.q.trim());
+            if (debouncedFilters.comune.trim()) query.set("zona", debouncedFilters.comune.trim());
+            if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
+            if (debouncedFilters.min) query.set("prezzo_min", debouncedFilters.min);
+            if (debouncedFilters.max) query.set("prezzo_max", debouncedFilters.max);
 
-            if (configured) {
-                // Interroga la tabella marketplace su Supabase
-                const { data, error: supaErr } = await supabase
-                    .from("marketplace")
-                    .select("*")
-                    .order("created_at", { ascending: false });
+            const { data } = await api.get(`/annunci?${query.toString()}`);
+            const listaSicura = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+            const nextHasMore = Array.isArray(data) ? false : Boolean(data?.has_more);
+            const available = listaSicura.filter((r) => r && r.disponibile !== false && r.attivo !== false);
 
-                if (supaErr) {
-                    const errMsg = (supaErr.message || "").toLowerCase();
-                    const hintMsg = (supaErr.hint || "").toLowerCase();
-                    const isKeyError =
-                        errMsg.includes("invalid api key") ||
-                        errMsg.includes("jwt") ||
-                        supaErr.code === "PGRST301" ||
-                        hintMsg.includes("api key");
-
-                    if (isKeyError) {
-                        console.warn("[CasaLavoroPRO] Errore Supabase Invalid API Key. Caricamento catalogo di riserva:", supaErr);
-                        setAuthKeyError(
-                            "La chiave API Supabase inserita non è valida o appartiene a un altro progetto. Attivo catalogo di riserva."
-                        );
-                        setIsLiveSupabase(false);
-                        // Fallback trasparente per non mostrare una pagina bianca o rotta
-                        const query = new URLSearchParams({ tipo });
-                        const { data: fallbackRows } = await api.get(`/annunci?${query.toString()}`);
-                        const listaSicura = Array.isArray(fallbackRows) ? fallbackRows : [];
-                        setRawCount(listaSicura.length);
-                        setItems(listaSicura);
-                        return;
-                    }
-                    throw supaErr;
-                }
-
-                setAuthKeyError(null);
-                const listaSicura = Array.isArray(data) ? data : [];
-                setRawCount(listaSicura.length);
-
-                // Mostra tutti i record che non sono esplicitamente impostati su disponibile = false
-                const available = listaSicura.filter((r) => r && r.disponibile !== false);
-                setItems(available);
-            } else {
-                setAuthKeyError(null);
-                // Fallback ad API locale/mock quando le variabili d'ambiente non sono ancora passate
-                const query = new URLSearchParams({ tipo });
-                const { data } = await api.get(`/annunci?${query.toString()}`);
-                const listaSicura = Array.isArray(data) ? data : [];
-                setRawCount(listaSicura.length);
-                setItems(listaSicura);
-            }
+            setHasMore(nextHasMore);
+            setItems((prev) => {
+                const next = append ? [...prev, ...available] : available;
+                setRawCount(next.length);
+                return next;
+            });
         } catch (err) {
-            console.error("Errore fetch Supabase marketplace:", err);
-            // In caso di errore generico da Supabase, carica comunque il catalogo locale per non bloccare l'utente
-            try {
-                const query = new URLSearchParams({ tipo });
-                const { data: fb } = await api.get(`/annunci?${query.toString()}`);
-                const listaSicura = Array.isArray(fb) ? fb : [];
-                setItems(listaSicura);
-                setRawCount(listaSicura.length);
-            } catch {
+            if (!append) {
                 setItems([]);
                 setRawCount(0);
             }
-            setError(
-                err.message ||
-                "Impossibile collegarsi a Supabase. Visualizzazione catalogo di riserva attiva."
-            );
+            setHasMore(false);
+            setError(formatApiError(err));
         } finally {
             setLoading(false);
+            setLoadingMore(false);
         }
-    }, [tipo]);
+    }, [tipo, categoria, debouncedFilters]);
 
     useEffect(() => {
-        fetchSupabaseItems();
-    }, [fetchSupabaseItems]);
-
-    useEffect(() => {
-        const handleConfigEvent = () => {
-            fetchSupabaseItems();
-        };
-        window.addEventListener("supabase-configured", handleConfigEvent);
-        return () => window.removeEventListener("supabase-configured", handleConfigEvent);
-    }, [fetchSupabaseItems]);
+        setPage(0);
+        fetchItems(0, false);
+    }, [fetchItems]);
 
     // Sincronizza i parametri URL
     useEffect(() => {
-        setQ(params.get("q") || "");
-        setComune(params.get("comune") || params.get("zona") || "");
+        const nextQ = params.get("q") || "";
+        const nextComune = params.get("comune") || params.get("zona") || "";
+        const nextMin = params.get("min") || "";
+        const nextMax = params.get("max") || "";
+        setQ(nextQ);
+        setComune(nextComune);
         setCategoria(params.get("categoria") || "Tutti");
-        setMin(params.get("min") || "");
-        setMax(params.get("max") || "");
+        setMin(nextMin);
+        setMax(nextMax);
+        setDebouncedFilters({ q: nextQ, comune: nextComune, min: nextMin, max: nextMax });
+        setPage(0);
     }, [params]);
 
     // Categorie dinamiche
@@ -327,6 +299,8 @@ export default function Annunci({ tipo = "noleggio" }) {
 
     const applyFilters = (e) => {
         e?.preventDefault();
+        setDebouncedFilters({ q, comune, min, max });
+        setPage(0);
         const query = new URLSearchParams();
         if (q) query.set("q", q);
         if (comune) query.set("comune", comune);
@@ -338,6 +312,7 @@ export default function Annunci({ tipo = "noleggio" }) {
 
     const handleSelectCategory = (cat) => {
         setCategoria(cat);
+        setPage(0);
         const query = new URLSearchParams(params);
         if (cat === "Tutti" || !cat) {
             query.delete("categoria");
@@ -353,7 +328,15 @@ export default function Annunci({ tipo = "noleggio" }) {
         setCategoria("Tutti");
         setMin("");
         setMax("");
+        setDebouncedFilters({ q: "", comune: "", min: "", max: "" });
+        setPage(0);
         setParams(new URLSearchParams());
+    };
+
+    const loadMore = () => {
+        const nextPage = page + 1;
+        setPage(nextPage);
+        fetchItems(nextPage, true);
     };
 
 
@@ -504,10 +487,13 @@ export default function Annunci({ tipo = "noleggio" }) {
                             <Button
                                 type="button"
                                 variant="outline"
-                                onClick={fetchSupabaseItems}
+                                onClick={() => {
+                                    setPage(0);
+                                    fetchItems(0, false);
+                                }}
                                 disabled={loading}
                                 className="rounded-xl border-white/10 text-slate-300 hover:text-white hover:bg-white/5 gap-1.5"
-                                title="Aggiorna da Supabase"
+                                title="Aggiorna catalogo"
                             >
                                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                                 Ricarica
@@ -610,6 +596,27 @@ export default function Annunci({ tipo = "noleggio" }) {
                                             />
                                         ))}
                                     </div>
+                                    {hasMore && (
+                                        <div className="mt-8 flex justify-center">
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                onClick={loadMore}
+                                                disabled={loadingMore}
+                                                data-testid="annunci-load-more"
+                                                className="rounded-full border-white/20 text-white hover:bg-white/10 px-6"
+                                            >
+                                                {loadingMore ? (
+                                                    <>
+                                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                                        Caricamento…
+                                                    </>
+                                                ) : (
+                                                    "Carica altri annunci"
+                                                )}
+                                            </Button>
+                                        </div>
+                                    )}
                                 </>
                             );
                         }

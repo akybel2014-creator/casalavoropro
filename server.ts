@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { createServer as createViteServer } from "vite";
 import { seedDemoData } from "./server/store.ts";
 import { apiRouter } from "./server/routes.ts";
+import { serverEnv } from "./server/env.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,7 +22,7 @@ async function startServer() {
   // Mount API routes
   app.use("/api", apiRouter);
 
-  const isProd = process.env.NODE_ENV === "production";
+  const isProd = serverEnv.isProd;
 
   if (!isProd) {
     const vite = await createViteServer({
@@ -37,7 +38,7 @@ async function startServer() {
     });
   }
 
-  const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
+  const PORT = serverEnv.port;
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`CasaLavoroPRO server listening on http://0.0.0.0:${PORT}`);
   });

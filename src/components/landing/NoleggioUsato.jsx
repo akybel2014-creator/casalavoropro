@@ -4,7 +4,6 @@ import { motion } from "framer-motion";
 import { Recycle, ShieldCheck, Clock, Tag, ArrowRight, BadgeCheck, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
 
 const fade = {
@@ -57,59 +56,26 @@ export default function NoleggioUsato() {
 
     useEffect(() => {
         let alive = true;
-        const load = async () => {
-            if (isSupabaseConfigured) {
-                try {
-                    const { data: allItems } = await supabase
-                        .from("marketplace")
-                        .select("*")
-                        .eq("disponibile", true)
-                        .order("created_at", { ascending: false })
-                        .limit(8);
-
-                    const listaSicura = Array.isArray(allItems) ? allItems : [];
-                    if (listaSicura.length > 0 && alive) {
-                        const n = listaSicura.filter((item) => {
-                            if (!item) return false;
-                            const t = String(item.tipo || "").toLowerCase().trim();
-                            return t === "noleggio" || !t;
-                        });
-                        const u = listaSicura.filter((item) => {
-                            if (!item) return false;
-                            const t = String(item.tipo || "").toLowerCase().trim();
-                            return t === "vendita" || t === "usato" || t === "marketplace";
-                        });
-                        setNoleggio(n.slice(0, 4));
-                        setUsato(u.slice(0, 4));
-                        return;
-                    }
-                } catch {
-                    /* fallback api */
+        api.get("/annunci?tipo=noleggio&limit=4")
+            .then(({ data }) => {
+                if (alive) {
+                    setNoleggio(Array.isArray(data) ? data.slice(0, 4) : []);
                 }
-            }
-            api.get("/annunci?tipo=noleggio&limit=4")
-                .then(({ data }) => {
-                    if (alive) {
-                        const listaSicura = Array.isArray(data) ? data : [];
-                        setNoleggio(listaSicura);
-                    }
-                })
-                .catch(() => {
-                    if (alive) setNoleggio([]);
-                });
+            })
+            .catch(() => {
+                if (alive) setNoleggio([]);
+            });
 
-            api.get("/annunci?tipo=usato&limit=4")
-                .then(({ data }) => {
-                    if (alive) {
-                        const listaSicura = Array.isArray(data) ? data : [];
-                        setUsato(listaSicura);
-                    }
-                })
-                .catch(() => {
-                    if (alive) setUsato([]);
-                });
-        };
-        load();
+        api.get("/annunci?tipo=usato&limit=4")
+            .then(({ data }) => {
+                if (alive) {
+                    setUsato(Array.isArray(data) ? data.slice(0, 4) : []);
+                }
+            })
+            .catch(() => {
+                if (alive) setUsato([]);
+            });
+
         return () => { alive = false; };
     }, []);
 

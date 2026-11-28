@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Wrench, Flame, Zap, Hammer, Paintbrush, Trees, LayoutGrid, ArrowUpRight } from "lucide-react";
 import { api } from "@/lib/api";
-import { supabase } from "@/lib/supabaseClient";
 
 export const CATEGORIES = [
     { name: "Idraulica", icon: Wrench, id: "category-card-idraulica" },
@@ -88,37 +87,6 @@ export default function CategoryGrid() {
 
     const loadCounts = useCallback(async () => {
         try {
-            // 1. Prova prima da Supabase per reattività in tempo reale e supporto Cloudflare Pages
-            const { data: supaAziende, error: supaErr } = await supabase
-                .from("aziende")
-                .select("id, categorie");
-
-            if (!supaErr && Array.isArray(supaAziende) && supaAziende.length > 0) {
-                const lookup = {};
-                for (const cat of CATEGORIES) {
-                    lookup[norm(cat.name)] = 0;
-                }
-                for (const a of supaAziende) {
-                    const azCategories = Array.isArray(a.categorie) ? a.categorie : [];
-                    const matched = new Set();
-                    for (const rawCat of azCategories) {
-                        const n = norm(rawCat);
-                        const target = CATEGORY_MAP[n] || n;
-                        matched.add(target);
-                    }
-                    for (const target of matched) {
-                        lookup[target] = (lookup[target] || 0) + 1;
-                    }
-                }
-                setCounts(lookup);
-                return;
-            }
-        } catch {
-            /* fallback su api backend */
-        }
-
-        // 2. Fallback su API backend locale
-        try {
             const { data } = await api.get("/aziende/categorie-count");
             const lookup = {};
             for (const cat of CATEGORIES) {
@@ -127,7 +95,7 @@ export default function CategoryGrid() {
             Object.entries(data?.counts || {}).forEach(([k, v]) => {
                 const n = norm(k);
                 const target = CATEGORY_MAP[n] || n;
-                lookup[target] = (lookup[target] || 0) + v;
+                lookup[target] = (lookup[target] || 0) + Number(v || 0);
             });
             setCounts(lookup);
         } catch {
@@ -137,19 +105,6 @@ export default function CategoryGrid() {
 
     useEffect(() => {
         loadCounts();
-
-        // Supabase Realtime channel su public.aziende
-        let channel = null;
-        try {
-            channel = supabase
-                .channel("realtime-categorygrid")
-                .on("postgres_changes", { event: "*", schema: "public", table: "aziende" }, () => {
-                    loadCounts();
-                })
-                .subscribe();
-        } catch (err) {
-            console.warn("[CategoryGrid] Realtime non disponibile:", err);
-        }
 
         // Eventi locali finestra (stesso tab al submit registrazione azienda con reattività ottimistica immediata)
         const handleNewAziendaEvent = (e) => {
@@ -172,11 +127,8 @@ export default function CategoryGrid() {
             loadCounts();
         };
 
-        const onSimpleUpdate = () => loadCounts();
         window.addEventListener("azienda-registered", handleNewAziendaEvent);
         window.addEventListener("aziende-updated", handleNewAziendaEvent);
-        window.addEventListener("supabase-configured", onSimpleUpdate);
-        window.addEventListener("focus", onSimpleUpdate);
 
         // Canale broadcast cross-tab
         let bc = null;
@@ -192,11 +144,8 @@ export default function CategoryGrid() {
         } catch { /* ignora */ }
 
         return () => {
-            if (channel) supabase.removeChannel(channel);
             window.removeEventListener("azienda-registered", handleNewAziendaEvent);
             window.removeEventListener("aziende-updated", handleNewAziendaEvent);
-            window.removeEventListener("supabase-configured", onSimpleUpdate);
-            window.removeEventListener("focus", onSimpleUpdate);
             if (bc) bc.close();
         };
     }, [loadCounts]);

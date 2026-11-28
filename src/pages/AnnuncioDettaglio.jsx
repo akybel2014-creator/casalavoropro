@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, MapPin, Truck, Recycle, Tag, ShieldCheck, MessageSquare, Star, MessageSquareHeart, Phone, MessageCircle, ShieldAlert } from "lucide-react";
 import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
-import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { annuncioImg, prezzoLabel, ContattoAzienda, FILES_BASE, waLink } from "@/components/AnnuncioCard";
@@ -23,22 +22,6 @@ export default function AnnuncioDettaglio() {
         let alive = true;
         const load = async () => {
             try {
-                if (isSupabaseConfigured) {
-                    try {
-                        const { data: supaItem, error: supaErr } = await supabase
-                            .from("marketplace")
-                            .select("*")
-                            .eq("id", id)
-                            .maybeSingle();
-
-                        if (!supaErr && supaItem && alive) {
-                            setA(supaItem);
-                            return;
-                        }
-                    } catch {
-                        /* ignora e passa al fallback api */
-                    }
-                }
                 const { data } = await api.get(`/annunci/${id}`);
                 if (alive) setA(data);
             } catch (e) {

@@ -1,11 +1,13 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import { serverEnv } from "./env.ts";
 
 function getGeminiClient(): GoogleGenAI {
-  if (!process.env.GEMINI_API_KEY) {
+  const apiKey = serverEnv.geminiApiKey;
+  if (!apiKey) {
     throw new Error("Servizio AI non configurato: verifica la chiave API nel pannello Settings > Secrets.");
   }
   return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
+    apiKey,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",

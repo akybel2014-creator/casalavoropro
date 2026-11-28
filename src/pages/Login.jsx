@@ -7,8 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
-import { formatApiError } from "@/lib/api";
-import { supabase } from "@/lib/supabaseClient";
+import { api, formatApiError } from "@/lib/api";
 
 export default function Login() {
     const navigate = useNavigate();
@@ -43,10 +42,7 @@ export default function Login() {
             return;
         }
         try {
-            const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-                redirectTo: `${window.location.origin}/reset-password`,
-            });
-            if (resetErr) throw resetErr;
+            await api.post("/auth/forgot-password", { email: cleanEmail });
             setForgotSent(true);
         } catch (err) {
             toast.error(err?.message || formatApiError(err));

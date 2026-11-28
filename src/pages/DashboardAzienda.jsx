@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api, formatApiError } from "@/lib/api";
-import { supabase, normalizeAziendaFlags } from "@/lib/supabaseClient";
 import { useAuth } from "@/context/AuthContext";
 import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
 import LocationPicker from "@/components/LocationPicker";
@@ -130,30 +129,6 @@ export default function DashboardAzienda() {
 
         if (mRes.status === "fulfilled" && mRes.value?.data) {
             setMine(mRes.value.data);
-        } else if (user?.id) {
-            try {
-                const { data: azRow } = await supabase
-                    .from("aziende")
-                    .select("*")
-                    .eq("owner_id", user.id)
-                    .order("created_at", { ascending: false })
-                    .limit(1)
-                    .maybeSingle();
-                if (azRow) {
-                    setMine({
-                        ...azRow,
-                        ...normalizeAziendaFlags(azRow),
-                        logo: azRow.logo_url || null,
-                        foto: Array.isArray(azRow.foto) ? azRow.foto : [],
-                        categorie: Array.isArray(azRow.categorie) ? azRow.categorie : [],
-                        zone: Array.isArray(azRow.zone) ? azRow.zone : [],
-                    });
-                } else if (azienda) {
-                    setMine(azienda);
-                }
-            } catch {
-                if (azienda) setMine(azienda);
-            }
         } else if (azienda) {
             setMine(azienda);
         }
@@ -169,7 +144,7 @@ export default function DashboardAzienda() {
         } else {
             setUnreadChat({});
         }
-    }, [user?.id, azienda]);
+    }, [azienda]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -201,41 +176,12 @@ export default function DashboardAzienda() {
                 sito: mine.sito || "", piva: mine.piva || "",
                 categorie: mine.categorie || [], zone: mine.zone || [],
             };
-            try {
-                const { data } = await api.put("/aziende/mine", body);
-                setMine(data);
-            } catch {
-                if (mine?.id && !String(mine.id).startsWith("pending-")) {
-                    const { data: updated, error: sbErr } = await supabase
-                        .from("aziende")
-                        .update({
-                            nome: mine.nome,
-                            descrizione: mine.descrizione || null,
-                            telefono: mine.telefono || null,
-                            piva: mine.piva || null,
-                            categorie: mine.categorie || [],
-                            zone: mine.zone || [],
-                        })
-                        .eq("id", mine.id)
-                        .select()
-                        .maybeSingle();
-                    if (sbErr) throw sbErr;
-                    if (updated) {
-                        setMine((prev) => ({
-                            ...prev,
-                            ...updated,
-                            ...normalizeAziendaFlags(updated),
-                            logo: updated.logo_url || prev?.logo || null,
-                        }));
-                    }
-                } else {
-                    throw new Error("Impossibile aggiornare il profilo in questo momento.");
-                }
-            }
+            const { data } = await api.put("/aziende/mine", body);
+            setMine(data);
             toast.success("Profilo aggiornato!");
             refreshMe();
         } catch (err) {
-            toast.error(err?.message || formatApiError(err));
+            toast.error(formatApiError(err));
         } finally {
             setBusy(false);
         }

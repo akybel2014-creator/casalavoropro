@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import multer from "multer";
 import jwt from "jsonwebtoken";
 import QRCode from "qrcode";
@@ -35,14 +36,98 @@ import {
   type LeadDoc,
 } from "./store.ts";
 import { analyzeBollettaFiles, analyzeMacchinarioImage } from "./gemini.ts";
+import {
+  ALLOWED_IMPORT_TABLES,
+  ensureNeonSchema,
+  importRowsIntoNeon,
+  isAllowedImportTable,
+  isNeonConfigured,
+  mapAziendaRow,
+  mapMercatinoRow,
+  mapProfiloRow,
+  neonQuery,
+  normalizeImportRow,
+  parseImportPayload,
+  sanitizePgError,
+} from "./db.ts";
+import { getAdminImportKey, serverEnv } from "./env.ts";
 
 export const apiRouter = express.Router();
 
+const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
+  Idraulica: ["Idraulica", "Idraulico"],
+  Idraulico: ["Idraulico", "Idraulica"],
+  Termoidraulica: ["Termoidraulica", "Installazione Condizionatori"],
+  "Elettricità": ["Elettricità", "Elettricista"],
+  Edilizia: ["Edilizia", "Ristrutturazioni", "Ristrutturazione Casa", "Geometra"],
+  Imbiancatura: ["Imbiancatura", "Imbianchino"],
+  Imbianchino: ["Imbianchino", "Imbiancatura"],
+  Giardinaggio: ["Giardinaggio", "Giardiniere"],
+  Giardiniere: ["Giardiniere", "Giardinaggio"],
+  "Consulenti Luce e Gas": ["Consulenti Luce e Gas", "Broker"],
+};
+
+// Idra in memoria gli utenti/aziende autenticati presenti su Neon PostgreSQL
+apiRouter.use(async (req, _res, next) => {
+  if (!isNeonConfigured()) {
+    next();
+    return;
+  }
+  try {
+    let token = "";
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      token = authHeader.slice(7).trim();
+    } else if (req.cookies?.access_token) {
+      token = req.cookies.access_token;
+    } else if (typeof (req.query as any)?.token === "string") {
+      token = String((req.query as any).token).trim();
+    }
+    if (!token) {
+      next();
+      return;
+    }
+    const payload = jwt.verify(token, JWT_SECRET) as { sub: string; type?: string };
+    if (payload.type && payload.type !== "access") {
+      next();
+      return;
+    }
+    const existing = db.users.find((u) => u.id === payload.sub);
+    if (!existing) {
+      const { rows } = await neonQuery(
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
+         FROM profili WHERE id = $1 LIMIT 1`,
+        [payload.sub]
+      );
+      if (rows[0]) {
+        const mapped = mapProfiloRow(rows[0])!;
+        db.users.push({
+          ...mapped,
+          password_hash: rows[0].password_hash,
+        });
+      }
+    }
+    if (!db.aziende.some((a) => a.owner_id === payload.sub)) {
+      const { rows: azRows } = await neonQuery(
+        `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [payload.sub]
+      );
+      if (azRows[0]) {
+        db.aziende.push(mapAziendaRow(azRows[0], false));
+      }
+    }
+  } catch {
+    /* token assente o scaduto: gestito dai middleware successivi */
+  }
+  next();
+});
+
 apiRouter.get("/config/supabase", (_req, res) => {
-  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "https://jlrtbcqdqlajcyjjlnhk.supabase.co";
-  const anonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpscnRiY3FkcWxhamN5ampsbmhrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0NTAzNDYsImV4cCI6MjExMDAyNjM0Nn0.bPrG8NrlW9jbwed6HOWTUBkturWgXgzMiF4v_iub2Gg";
+  const url = serverEnv.supabaseUrl;
+  const anonKey = serverEnv.supabaseAnonKey;
   res.json({
     configured: Boolean(url && anonKey),
+    neonConfigured: isNeonConfigured(),
     url,
     anonKey,
   });
@@ -76,13 +161,108 @@ function storeUploadedFile(ownerId: string, prefix: string, buffer: Buffer, mime
   return { id, path, filename: filename || `foto.${ext}`, created_at };
 }
 
-// ---------- HEALTH & PUBLIC META ----------
+// ---------- HEALTH, STATS & PUBLIC META ----------
 
 apiRouter.get("/", (_req, res) => {
-  res.json({ message: "CasaLavoroPRO API" });
+  res.json({ message: "CasaLavoroPRO API", database: isNeonConfigured() ? "neon" : "memory" });
 });
 
-apiRouter.get("/founder-offer", (_req, res) => {
+apiRouter.get("/stats/hero", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const [avatarsRes, aggRes] = await Promise.all([
+        neonQuery(
+          `SELECT id, owner_id, nome, logo_url, foto, verified, verificata, is_claimed, is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
+           FROM aziende
+           ORDER BY COALESCE(is_verified, verificata, verified, false) DESC, created_at DESC
+           LIMIT 5`
+        ),
+        neonQuery(
+          `SELECT
+             COUNT(*)::int AS total_count,
+             COUNT(*) FILTER (WHERE COALESCE(is_verified, verificata, verified, false) = true)::int AS verified_count,
+             COALESCE(AVG(NULLIF(rating, 0)), 4.8)::float AS avg_rating,
+             COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
+           FROM aziende`
+        ),
+      ]);
+      const agg = aggRes.rows[0] || {};
+      const verifiedCount = Number(agg.verified_count || 0) > 0 ? Number(agg.verified_count) : Number(agg.total_count || 0);
+      res.json({
+        avatars: avatarsRes.rows.map((r) => mapAziendaRow(r, true)),
+        verified_count: verifiedCount,
+        total_count: Number(agg.total_count || 0),
+        avg_rating: Number(agg.avg_rating || 4.8),
+        total_recensioni: Number(agg.total_recensioni || 0),
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle statistiche homepage.") });
+      return;
+    }
+  }
+
+  const verif = db.aziende.filter((a) => a.verified !== false);
+  const rated = db.aziende.filter((a) => (a.rating || 0) > 0);
+  res.json({
+    avatars: (verif.length > 0 ? verif : db.aziende).slice(0, 5).map((a) => cleanAzienda(a, true)),
+    verified_count: verif.length > 0 ? verif.length : db.aziende.length,
+    total_count: db.aziende.length,
+    avg_rating: rated.length ? rated.reduce((s, a) => s + a.rating, 0) / rated.length : 4.8,
+    total_recensioni: db.aziende.reduce((s, a) => s + (a.recensioni || 0), 0),
+  });
+});
+
+apiRouter.get("/stats/visits", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT count FROM statistiche_sito WHERE id = 'homepage_visits' LIMIT 1`
+      );
+      res.json({ count: Number(rows[0]?.count ?? 0) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile leggere il contatore visite.") });
+      return;
+    }
+  }
+  res.json({ count: db.site_visits });
+});
+
+apiRouter.post("/stats/visits", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `INSERT INTO statistiche_sito (id, count, updated_at)
+         VALUES ('homepage_visits', 1, NOW())
+         ON CONFLICT (id) DO UPDATE
+           SET count = statistiche_sito.count + 1,
+               updated_at = NOW()
+         RETURNING count`
+      );
+      res.json({ count: Number(rows[0]?.count ?? 1) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile aggiornare il contatore visite.") });
+      return;
+    }
+  }
+  db.site_visits += 1;
+  res.json({ count: db.site_visits });
+});
+
+apiRouter.get("/founder-offer", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT COUNT(*)::int AS taken FROM aziende WHERE founder50 = true`);
+      const taken = Number(rows[0]?.taken ?? 0);
+      const remaining = Math.max(0, FOUNDER_LIMIT - taken);
+      res.json({ total: FOUNDER_LIMIT, taken, remaining, active: remaining > 0 });
+      return;
+    } catch {
+      /* fallback in-memory */
+    }
+  }
   const taken = db.aziende.filter((a) => a.founder50).length;
   const remaining = Math.max(0, FOUNDER_LIMIT - taken);
   res.json({ total: FOUNDER_LIMIT, taken, remaining, active: remaining > 0 });
@@ -90,7 +270,7 @@ apiRouter.get("/founder-offer", (_req, res) => {
 
 // ---------- AUTH ----------
 
-apiRouter.post("/auth/register", (req, res) => {
+apiRouter.post("/auth/register", async (req, res) => {
   const { name, email: rawEmail, password, ruolo = "privato", azienda: azIn } = req.body || {};
   const email = String(rawEmail || "").toLowerCase().trim();
   const cleanName = String(name || "").trim();
@@ -111,19 +291,106 @@ apiRouter.post("/auth/register", (req, res) => {
     res.status(400).json({ detail: "Ruolo non valido" });
     return;
   }
+
+  const userId = newId();
+  const pwHash = hashPassword(String(password));
+  const createdAt = nowIso();
+
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(`SELECT id FROM profili WHERE email = $1 LIMIT 1`, [email]);
+      if (existing.rows.length > 0) {
+        res.status(400).json({ detail: "Email già registrata" });
+        return;
+      }
+
+      await neonQuery(
+        `INSERT INTO profili (id, email, password_hash, name, role, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
+        [userId, email, pwHash, cleanName, ruolo, createdAt]
+      );
+
+      let aziendaOut: any = null;
+      if (ruolo === "azienda") {
+        const countRes = await neonQuery(`SELECT COUNT(*)::int AS taken FROM aziende WHERE founder50 = true`);
+        const founder = Number(countRes.rows[0]?.taken ?? 0) < FOUNDER_LIMIT;
+        const azId = newId();
+        const azNome = String(azIn?.nome || cleanName).trim();
+        const azCats = Array.isArray(azIn?.categorie) && azIn.categorie.length > 0 ? azIn.categorie : ["Altri Servizi"];
+        const azZone = Array.isArray(azIn?.zone) ? azIn.zone : [];
+        const azPiva = String(azIn?.piva || "").trim();
+        const azDesc = String(azIn?.descrizione || "").trim();
+        const plan = founder ? "pro" : "free";
+        const subStatus = founder ? "active" : "none";
+
+        const insertedAz = await neonQuery(
+          `INSERT INTO aziende (
+             id, owner_id, nome, categorie, zone, piva, descrizione, email,
+             verified, verificata, is_claimed, is_verified, is_premium, verification_status,
+             plan, piano, subscription_status, founder50, trial_used, created_at
+           ) VALUES (
+             $1, $2, $3, $4::text[], $5::text[], $6, $7, $8,
+             $9, $10, $11, $12, $13, $14,
+             $15, $16, $17, $18, $19, $20::timestamptz
+           ) RETURNING *`,
+          [
+            azId,
+            userId,
+            azNome,
+            azCats,
+            azZone,
+            azPiva,
+            azDesc,
+            email,
+            true,
+            true,
+            true,
+            true,
+            founder,
+            "verificata",
+            plan,
+            plan,
+            subStatus,
+            founder,
+            founder,
+            createdAt,
+          ]
+        );
+        aziendaOut = mapAziendaRow(insertedAz.rows[0], false);
+        db.aziende.push(aziendaOut);
+      }
+
+      const userDoc = {
+        id: userId,
+        email,
+        password_hash: pwHash,
+        name: cleanName,
+        role: ruolo as "privato" | "azienda",
+        created_at: createdAt,
+      };
+      db.users.push(userDoc);
+      const tokens = setAuthCookies(req, res, userId, email);
+      notify(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
+      res.json({ user: cleanUser(userDoc), azienda: aziendaOut, ...tokens });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante la registrazione su Neon.") });
+      return;
+    }
+  }
+
   if (db.users.some((u) => u.email === email)) {
-    res.status(400).json({ detail: "Email gia registrata" });
+    res.status(400).json({ detail: "Email già registrata" });
     return;
   }
 
-  const userId = newId();
   const userDoc = {
     id: userId,
     email,
-    password_hash: hashPassword(String(password)),
+    password_hash: pwHash,
     name: cleanName,
     role: ruolo as "privato" | "azienda",
-    created_at: nowIso(),
+    created_at: createdAt,
   };
   db.users.push(userDoc);
 
@@ -155,20 +422,65 @@ apiRouter.post("/auth/register", (req, res) => {
       emergenze_telefono: "",
       rating: 0.0,
       recensioni: 0,
-      created_at: nowIso(),
+      created_at: createdAt,
     };
     db.aziende.push(azDoc);
     aziendaOut = cleanAzienda(azDoc);
   }
 
   const tokens = setAuthCookies(req, res, userId, email);
-  notify(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account e attivo. Esplora la piattaforma e inizia subito.");
+  notify(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
   res.json({ user: cleanUser(userDoc), azienda: aziendaOut, ...tokens });
 });
 
-apiRouter.post("/auth/login", (req, res) => {
+apiRouter.post("/auth/login", async (req, res) => {
   const email = String(req.body?.email || "").toLowerCase().trim();
   const password = String(req.body?.password || "");
+
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
+         FROM profili WHERE email = $1 LIMIT 1`,
+        [email]
+      );
+      const row = rows[0];
+      if (!row || !verifyPassword(password, row.password_hash)) {
+        res.status(401).json({ detail: "Email o password non validi" });
+        return;
+      }
+      if (row.suspended) {
+        res.status(403).json({ detail: "Account sospeso. Contatta l'assistenza." });
+        return;
+      }
+
+      const cleanU = mapProfiloRow(row)!;
+      if (!db.users.some((u) => u.id === cleanU.id)) {
+        db.users.push({ ...cleanU, password_hash: row.password_hash });
+      }
+
+      let aziendaOut: any = null;
+      if (cleanU.role === "azienda") {
+        const azRes = await neonQuery(
+          `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          [cleanU.id]
+        );
+        if (azRes.rows[0]) {
+          aziendaOut = mapAziendaRow(azRes.rows[0], false);
+          if (!db.aziende.some((a) => a.id === aziendaOut.id)) {
+            db.aziende.push(aziendaOut);
+          }
+        }
+      }
+
+      const tokens = setAuthCookies(req, res, cleanU.id, cleanU.email);
+      res.json({ user: cleanU, azienda: aziendaOut, ...tokens });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'accesso.") });
+      return;
+    }
+  }
 
   const user = db.users.find((u) => u.email === email);
   const validPrimary = user ? verifyPassword(password, user.password_hash) : false;
@@ -194,12 +506,26 @@ apiRouter.post("/auth/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
-apiRouter.get("/auth/me", requireAuth, (req: AuthedRequest, res) => {
+apiRouter.get("/auth/me", requireAuth, async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const azRes = await neonQuery(
+        `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [req.user!.id]
+      );
+      if (azRes.rows[0]) {
+        res.json({ user: req.user, azienda: mapAziendaRow(azRes.rows[0], false) });
+        return;
+      }
+    } catch {
+      /* fallback in-memory */
+    }
+  }
   const az = aziendaForUser(req.user!.id);
   res.json({ user: req.user, azienda: az ? cleanAzienda(az) : null });
 });
 
-apiRouter.post("/auth/refresh", (req, res) => {
+apiRouter.post("/auth/refresh", async (req, res) => {
   const token = req.cookies?.refresh_token || req.body?.refresh_token;
   if (!token) {
     res.status(401).json({ detail: "Non autenticato" });
@@ -209,6 +535,20 @@ apiRouter.post("/auth/refresh", (req, res) => {
     const payload = jwt.verify(String(token), JWT_SECRET) as { sub: string; type?: string };
     if (payload.type !== "refresh") {
       res.status(401).json({ detail: "Token non valido" });
+      return;
+    }
+    if (isNeonConfigured()) {
+      const { rows } = await neonQuery(
+        `SELECT id, email, suspended FROM profili WHERE id = $1 LIMIT 1`,
+        [payload.sub]
+      );
+      const userRow = rows[0];
+      if (!userRow || userRow.suspended) {
+        res.status(401).json({ detail: "Utente non trovato" });
+        return;
+      }
+      const tokens = setAuthCookies(req, res, userRow.id, userRow.email);
+      res.json({ ok: true, ...tokens });
       return;
     }
     const user = db.users.find((u) => u.id === payload.sub);
@@ -223,30 +563,71 @@ apiRouter.post("/auth/refresh", (req, res) => {
   }
 });
 
-apiRouter.post("/auth/forgot-password", (req, res) => {
+apiRouter.post("/auth/forgot-password", async (req, res) => {
   const email = String(req.body?.email || "").toLowerCase().trim();
+  const token = cryptoRandomToken();
+  const expiresAt = Date.now() + 60 * 60 * 1000;
+
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT id FROM profili WHERE email = $1 LIMIT 1`, [email]);
+      if (rows[0]) {
+        await neonQuery(
+          `INSERT INTO password_reset_tokens (token, email, used, expires_at) VALUES ($1, $2, FALSE, $3)`,
+          [token, email, expiresAt]
+        );
+      }
+    } catch {
+      /* risposta neutra per privacy */
+    }
+    res.json({ ok: true });
+    return;
+  }
+
   const user = db.users.find((u) => u.email === email);
   if (user) {
-    const token = cryptoRandomToken();
     db.password_reset_tokens.push({
       token,
       email,
       used: false,
-      expires_at: Date.now() + 60 * 60 * 1000,
+      expires_at: expiresAt,
     });
   }
   res.json({ ok: true });
 });
 
-apiRouter.post("/auth/reset-password", (req, res) => {
+apiRouter.post("/auth/reset-password", async (req, res) => {
   const { token, password } = req.body || {};
+  if (!password || String(password).length < 8) {
+    res.status(400).json({ detail: "La password deve contenere almeno 8 caratteri" });
+    return;
+  }
+
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT token, email, used, expires_at FROM password_reset_tokens WHERE token = $1 LIMIT 1`,
+        [String(token || "")]
+      );
+      const rec = rows[0];
+      if (!rec || rec.used || Date.now() > Number(rec.expires_at)) {
+        res.status(400).json({ detail: "Token non valido o scaduto" });
+        return;
+      }
+      const newHash = hashPassword(String(password));
+      await neonQuery(`UPDATE profili SET password_hash = $1 WHERE email = $2`, [newHash, rec.email]);
+      await neonQuery(`UPDATE password_reset_tokens SET used = TRUE WHERE token = $1`, [rec.token]);
+      res.json({ ok: true });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento della password.") });
+      return;
+    }
+  }
+
   const rec = db.password_reset_tokens.find((r) => r.token === token && !r.used);
   if (!rec || Date.now() > rec.expires_at) {
     res.status(400).json({ detail: "Token non valido o scaduto" });
-    return;
-  }
-  if (!password || String(password).length < 8) {
-    res.status(400).json({ detail: "La password deve contenere almeno 8 caratteri" });
     return;
   }
   const user = db.users.find((u) => u.email === rec.email);
@@ -263,7 +644,30 @@ function cryptoRandomToken(): string {
 
 // ---------- AZIENDE & GALLERY ----------
 
-apiRouter.get("/aziende/categorie-count", (_req, res) => {
+apiRouter.get("/aziende/categorie-count", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const [catRes, totRes] = await Promise.all([
+        neonQuery(
+          `SELECT cat AS categoria, COUNT(*)::int AS totale
+           FROM aziende, LATERAL unnest(categorie) AS cat
+           WHERE cat IS NOT NULL AND cat <> ''
+           GROUP BY cat`
+        ),
+        neonQuery(`SELECT COUNT(*)::int AS totale FROM aziende`),
+      ]);
+      const counts: Record<string, number> = {};
+      for (const r of catRes.rows) {
+        counts[r.categoria] = Number(r.totale || 0);
+      }
+      res.json({ counts, totale: Number(totRes.rows[0]?.totale ?? 0) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel calcolo delle categorie.") });
+      return;
+    }
+  }
+
   const counts: Record<string, number> = {};
   for (const a of db.aziende) {
     for (const c of a.categorie || []) {
@@ -273,7 +677,22 @@ apiRouter.get("/aziende/categorie-count", (_req, res) => {
   res.json({ counts, totale: db.aziende.length });
 });
 
-apiRouter.get("/aziende/mine", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [req.user!.id]
+      );
+      if (rows[0]) {
+        res.json(mapAziendaRow(rows[0], false));
+        return;
+      }
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento del profilo azienda.") });
+      return;
+    }
+  }
   const az = aziendaForUser(req.user!.id);
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
@@ -282,13 +701,72 @@ apiRouter.get("/aziende/mine", requireRoles("azienda"), (req: AuthedRequest, res
   res.json(cleanAzienda(az));
 });
 
-apiRouter.put("/aziende/mine", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  const b = req.body || {};
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(
+        `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [req.user!.id]
+      );
+      if (!existing.rows[0]) {
+        res.status(404).json({ detail: "Profilo azienda non trovato" });
+        return;
+      }
+      const cur = existing.rows[0];
+      const nextLocation =
+        typeof b.lat === "number" && typeof b.lng === "number"
+          ? { type: "Point", coordinates: [b.lng, b.lat] }
+          : cur.location;
+
+      const updated = await neonQuery(
+        `UPDATE aziende SET
+           nome = $1,
+           categorie = $2::text[],
+           zone = $3::text[],
+           piva = $4,
+           descrizione = $5,
+           telefono = $6,
+           sito = $7,
+           emergenze = $8,
+           emergenze_weekend = $9,
+           emergenze_notturno = $10,
+           emergenze_telefono = $11,
+           location = $12::jsonb
+         WHERE id = $13
+         RETURNING *`,
+        [
+          b.nome !== undefined && b.nome !== null ? String(b.nome).trim() : cur.nome,
+          Array.isArray(b.categorie) ? b.categorie : cur.categorie || [],
+          Array.isArray(b.zone) ? b.zone : cur.zone || [],
+          b.piva !== undefined && b.piva !== null ? String(b.piva).trim() : cur.piva || "",
+          b.descrizione !== undefined && b.descrizione !== null ? String(b.descrizione) : cur.descrizione || "",
+          b.telefono !== undefined && b.telefono !== null ? String(b.telefono).trim() : cur.telefono || "",
+          b.sito !== undefined && b.sito !== null ? String(b.sito).trim() : cur.sito || "",
+          b.emergenze !== undefined && b.emergenze !== null ? Boolean(b.emergenze) : Boolean(cur.emergenze),
+          b.emergenze_weekend !== undefined && b.emergenze_weekend !== null ? Boolean(b.emergenze_weekend) : Boolean(cur.emergenze_weekend),
+          b.emergenze_notturno !== undefined && b.emergenze_notturno !== null ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
+          b.emergenze_telefono !== undefined && b.emergenze_telefono !== null ? String(b.emergenze_telefono).trim() : cur.emergenze_telefono || "",
+          nextLocation ? JSON.stringify(nextLocation) : null,
+          cur.id,
+        ]
+      );
+      const mapped = mapAziendaRow(updated.rows[0], false);
+      const idx = db.aziende.findIndex((a) => a.id === mapped.id);
+      if (idx >= 0) db.aziende[idx] = mapped;
+      res.json(mapped);
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento del profilo aziendale.") });
+      return;
+    }
+  }
+
   const az = aziendaForUser(req.user!.id);
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
   }
-  const b = req.body || {};
   const fields = [
     "nome",
     "categorie",
@@ -462,10 +940,10 @@ apiRouter.get("/files/*", (req, res) => {
   res.send(rec.data);
 });
 
-apiRouter.get("/aziende", (req, res) => {
+apiRouter.get("/aziende", async (req, res) => {
   const categoria = String(req.query.categoria || "").trim();
-  const zona = String(req.query.zona || "").trim().toLowerCase();
-  const q = String(req.query.q || "").trim().toLowerCase();
+  const zona = String(req.query.zona || "").trim();
+  const q = String(req.query.q || "").trim();
   const verificate = req.query.verificate === "true";
   const emergenze = req.query.emergenze === "true";
   const weekend = req.query.weekend === "true";
@@ -473,11 +951,104 @@ apiRouter.get("/aziende", (req, res) => {
   const lat = req.query.lat !== undefined && req.query.lat !== "" ? Number(req.query.lat) : null;
   const lng = req.query.lng !== undefined && req.query.lng !== "" ? Number(req.query.lng) : null;
   const radiusKm = req.query.radius_km ? Number(req.query.radius_km) : 25;
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+  const paginated = req.query.paginated === "1" || req.query.paginated === "true";
 
-  let list = db.aziende.filter((a) => {
-    if (categoria && !a.categorie.includes(categoria)) return false;
-    if (zona && !a.zone.some((z) => z.toLowerCase().includes(zona))) return false;
-    if (q && !a.nome.toLowerCase().includes(q) && !a.descrizione.toLowerCase().includes(q)) return false;
+  if (isNeonConfigured()) {
+    try {
+      const conditions: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+
+      if (categoria) {
+        const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
+        conditions.push(`categorie && $${pIdx++}::text[]`);
+        params.push(cats);
+      }
+      if (zona) {
+        conditions.push(
+          `(EXISTS (SELECT 1 FROM unnest(zone) AS z WHERE z ILIKE $${pIdx}) OR indirizzo ILIKE $${pIdx})`
+        );
+        params.push(`%${zona}%`);
+        pIdx++;
+      }
+      if (q) {
+        conditions.push(`(nome ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR indirizzo ILIKE $${pIdx})`);
+        params.push(`%${q}%`);
+        pIdx++;
+      }
+      if (verificate) {
+        conditions.push(`COALESCE(is_verified, verificata, verified, false) = true`);
+      }
+      if (emergenze) {
+        conditions.push(`emergenze = true`);
+      }
+      if (weekend) {
+        conditions.push(`emergenze_weekend = true`);
+      }
+      if (notturno) {
+        conditions.push(`emergenze_notturno = true`);
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const sql = `
+        SELECT
+          id, owner_id, nome, categorie, zone, descrizione, telefono, tipo_telefono,
+          email, indirizzo, sito, whatsapp, logo_url, foto, location, emergenze,
+          emergenze_weekend, emergenze_notturno, verified, verificata, is_claimed,
+          is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
+        FROM aziende
+        ${whereSql}
+        ORDER BY
+          COALESCE(is_verified, verificata, verified, false) DESC,
+          COALESCE(is_premium, piano = 'pro', plan = 'pro', false) DESC,
+          created_at DESC,
+          nome ASC
+        LIMIT $${pIdx++} OFFSET $${pIdx++}
+      `;
+      params.push(limit + 1, offset);
+
+      const { rows } = await neonQuery(sql, params);
+      const hasMore = rows.length > limit;
+      const sliced = rows.slice(0, limit).map((r) => mapAziendaRow(r, true));
+
+      const geoSearch = lat !== null && lng !== null && !Number.isNaN(lat) && !Number.isNaN(lng);
+      let finalItems = sliced;
+      if (geoSearch) {
+        finalItems = sliced
+          .map((item) => {
+            const coords = item.location?.coordinates;
+            if (!Array.isArray(coords) || coords.length !== 2) return null;
+            const dist = haversineKm(lat!, lng!, coords[1], coords[0]);
+            if (dist > radiusKm) return null;
+            return { ...item, distance_km: Math.round(dist * 10) / 10 };
+          })
+          .filter(Boolean)
+          .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
+      }
+
+      if (paginated) {
+        res.json({ items: finalItems, has_more: hasMore });
+      } else {
+        res.json(finalItems);
+      }
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile caricare l'elenco delle aziende da Neon.") });
+      return;
+    }
+  }
+
+  const zonaLow = zona.toLowerCase();
+  const qLow = q.toLowerCase();
+  const list = db.aziende.filter((a) => {
+    if (categoria) {
+      const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
+      if (!a.categorie.some((c) => cats.includes(c))) return false;
+    }
+    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow))) return false;
+    if (qLow && !a.nome.toLowerCase().includes(qLow) && !a.descrizione.toLowerCase().includes(qLow)) return false;
     if (verificate && !a.verified) return false;
     if (emergenze && !a.emergenze) return false;
     if (weekend && !a.emergenze_weekend) return false;
@@ -507,10 +1078,29 @@ apiRouter.get("/aziende", (req, res) => {
   if (geoSearch) {
     out.sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
   }
-  res.json(out);
+  const paged = out.slice(offset, offset + limit);
+  if (paginated) {
+    res.json({ items: paged, has_more: offset + limit < out.length });
+  } else {
+    res.json(paged);
+  }
 });
 
-apiRouter.get("/aziende/:azienda_id", (req, res) => {
+apiRouter.get("/aziende/:azienda_id", async (req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT * FROM aziende WHERE id = $1 LIMIT 1`, [req.params.azienda_id]);
+      if (!rows[0]) {
+        res.status(404).json({ detail: "Azienda non trovata" });
+        return;
+      }
+      res.json(mapAziendaRow(rows[0], true));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento del profilo azienda.") });
+      return;
+    }
+  }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
   if (!az) {
     res.status(404).json({ detail: "Azienda non trovata" });
@@ -519,7 +1109,21 @@ apiRouter.get("/aziende/:azienda_id", (req, res) => {
   res.json(cleanAzienda(az, true));
 });
 
-apiRouter.get("/aziende/:azienda_id/recensioni", (req, res) => {
+apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
+         FROM recensioni WHERE azienda_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        [req.params.azienda_id]
+      );
+      res.json(rows);
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle recensioni.") });
+      return;
+    }
+  }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
   if (!az) {
     res.status(404).json({ detail: "Azienda non trovata" });
@@ -531,7 +1135,21 @@ apiRouter.get("/aziende/:azienda_id/recensioni", (req, res) => {
   res.json(docs);
 });
 
-apiRouter.get("/aziende/:azienda_id/offerte-lavoro", (req, res) => {
+apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT id, titolo, descrizione, zona, tipo_contratto, retribuzione, contatto_email, contatto_telefono, in_evidenza, attivo, azienda_id, azienda_nome, azienda_verified, created_at
+         FROM offerte_lavoro WHERE azienda_id = $1 AND attivo = true ORDER BY created_at DESC LIMIT 50`,
+        [req.params.azienda_id]
+      );
+      res.json(rows);
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle offerte di lavoro.") });
+      return;
+    }
+  }
   const docs = db.offerte_lavoro
     .filter((o) => o.azienda_id === req.params.azienda_id && o.attivo)
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -952,11 +1570,39 @@ apiRouter.post("/notifiche/:id/letta", requireAuth, (req: AuthedRequest, res) =>
   res.json({ ok: true });
 });
 
-apiRouter.get("/preferiti/ids", requireRoles("privato"), (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti/ids", requireRoles("privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT azienda_id FROM preferiti WHERE user_id = $1`, [req.user!.id]);
+      res.json(rows.map((r) => r.azienda_id));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dei preferiti.") });
+      return;
+    }
+  }
   res.json(db.preferiti.filter((p) => p.user_id === req.user!.id).map((p) => p.azienda_id));
 });
 
-apiRouter.get("/preferiti", requireRoles("privato"), (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT a.*, p.created_at AS saved_at
+         FROM preferiti p
+         JOIN aziende a ON a.id = p.azienda_id
+         WHERE p.user_id = $1
+         ORDER BY p.created_at DESC
+         LIMIT 100`,
+        [req.user!.id]
+      );
+      res.json(rows.map((r) => ({ ...mapAziendaRow(r, true), saved_at: r.saved_at })));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle aziende preferite.") });
+      return;
+    }
+  }
   const prefs = db.preferiti.filter((p) => p.user_id === req.user!.id);
   const out = [];
   for (const p of prefs) {
@@ -966,7 +1612,25 @@ apiRouter.get("/preferiti", requireRoles("privato"), (req: AuthedRequest, res) =
   res.json(out);
 });
 
-apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), (req: AuthedRequest, res) => {
+apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const check = await neonQuery(`SELECT id FROM aziende WHERE id = $1 LIMIT 1`, [req.params.azienda_id]);
+      if (!check.rows[0]) {
+        res.status(404).json({ detail: "Azienda non trovata" });
+        return;
+      }
+      await neonQuery(
+        `INSERT INTO preferiti (user_id, azienda_id, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING`,
+        [req.user!.id, req.params.azienda_id]
+      );
+      res.json({ ok: true, saved: true });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio nei preferiti.") });
+      return;
+    }
+  }
   const az = db.aziende.find((x) => x.id === req.params.azienda_id);
   if (!az) {
     res.status(404).json({ detail: "Azienda non trovata" });
@@ -978,16 +1642,57 @@ apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), (req: AuthedReq
   res.json({ ok: true, saved: true });
 });
 
-apiRouter.delete("/preferiti/:azienda_id", requireRoles("privato"), (req: AuthedRequest, res) => {
+apiRouter.delete("/preferiti/:azienda_id", requireRoles("privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      await neonQuery(`DELETE FROM preferiti WHERE user_id = $1 AND azienda_id = $2`, [
+        req.user!.id,
+        req.params.azienda_id,
+      ]);
+      res.json({ ok: true, saved: false });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante la rimozione dai preferiti.") });
+      return;
+    }
+  }
   db.preferiti = db.preferiti.filter((p) => !(p.user_id === req.user!.id && p.azienda_id === req.params.azienda_id));
   res.json({ ok: true, saved: false });
 });
 
-apiRouter.get("/preferiti-annunci/ids", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti-annunci/ids", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id = $1`, [req.user!.id]);
+      res.json(rows.map((r) => r.annuncio_id));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dei preferiti.") });
+      return;
+    }
+  }
   res.json(db.preferiti_annunci.filter((p) => p.user_id === req.user!.id).map((p) => p.annuncio_id));
 });
 
-apiRouter.get("/preferiti-annunci", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti-annunci", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT m.*
+         FROM preferiti_annunci p
+         JOIN mercatino m ON m.id = p.annuncio_id
+         WHERE p.user_id = $1
+         ORDER BY p.created_at DESC
+         LIMIT 100`,
+        [req.user!.id]
+      );
+      res.json(rows.map((r) => mapMercatinoRow(r, true)));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento degli annunci preferiti.") });
+      return;
+    }
+  }
   const prefs = db.preferiti_annunci.filter((p) => p.user_id === req.user!.id);
   const out = [];
   for (const p of prefs) {
@@ -1000,7 +1705,25 @@ apiRouter.get("/preferiti-annunci", requireRoles("azienda"), (req: AuthedRequest
   res.json(out);
 });
 
-apiRouter.put("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.put("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const check = await neonQuery(`SELECT id FROM mercatino WHERE id = $1 LIMIT 1`, [req.params.annuncio_id]);
+      if (!check.rows[0]) {
+        res.status(404).json({ detail: "Annuncio non trovato" });
+        return;
+      }
+      await neonQuery(
+        `INSERT INTO preferiti_annunci (user_id, annuncio_id, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING`,
+        [req.user!.id, req.params.annuncio_id]
+      );
+      res.json({ ok: true, saved: true });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio nei preferiti.") });
+      return;
+    }
+  }
   const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
@@ -1012,7 +1735,20 @@ apiRouter.put("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), (req: 
   res.json({ ok: true, saved: true });
 });
 
-apiRouter.delete("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.delete("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      await neonQuery(`DELETE FROM preferiti_annunci WHERE user_id = $1 AND annuncio_id = $2`, [
+        req.user!.id,
+        req.params.annuncio_id,
+      ]);
+      res.json({ ok: true, saved: false });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante la rimozione dai preferiti.") });
+      return;
+    }
+  }
   db.preferiti_annunci = db.preferiti_annunci.filter(
     (p) => !(p.user_id === req.user!.id && p.annuncio_id === req.params.annuncio_id)
   );
@@ -1030,7 +1766,20 @@ apiRouter.get("/annunci/meta", (_req, res) => {
   });
 });
 
-apiRouter.get("/annunci/mine", requireRoles("azienda", "privato"), (req: AuthedRequest, res) => {
+apiRouter.get("/annunci/mine", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT * FROM mercatino WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 100`,
+        [req.user!.id]
+      );
+      res.json(rows.map((r) => mapMercatinoRow(r, false)));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dei tuoi annunci.") });
+      return;
+    }
+  }
   res.json(
     db.annunci
       .filter((a) => a.owner_id === req.user!.id)
@@ -1038,28 +1787,107 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato"), (req: AuthedR
   );
 });
 
-apiRouter.get("/annunci", (req, res) => {
+apiRouter.get("/annunci", async (req, res) => {
   const tipo = String(req.query.tipo || "").trim();
   const categoria = String(req.query.categoria || "").trim();
   const sottocategoria = String(req.query.sottocategoria || "").trim();
-  const zona = String(req.query.zona || "").trim().toLowerCase();
-  const q = String(req.query.q || "").trim().toLowerCase();
+  const zona = String(req.query.zona || req.query.comune || "").trim();
+  const q = String(req.query.q || "").trim();
   const prezzoMin = req.query.prezzo_min !== undefined && req.query.prezzo_min !== "" ? Number(req.query.prezzo_min) : null;
   const prezzoMax = req.query.prezzo_max !== undefined && req.query.prezzo_max !== "" ? Number(req.query.prezzo_max) : null;
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 60)));
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+  const paginated = req.query.paginated === "1" || req.query.paginated === "true";
 
-  const list = db.annunci
+  if (isNeonConfigured()) {
+    try {
+      const conditions: string[] = [
+        `COALESCE(disponibile, true) = true`,
+        `COALESCE(attivo, true) = true`,
+        `COALESCE(venduto, false) = false`,
+      ];
+      const params: any[] = [];
+      let pIdx = 1;
+
+      if (tipo === "usato" || tipo === "vendita" || tipo === "marketplace") {
+        conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+      } else if (tipo === "noleggio") {
+        conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
+      }
+      if (categoria && categoria !== "Tutti") {
+        conditions.push(`categoria ILIKE $${pIdx++}`);
+        params.push(`%${categoria}%`);
+      }
+      if (sottocategoria) {
+        conditions.push(`sottocategoria = $${pIdx++}`);
+        params.push(sottocategoria);
+      }
+      if (zona) {
+        conditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
+        params.push(`%${zona}%`);
+        pIdx++;
+      }
+      if (q) {
+        conditions.push(
+          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
+        );
+        params.push(`%${q}%`);
+        pIdx++;
+      }
+      if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
+        conditions.push(`prezzo >= $${pIdx++}`);
+        params.push(prezzoMin);
+      }
+      if (prezzoMax !== null && !Number.isNaN(prezzoMax)) {
+        conditions.push(`prezzo <= $${pIdx++}`);
+        params.push(prezzoMax);
+      }
+
+      const sql = `
+        SELECT
+          id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+          prezzo, unita, unita_misura, stato, cauzione, immagine_url, foto,
+          disponibile, attivo, venduto, contatto_telefono, azienda_telefono,
+          azienda_id, azienda_nome, azienda_verified, venditore_privato,
+          rating, recensioni, created_at
+        FROM mercatino
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY created_at DESC
+        LIMIT $${pIdx++} OFFSET $${pIdx++}
+      `;
+      params.push(limit + 1, offset);
+
+      const { rows } = await neonQuery(sql, params);
+      const hasMore = rows.length > limit;
+      const items = rows.slice(0, limit).map((r) => mapMercatinoRow(r, true));
+
+      if (paginated) {
+        res.json({ items, has_more: hasMore });
+      } else {
+        res.json(items);
+      }
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento del catalogo da Neon.") });
+      return;
+    }
+  }
+
+  const zonaLow = zona.toLowerCase();
+  const qLow = q.toLowerCase();
+  const filtered = db.annunci
     .filter((a) => {
       if (!a.attivo || a.venduto) return false;
-      if (tipo && a.tipo !== tipo) return false;
-      if (categoria && a.categoria !== categoria) return false;
+      if (tipo === "usato" && a.tipo === "noleggio") return false;
+      if (tipo === "noleggio" && a.tipo !== "noleggio") return false;
+      if (categoria && categoria !== "Tutti" && !a.categoria.toLowerCase().includes(categoria.toLowerCase())) return false;
       if (sottocategoria && a.sottocategoria !== sottocategoria) return false;
-      if (zona && !a.zona.toLowerCase().includes(zona)) return false;
+      if (zonaLow && !a.zona.toLowerCase().includes(zonaLow)) return false;
       if (
-        q &&
-        !a.titolo.toLowerCase().includes(q) &&
-        !a.descrizione.toLowerCase().includes(q) &&
-        !(a.azienda_nome || "").toLowerCase().includes(q)
+        qLow &&
+        !a.titolo.toLowerCase().includes(qLow) &&
+        !a.descrizione.toLowerCase().includes(qLow) &&
+        !(a.azienda_nome || "").toLowerCase().includes(qLow)
       ) {
         return false;
       }
@@ -1068,13 +1896,17 @@ apiRouter.get("/annunci", (req, res) => {
       return true;
     })
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .slice(0, limit)
     .map(({ owner_id, ...rest }) => rest);
 
-  res.json(list);
+  const paged = filtered.slice(offset, offset + limit);
+  if (paginated) {
+    res.json({ items: paged, has_more: offset + limit < filtered.length });
+  } else {
+    res.json(paged);
+  }
 });
 
-apiRouter.post("/annunci", requireRoles("azienda"), (req: AuthedRequest, res) => {
+apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   const az = aziendaForUser(req.user!.id);
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
@@ -1117,12 +1949,58 @@ apiRouter.post("/annunci", requireRoles("azienda"), (req: AuthedRequest, res) =>
     foto: [] as FotoEntry[],
     created_at: nowIso(),
   };
+
+  if (isNeonConfigured()) {
+    try {
+      await neonQuery(
+        `INSERT INTO mercatino (
+           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           prezzo, unita, unita_misura, stato, disponibile, attivo, venduto,
+           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+           owner_id, foto, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, $11, $12, $13, $14, FALSE,
+           $15, $16, $17, $18, $19,
+           $20, $21::jsonb, $22::timestamptz
+         )`,
+        [
+          doc.id,
+          doc.tipo,
+          doc.titolo,
+          doc.descrizione,
+          doc.categoria,
+          doc.sottocategoria,
+          doc.zona,
+          doc.zona,
+          doc.prezzo,
+          doc.unita,
+          doc.unita,
+          doc.stato,
+          doc.attivo,
+          doc.attivo,
+          doc.azienda_id,
+          doc.azienda_nome,
+          doc.azienda_verified,
+          doc.azienda_telefono,
+          doc.azienda_telefono,
+          doc.owner_id,
+          JSON.stringify(doc.foto),
+          doc.created_at,
+        ]
+      );
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile salvare l'annuncio su Neon.") });
+      return;
+    }
+  }
+
   db.annunci.unshift(doc);
   const { owner_id, ...out } = doc;
   res.json(out);
 });
 
-apiRouter.post("/annunci/privato", requireRoles("privato"), (req: AuthedRequest, res) => {
+apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRequest, res) => {
   const b = req.body || {};
   if (!CATEGORIE_ANNUNCI[b.categoria]) {
     res.status(400).json({ detail: "Categoria non valida" });
@@ -1150,12 +2028,70 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), (req: AuthedRequest,
     foto: [] as FotoEntry[],
     created_at: nowIso(),
   };
+
+  if (isNeonConfigured()) {
+    try {
+      await neonQuery(
+        `INSERT INTO mercatino (
+           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           prezzo, unita, unita_misura, stato, disponibile, attivo, venduto,
+           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+           venditore_privato, owner_id, immagine_url, foto, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, $11, $12, TRUE, TRUE, FALSE,
+           $13, $14, FALSE, $15, $16,
+           TRUE, $17, $18, $19::jsonb, $20::timestamptz
+         )`,
+        [
+          doc.id,
+          doc.tipo,
+          doc.titolo,
+          doc.descrizione,
+          doc.categoria,
+          doc.sottocategoria,
+          doc.zona,
+          doc.zona,
+          doc.prezzo,
+          doc.unita,
+          doc.unita,
+          doc.stato,
+          doc.azienda_id,
+          doc.azienda_nome,
+          doc.azienda_telefono,
+          doc.azienda_telefono,
+          doc.owner_id,
+          doc.immagine_url || null,
+          JSON.stringify(doc.foto),
+          doc.created_at,
+        ]
+      );
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile pubblicare l'annuncio su Neon.") });
+      return;
+    }
+  }
+
   db.annunci.unshift(doc);
   const { owner_id, ...out } = doc;
   res.json(out);
 });
 
-apiRouter.get("/annunci/:annuncio_id", (req, res) => {
+apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id = $1 LIMIT 1`, [req.params.annuncio_id]);
+      if (!rows[0]) {
+        res.status(404).json({ detail: "Annuncio non trovato" });
+        return;
+      }
+      res.json(mapMercatinoRow(rows[0], true));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dell'annuncio.") });
+      return;
+    }
+  }
   const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
@@ -1165,7 +2101,71 @@ apiRouter.get("/annunci/:annuncio_id", (req, res) => {
   res.json(out);
 });
 
-apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), (req: AuthedRequest, res) => {
+apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+  const b = req.body || {};
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id = $1 LIMIT 1`, [req.params.annuncio_id]);
+      const cur = rows[0];
+      if (!cur) {
+        res.status(404).json({ detail: "Annuncio non trovato" });
+        return;
+      }
+      if (cur.owner_id !== req.user!.id) {
+        res.status(403).json({ detail: "Permesso negato" });
+        return;
+      }
+      const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo);
+      const nextZona = b.zona !== undefined ? String(b.zona).trim() : cur.zona;
+      const nextTel = b.telefono !== undefined ? String(b.telefono).trim() : cur.contatto_telefono;
+      const nextUnita = b.unita !== undefined && cur.tipo === "noleggio" ? String(b.unita) : cur.unita;
+
+      const updated = await neonQuery(
+        `UPDATE mercatino SET
+           titolo = $1,
+           descrizione = $2,
+           categoria = $3,
+           sottocategoria = $4,
+           zona = $5,
+           comune = $6,
+           prezzo = $7,
+           unita = $8,
+           unita_misura = $9,
+           stato = $10,
+           azienda_telefono = $11,
+           contatto_telefono = $12,
+           attivo = $13,
+           disponibile = $14,
+           venduto = $15
+         WHERE id = $16
+         RETURNING *`,
+        [
+          b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
+          b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
+          b.categoria !== undefined ? String(b.categoria) : cur.categoria,
+          b.sottocategoria !== undefined ? b.sottocategoria || null : cur.sottocategoria,
+          nextZona,
+          nextZona,
+          b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+          nextUnita,
+          nextUnita,
+          b.stato !== undefined && cur.tipo === "usato" ? b.stato : cur.stato,
+          nextTel,
+          nextTel,
+          nextAttivo,
+          nextAttivo,
+          b.venduto !== undefined ? Boolean(b.venduto) : Boolean(cur.venduto),
+          cur.id,
+        ]
+      );
+      res.json(mapMercatinoRow(updated.rows[0], false));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile aggiornare l'annuncio.") });
+      return;
+    }
+  }
+
   const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
@@ -1175,7 +2175,6 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), (req:
     res.status(403).json({ detail: "Permesso negato" });
     return;
   }
-  const b = req.body || {};
   if (b.titolo !== undefined) a.titolo = String(b.titolo).trim();
   if (b.descrizione !== undefined) a.descrizione = String(b.descrizione).trim();
   if (b.categoria !== undefined) a.categoria = String(b.categoria);
@@ -1190,7 +2189,30 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), (req:
   res.json(a);
 });
 
-apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato"), (req: AuthedRequest, res) => {
+apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(`SELECT id, owner_id FROM mercatino WHERE id = $1 LIMIT 1`, [
+        req.params.annuncio_id,
+      ]);
+      if (!rows[0]) {
+        res.status(404).json({ detail: "Annuncio non trovato" });
+        return;
+      }
+      if (rows[0].owner_id !== req.user!.id) {
+        res.status(403).json({ detail: "Permesso negato" });
+        return;
+      }
+      await neonQuery(`DELETE FROM mercatino WHERE id = $1`, [req.params.annuncio_id]);
+      db.annunci = db.annunci.filter((x) => x.id !== req.params.annuncio_id);
+      res.json({ ok: true });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile eliminare l'annuncio.") });
+      return;
+    }
+  }
+
   const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
@@ -2030,3 +3052,171 @@ function formatGeminiErrorMessage(err: any): string {
   }
   return msg || "Analisi AI non riuscita, riprova più tardi.";
 }
+
+// ---------- ADMIN NEON IMPORT & DIAGNOSTICS ----------
+
+function isAdminAuthorized(req: express.Request): boolean {
+  const user = getUserFromRequest(req);
+  if (user && user.role === "admin") return true;
+
+  const cookieToken = req.cookies?.admin_session;
+  if (cookieToken) {
+    try {
+      const payload = jwt.verify(String(cookieToken), JWT_SECRET) as { role?: string; type?: string };
+      if (payload.type === "admin_import" && payload.role === "admin") return true;
+    } catch {
+      /* token non valido o scaduto */
+    }
+  }
+  return false;
+}
+
+function requireAdminAccess(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!isAdminAuthorized(req)) {
+    res.status(401).json({ detail: "Accesso amministratore richiesto." });
+    return;
+  }
+  next();
+}
+
+apiRouter.post("/admin/auth", (req, res) => {
+  const expected = getAdminImportKey();
+  if (!expected) {
+    res.status(503).json({
+      detail: "Chiave amministratore non configurata sul server (imposta ADMIN_IMPORT_KEY nelle variabili d'ambiente).",
+    });
+    return;
+  }
+  const provided = String(req.body?.key || "").trim();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.status(401).json({ detail: "Chiave amministratore non valida." });
+    return;
+  }
+
+  const adminToken = jwt.sign({ role: "admin", type: "admin_import" }, JWT_SECRET, { expiresIn: "4h" });
+  const isSecure = req.secure || req.headers["x-forwarded-proto"] === "https";
+  res.cookie("admin_session", adminToken, {
+    httpOnly: true,
+    path: "/",
+    sameSite: isSecure ? "none" : "lax",
+    secure: isSecure,
+    maxAge: 4 * 60 * 60 * 1000,
+  });
+  res.json({ ok: true });
+});
+
+apiRouter.post("/admin/logout", (_req, res) => {
+  res.clearCookie("admin_session", { path: "/" });
+  res.json({ ok: true });
+});
+
+apiRouter.get("/admin/status", async (req, res) => {
+  const authorized = isAdminAuthorized(req);
+  const neonConfigured = isNeonConfigured();
+  const adminKeyConfigured = Boolean(getAdminImportKey());
+  const counts: Record<string, number> = {};
+  let neonConnected = false;
+  let neonError = "";
+
+  if (neonConfigured && authorized) {
+    try {
+      await ensureNeonSchema();
+      neonConnected = true;
+      for (const tbl of ALLOWED_IMPORT_TABLES) {
+        // tbl proviene rigorosamente dalla whitelist statica ALLOWED_IMPORT_TABLES
+        const r = await neonQuery(`SELECT COUNT(*)::int AS c FROM ${tbl}`);
+        counts[tbl] = Number(r.rows[0]?.c ?? 0);
+      }
+    } catch (err: any) {
+      neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
+    }
+  }
+
+  res.json({
+    authorized,
+    neon_configured: neonConfigured,
+    neon_connected: neonConnected,
+    neon_error: neonError,
+    admin_key_configured: adminKeyConfigured,
+    tables: [...ALLOWED_IMPORT_TABLES],
+    counts,
+  });
+});
+
+apiRouter.post("/admin/init-schema", requireAdminAccess, async (_req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(400).json({ detail: "Variabile DATABASE_URL (o NEON_DATABASE_URL) non impostata sul server." });
+    return;
+  }
+  try {
+    await ensureNeonSchema();
+    res.json({ ok: true, message: "Schema Neon verificato e tabelle pronte." });
+  } catch (err: any) {
+    res.status(500).json({ detail: sanitizePgError(err, "Impossibile inizializzare le tabelle su Neon.") });
+  }
+});
+
+apiRouter.post("/admin/preview", requireAdminAccess, (req, res) => {
+  const table = String(req.body?.table || "").trim();
+  const format = (req.body?.format || "auto") as "auto" | "json" | "csv";
+  const rawData = String(req.body?.data || "");
+
+  if (!isAllowedImportTable(table)) {
+    res.status(400).json({ detail: "Tabella di destinazione non consentita." });
+    return;
+  }
+
+  try {
+    const parsedRows = parseImportPayload(rawData, format);
+    if (parsedRows.length === 0) {
+      res.status(400).json({ detail: "Nessuna riga trovata nei dati incollati." });
+      return;
+    }
+    const previewRows = parsedRows.slice(0, 10).map((r, idx) => {
+      try {
+        return normalizeImportRow(table, r);
+      } catch (e: any) {
+        throw new Error(`Riga ${idx + 1}: ${e?.message || "dati non validi"}`);
+      }
+    });
+    res.json({
+      total_detected: parsedRows.length,
+      preview: previewRows,
+    });
+  } catch (err: any) {
+    res.status(400).json({ detail: err?.message || "Impossibile analizzare i dati incollati." });
+  }
+});
+
+apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
+  const table = String(req.body?.table || "").trim();
+  const format = (req.body?.format || "auto") as "auto" | "json" | "csv";
+  const mode = req.body?.mode === "skip" ? "skip" : "upsert";
+  const rawData = String(req.body?.data || "");
+
+  if (!isAllowedImportTable(table)) {
+    res.status(400).json({ detail: "Tabella di destinazione non consentita." });
+    return;
+  }
+  if (!isNeonConfigured()) {
+    res.status(400).json({ detail: "Database Neon non configurato. Imposta DATABASE_URL sul server." });
+    return;
+  }
+
+  try {
+    const parsedRows = parseImportPayload(rawData, format);
+    const result = await importRowsIntoNeon(table, parsedRows, mode);
+    res.json({
+      ok: true,
+      table,
+      ...result,
+    });
+  } catch (err: any) {
+    const status = err?.code ? 500 : 400;
+    res.status(status).json({
+      detail: err?.code ? sanitizePgError(err, "Errore durante l'importazione su Neon.") : err?.message || "Errore nei dati da importare.",
+    });
+  }
+});

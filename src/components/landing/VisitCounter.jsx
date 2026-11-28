@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Eye } from "lucide-react";
-import { ensureSupabaseConfig, supabase } from "@/lib/supabaseClient";
+import { api } from "@/lib/api";
 
-const STAT_ID = "homepage_visits";
+const SESSION_KEY = "clpro_homepage_visit_tracked";
 
 export default function VisitCounter() {
     const [visits, setVisits] = useState(null);
@@ -12,96 +12,41 @@ export default function VisitCounter() {
         let isActive = true;
 
         async function trackAndLoadVisits() {
-            await ensureSupabaseConfig();
-
             try {
-                // 1. Legge il valore attuale del contatore per 'homepage_visits'
-                const { data: currentRow, error: selectError } = await supabase
-                    .from("site_stats")
-                    .select("id, count")
-                    .eq("id", STAT_ID)
-                    .maybeSingle();
+                let alreadyTracked = false;
+                try {
+                    alreadyTracked = Boolean(sessionStorage.getItem(SESSION_KEY));
+                } catch {
+                    alreadyTracked = false;
+                }
 
-                if (selectError) {
-                    console.warn("[VisitCounter] Errore lettura site_stats:", selectError.message);
+                if (alreadyTracked || hasTrackedRef.current) {
+                    const { data } = await api.get("/stats/visits");
+                    if (isActive && data && data.count !== undefined) {
+                        setVisits(Number(data.count));
+                    }
                     return;
                 }
 
-                const currentCount = Number(currentRow?.count ?? 0);
-                if (isActive) {
-                    setVisits(currentCount);
-                }
-
-                // Evita il doppio incremento in React StrictMode al primo montaggio
-                if (hasTrackedRef.current) return;
                 hasTrackedRef.current = true;
-
-                const nextCount = currentCount + 1;
-
-                // 2. Incrementa di +1 e aggiorna la tabella site_stats su Supabase
-                if (currentRow) {
-                    const { data: updatedRow, error: updateError } = await supabase
-                        .from("site_stats")
-                        .update({ count: nextCount })
-                        .eq("id", STAT_ID)
-                        .select("count")
-                        .maybeSingle();
-
-                    if (!updateError && isActive) {
-                        setVisits(Number(updatedRow?.count ?? nextCount));
-                    } else if (updateError) {
-                        console.warn("[VisitCounter] Errore aggiornamento site_stats:", updateError.message);
-                    }
-                } else {
-                    const { data: insertedRow, error: upsertError } = await supabase
-                        .from("site_stats")
-                        .upsert({ id: STAT_ID, count: nextCount }, { onConflict: "id" })
-                        .select("count")
-                        .maybeSingle();
-
-                    if (!upsertError && isActive) {
-                        setVisits(Number(insertedRow?.count ?? nextCount));
-                    } else if (upsertError) {
-                        console.warn("[VisitCounter] Errore inserimento site_stats:", upsertError.message);
-                    }
+                const { data } = await api.post("/stats/visits");
+                try {
+                    sessionStorage.setItem(SESSION_KEY, "1");
+                } catch {
+                    /* ignora */
                 }
-            } catch (err) {
-                console.warn("[VisitCounter] Errore imprevisto:", err);
+                if (isActive && data && data.count !== undefined) {
+                    setVisits(Number(data.count));
+                }
+            } catch {
+                /* silenzioso */
             }
         }
 
         trackAndLoadVisits();
 
-        // 3. Ascolta aggiornamenti in tempo reale da Supabase Realtime
-        let channel = null;
-        try {
-            channel = supabase
-                .channel("realtime-homepage-visits")
-                .on(
-                    "postgres_changes",
-                    {
-                        event: "*",
-                        schema: "public",
-                        table: "site_stats",
-                        filter: `id=eq.${STAT_ID}`,
-                    },
-                    (payload) => {
-                        const newCount = payload?.new?.count;
-                        if (newCount !== undefined && newCount !== null && isActive) {
-                            setVisits(Number(newCount));
-                        }
-                    }
-                )
-                .subscribe();
-        } catch (err) {
-            console.warn("[VisitCounter] Realtime non disponibile:", err);
-        }
-
         return () => {
             isActive = false;
-            if (channel) {
-                supabase.removeChannel(channel);
-            }
         };
     }, []);
 

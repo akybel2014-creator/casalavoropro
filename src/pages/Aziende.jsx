@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Search, MapPin, ShieldCheck, Star, ArrowRight, SearchX, Siren, Navigation, Phone, Globe } from "lucide-react";
+import { Search, MapPin, ShieldCheck, Star, ArrowRight, SearchX, Siren, Navigation, Phone, Globe, Loader2 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { supabase, normalizeAziendaFlags } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -122,142 +121,158 @@ export function VerifiedBadge({ verified }) {
 }
 
 const RAGGI = [10, 25, 50, 100];
+const PAGE_SIZE = 24;
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+    const toRad = (v) => (v * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+}
+
+function normalizeAziendaItem(d) {
+    const parsed = parseAziendaDescrizione(d.descrizione);
+    return {
+        ...d,
+        descrizione: parsed.descrizione,
+        tipo_telefono: d.tipo_telefono || parsed.tipo_telefono || "",
+        sito: d.sito || parsed.sito || "",
+        whatsapp: d.whatsapp || parsed.whatsapp || "",
+        categorie: Array.isArray(d.categorie) ? d.categorie : [],
+        zone: Array.isArray(d.zone) ? d.zone : [],
+        foto: Array.isArray(d.foto) ? d.foto : [],
+        logo: d.logo || d.logo_url || null,
+        rating: Number(d.rating) || 0,
+        recensioni: Number(d.recensioni ?? d.recensioni_count ?? 0),
+    };
+}
 
 export default function Aziende() {
     const [params, setParams] = useSearchParams();
     const [q, setQ] = useState(params.get("q") || "");
     const [zona, setZona] = useState(params.get("zona") || "");
+    const [debouncedQ, setDebouncedQ] = useState(params.get("q") || "");
+    const [debouncedZona, setDebouncedZona] = useState(params.get("zona") || "");
     const [categoria, setCategoria] = useState(params.get("categoria") || "");
     const [verificate, setVerificate] = useState(false);
     const [emergenze, setEmergenze] = useState(params.get("emergenze") === "true");
     const [geo, setGeo] = useState(null);
     const [radius, setRadius] = useState(25);
     const [vista, setVista] = useState("griglia");
-    const [items, setItems] = useState(null);
+    const [rawItems, setRawItems] = useState(null);
+    const [page, setPage] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
 
     useEffect(() => {
-        setQ(params.get("q") || "");
-        setZona(params.get("zona") || "");
+        const nextQ = params.get("q") || "";
+        const nextZona = params.get("zona") || "";
+        setQ(nextQ);
+        setZona(nextZona);
+        setDebouncedQ(nextQ);
+        setDebouncedZona(nextZona);
         setCategoria(params.get("categoria") || "");
         setEmergenze(params.get("emergenze") === "true");
+        setPage(0);
     }, [params]);
 
+    // Debounce su ricerca testuale e zona (350 ms) per evitare query ad ogni singolo tasto
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedQ(q);
+            setDebouncedZona(zona);
+            setPage(0);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [q, zona]);
+
     const fetchItems = useMemo(() => {
-        return async () => {
-            try {
-                // 1. Prova prima da Supabase (necessario per Cloudflare Pages e per aggiornamenti in tempo reale)
-                let supaQuery = supabase.from("aziende").select("*");
-                if (categoria) {
-                    const cats = CATEGORY_SYNONYMS[categoria] || [categoria];
-                    supaQuery = supaQuery.overlaps("categorie", cats);
-                }
-                if (verificate) {
-                    supaQuery = supaQuery.or("verificata.eq.true,is_verified.eq.true");
-                }
-                if (emergenze) {
-                    supaQuery = supaQuery.eq("emergenze", true);
-                }
-                const { data: supaData, error: supaErr } = await supaQuery;
-
-                if (!supaErr && Array.isArray(supaData)) {
-                    let list = supaData.map((d) => {
-                        const parsed = parseAziendaDescrizione(d.descrizione);
-                        const flags = normalizeAziendaFlags(d);
-                        return {
-                            id: d.id,
-                            owner_id: d.owner_id || null,
-                            ...flags,
-                            nome: d.nome || "",
-                            categorie: Array.isArray(d.categorie) ? d.categorie : [],
-                            zone: Array.isArray(d.zone) ? d.zone : [],
-                            descrizione: parsed.descrizione,
-                            telefono: d.telefono || "",
-                            tipo_telefono: d.tipo_telefono || parsed.tipo_telefono || "",
-                            email: d.email || "",
-                            indirizzo: d.indirizzo || "",
-                            sito: d.sito || parsed.sito || "",
-                            whatsapp: d.whatsapp || parsed.whatsapp || "",
-                            logo: d.logo_url || d.logo || null,
-                            foto: Array.isArray(d.foto) ? d.foto : [],
-                            emergenze: Boolean(d.emergenze),
-                            rating: Number(d.rating) || 0,
-                            recensioni: Number(d.recensioni_count ?? d.recensioni ?? 0),
-                        };
-                    });
-
-                    if (q) {
-                        const ql = q.toLowerCase();
-                        list = list.filter((a) =>
-                            (a.nome || "").toLowerCase().includes(ql) ||
-                            (a.descrizione || "").toLowerCase().includes(ql) ||
-                            (a.indirizzo || "").toLowerCase().includes(ql)
-                        );
-                    }
-                    if (zona) {
-                        const zl = zona.toLowerCase();
-                        list = list.filter((a) =>
-                            (a.zone || []).some((z) => (z || "").toLowerCase().includes(zl)) ||
-                            (a.indirizzo || "").toLowerCase().includes(zl)
-                        );
-                    }
-                    setItems(list);
-                    setError("");
-                    return;
-                }
-            } catch {
-                /* fallback su API */
-            }
-
+        return async (targetPage = 0, append = false) => {
+            if (append) setLoadingMore(true);
             try {
                 const query = new URLSearchParams();
-                if (q) query.set("q", q);
-                if (zona) query.set("zona", zona);
+                if (debouncedQ.trim()) query.set("q", debouncedQ.trim());
+                if (debouncedZona.trim()) query.set("zona", debouncedZona.trim());
                 if (categoria) query.set("categoria", categoria);
                 if (verificate) query.set("verificate", "true");
                 if (emergenze) query.set("emergenze", "true");
-                if (geo) {
-                    query.set("lat", String(geo.lat));
-                    query.set("lng", String(geo.lng));
-                    query.set("radius_km", String(radius));
-                }
+                query.set("limit", String(PAGE_SIZE));
+                query.set("offset", String(targetPage * PAGE_SIZE));
+                query.set("paginated", "1");
+
                 const { data } = await api.get(`/aziende?${query.toString()}`);
-                setItems(Array.isArray(data) ? data : []);
+                const rawList = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+                const list = rawList.map(normalizeAziendaItem);
+                const nextHasMore = Array.isArray(data) ? false : Boolean(data?.has_more);
+
+                setHasMore(nextHasMore);
+                setRawItems((prev) => (append && Array.isArray(prev) ? [...prev, ...list] : list));
                 setError("");
             } catch (e) {
-                setItems([]);
+                if (!append) setRawItems([]);
+                setHasMore(false);
                 setError(formatApiError(e));
+            } finally {
+                if (append) setLoadingMore(false);
             }
         };
-    }, [q, zona, categoria, verificate, emergenze, geo, radius]);
+    }, [debouncedQ, debouncedZona, categoria, verificate, emergenze]);
 
     useEffect(() => {
-        fetchItems();
+        fetchItems(0, false);
 
-        let channel = null;
-        try {
-            channel = supabase
-                .channel("realtime-aziende-page")
-                .on("postgres_changes", { event: "*", schema: "public", table: "aziende" }, () => {
-                    fetchItems();
-                })
-                .subscribe();
-        } catch { /* ignora */ }
-
-        const onUpdate = () => fetchItems();
+        const onUpdate = () => {
+            setPage(0);
+            fetchItems(0, false);
+        };
         window.addEventListener("azienda-registered", onUpdate);
         window.addEventListener("aziende-updated", onUpdate);
 
         return () => {
-            if (channel) supabase.removeChannel(channel);
             window.removeEventListener("azienda-registered", onUpdate);
             window.removeEventListener("aziende-updated", onUpdate);
         };
     }, [fetchItems]);
 
+    // Gestisce raggio e ordinamento per distanza sui risultati già caricati senza rilanciare query Supabase
+    const items = useMemo(() => {
+        if (rawItems === null) return null;
+        if (!geo) return rawItems;
+
+        const withCoords = [];
+        const withoutCoords = [];
+        for (const a of rawItems) {
+            const coords = a?.location?.coordinates;
+            if (Array.isArray(coords) && coords.length === 2) {
+                const dist = haversineKm(geo.lat, geo.lng, coords[1], coords[0]);
+                if (dist <= radius) {
+                    withCoords.push({ ...a, distance_km: dist });
+                }
+            } else {
+                withoutCoords.push(a);
+            }
+        }
+        withCoords.sort((a, b) => a.distance_km - b.distance_km);
+        return withCoords.length > 0 ? withCoords : withoutCoords;
+    }, [rawItems, geo, radius]);
+
+    const loadMore = () => {
+        const nextPage = page + 1;
+        setPage(nextPage);
+        fetchItems(nextPage, true);
+    };
+
     const applyFilters = (e) => {
         e?.preventDefault();
+        setDebouncedQ(q);
+        setDebouncedZona(zona);
+        setPage(0);
         const query = new URLSearchParams();
         if (q) query.set("q", q);
         if (zona) query.set("zona", zona);
@@ -469,6 +484,27 @@ export default function Aziende() {
                             </div>
                         ))}
                     </div>
+                    {hasMore && vista === "griglia" && (
+                        <div className="mt-8 flex justify-center">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={loadMore}
+                                disabled={loadingMore}
+                                data-testid="directory-load-more"
+                                className="rounded-full border-white/20 text-white hover:bg-white/10 px-6"
+                            >
+                                {loadingMore ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                        Caricamento…
+                                    </>
+                                ) : (
+                                    "Carica altre aziende"
+                                )}
+                            </Button>
+                        </div>
+                    )}
                 </div>
             </section>
         </div>

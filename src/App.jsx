@@ -30,6 +30,7 @@ const CookiePolicy = lazy(() => import("@/pages/CookiePolicy"));
 const DirittiGdpr = lazy(() => import("@/pages/DirittiGdpr"));
 const Blog = lazy(() => import("@/pages/Blog"));
 const Ristrutturazioni = lazy(() => import("@/pages/Ristrutturazioni"));
+const AdminImport = lazy(() => import("@/pages/AdminImport"));
 
 class ErrorBoundary extends Component {
     constructor(props) {
@@ -194,6 +195,7 @@ function App() {
                         <Route path="/dashboard/azienda" element={<Navigate to="/dashboard" replace />} />
                         <Route path="/dashboard/:section" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
                         <Route path="/analisi-energetica" element={<ProtectedRoute roles={["privato", "azienda"]}><DashLayout><AnalisiEnergetica /></DashLayout></ProtectedRoute>} />
+                        <Route path="/admin/import" element={<AdminImport />} />
                         <Route path="/payment/success" element={<PaymentSuccess />} />
                         <Route path="/payment/cancel" element={<PaymentCancel />} />
                     </Routes>

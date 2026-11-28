@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, formatApiError } from "@/lib/api";
-import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/context/AuthContext";
 import { optimizeRemoteImg } from "@/lib/img";
 import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
@@ -76,13 +75,14 @@ export default function Hero() {
     const fileInputRef = useRef(null);
 
     const [aziende, setAziende] = useState([]);
+    const [heroStats, setHeroStats] = useState(null);
     const [descrizione, setDescrizione] = useState("");
     const [photos, setPhotos] = useState([]); // { id, file, previewUrl, name, size }
     const [submitting, setSubmitting] = useState(false);
 
     const normalizeAzienda = useCallback((a) => {
         const logo = a.logo_url || a.logo || null;
-        const foto = Array.isArray(a.foto) ? a.foto : [];
+        const foto = Array.isArray(a.foto) ? a.foto : a.prima_foto ? [a.prima_foto] : [];
         const isVerif = Boolean(a.is_verified || a.verificata || a.verified);
         const rating = Number(a.rating) || 0;
         const recensioni = Number(a.recensioni_count ?? a.recensioni ?? 0);
@@ -103,24 +103,25 @@ export default function Hero() {
 
     const loadAziende = useCallback(async () => {
         try {
-            // 1. Prova prima da Supabase per reattività in tempo reale e supporto Cloudflare Pages
-            const { data: supaAziende, error: supaErr } = await supabase
-                .from("aziende")
-                .select("id, owner_id, nome, logo_url, foto, verificata, is_claimed, is_verified, is_premium, piano, rating, recensioni_count, created_at")
-                .order("created_at", { ascending: false });
-
-            if (!supaErr && Array.isArray(supaAziende) && supaAziende.length > 0) {
-                setAziende(supaAziende.map(normalizeAzienda));
+            const { data: heroData } = await api.get("/stats/hero");
+            if (heroData && typeof heroData === "object") {
+                const avatarRows = Array.isArray(heroData.avatars) ? heroData.avatars.map(normalizeAzienda) : [];
+                setHeroStats({
+                    verifiedCount: Number(heroData.verified_count ?? heroData.total_count ?? avatarRows.length),
+                    avgRating: Number(heroData.avg_rating || 4.8),
+                    totalRecensioni: Number(heroData.total_recensioni || 0),
+                });
+                setAziende(avatarRows);
                 return;
             }
         } catch {
-            /* fallback */
+            /* fallback leggero */
         }
 
-        // 2. Fallback su API locale (Express / Vite middleware)
         try {
-            const { data } = await api.get("/aziende?verificate=true");
+            const { data } = await api.get("/aziende?verificate=true&limit=5");
             if (Array.isArray(data) && data.length > 0) {
+                setHeroStats(null);
                 setAziende(data.map(normalizeAzienda));
             }
         } catch {
@@ -131,19 +132,6 @@ export default function Hero() {
     useEffect(() => {
         loadAziende();
 
-        // Supabase Realtime channel su public.aziende
-        let channel = null;
-        try {
-            channel = supabase
-                .channel("realtime-hero-aziende")
-                .on("postgres_changes", { event: "*", schema: "public", table: "aziende" }, () => {
-                    loadAziende();
-                })
-                .subscribe();
-        } catch (err) {
-            console.warn("[Hero] Supabase realtime non disponibile:", err);
-        }
-
         // Eventi locali finestra (stesso tab al submit registrazione azienda con reattività ottimistica immediata)
         const handleNewAziendaEvent = (e) => {
             const az = e?.detail;
@@ -151,17 +139,19 @@ export default function Hero() {
                 const normalized = normalizeAzienda(az);
                 setAziende((prev) => {
                     if (prev.some((a) => a.id && a.id === normalized.id)) return prev;
-                    return [normalized, ...prev];
+                    return [normalized, ...prev].slice(0, 5);
                 });
+                setHeroStats((prev) =>
+                    prev
+                        ? { ...prev, verifiedCount: prev.verifiedCount + 1 }
+                        : prev
+                );
             }
             loadAziende();
         };
 
-        const onSimpleUpdate = () => loadAziende();
         window.addEventListener("azienda-registered", handleNewAziendaEvent);
         window.addEventListener("aziende-updated", handleNewAziendaEvent);
-        window.addEventListener("supabase-configured", onSimpleUpdate);
-        window.addEventListener("focus", onSimpleUpdate);
 
         // Canale broadcast cross-tab
         let bc = null;
@@ -177,20 +167,17 @@ export default function Hero() {
         } catch { /* ignora */ }
 
         return () => {
-            if (channel) supabase.removeChannel(channel);
             window.removeEventListener("azienda-registered", handleNewAziendaEvent);
             window.removeEventListener("aziende-updated", handleNewAziendaEvent);
-            window.removeEventListener("supabase-configured", onSimpleUpdate);
-            window.removeEventListener("focus", onSimpleUpdate);
             if (bc) bc.close();
         };
     }, [loadAziende, normalizeAzienda]);
 
     const verifiedAziende = aziende.filter((a) => a.verified !== false);
-    const verifiedCount = verifiedAziende.length > 0 ? verifiedAziende.length : aziende.length;
+    const verifiedCount = heroStats ? heroStats.verifiedCount : (verifiedAziende.length > 0 ? verifiedAziende.length : aziende.length);
     const rated = aziende.filter((a) => (a.rating || 0) > 0);
-    const avgRating = rated.length ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length : 4.8;
-    const totalRecensioni = aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
+    const avgRating = heroStats ? heroStats.avgRating : (rated.length ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length : 4.8);
+    const totalRecensioni = heroStats ? heroStats.totalRecensioni : aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
     const avatars = (verifiedAziende.length > 0 ? verifiedAziende : aziende).slice(0, 5);
 
     const handleFileChange = (e) => {

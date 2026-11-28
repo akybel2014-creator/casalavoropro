@@ -241,48 +241,35 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 
-export function sanitizePgError(err: any, fallback = "Errore di connessione al database PostgreSQL."): string {
-  const code = String(err?.code || err?.sourceError?.code || "").toUpperCase();
-  const rawMsg = String(err?.message || err?.sourceError?.message || "");
+export function sanitizePgError(error: any, _fallback?: string): string {
+  if (!error) return "Errore sconosciuto durante la connessione al database.";
+
+  const code = String(error.code || error.pgCode || error.sourceError?.code || "").toUpperCase();
+  const rawMsg = String(error.message || error.detail || error.sourceError?.message || "").trim();
   const msg = rawMsg.replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, "postgresql://[redacted]");
   const low = msg.toLowerCase();
 
-  if (code === "23505") return "Esiste già un record con questo identificativo o valore univoco.";
-  if (code === "23502") return "Mancano alcuni campi obbligatori richiesti dalla tabella.";
-  if (code === "22P02") return "Formato non valido per uno dei valori numerici, array o JSON.";
-  if (code === "42P01") return "Tabella non trovata su Neon. Inizializza prima lo schema.";
-  if (code === "42601") return "Errore di sintassi nella query SQL verso Neon.";
-  if (code === "42501") return "Permessi insufficienti sul database Neon per eseguire l'operazione.";
-  if (code === "3D000" || low.includes("does not exist")) {
-    return "Database indicato nella connection string non trovato su Neon.";
+  if (code === "3D000") {
+    return "Database indicato nella connection string non trovato su Neon (3D000).";
   }
-  if (code === "53300" || low.includes("too many clients")) {
-    return "Limite massimo di connessioni Neon raggiunto. Riprova tra qualche secondo.";
+
+  if (code === "28P01" || code === "28000" || (low.includes("role") && low.includes("does not exist"))) {
+    return `Ruolo o utente Neon non trovato: ${msg}`;
   }
-  if (code === "28P01" || code === "28000" || low.includes("password authentication failed") || low.includes("http status 401") || low.includes("http status 403")) {
-    return "Autenticazione al database Neon fallita. Verifica username e password in NEON_DATABASE_URL / DATABASE_URL.";
+
+  if (code === "42703" || (low.includes("column") && low.includes("does not exist"))) {
+    return `Schema incompatibile: colonna mancante su tabella esistente (${msg}).`;
   }
-  if (
-    code === "ECONNREFUSED" ||
-    code === "ENOTFOUND" ||
-    code === "ETIMEDOUT" ||
-    code === "08001" ||
-    code === "08006" ||
-    low.includes("error connecting to database") ||
-    low.includes("fetch failed")
-  ) {
-    return "Impossibile raggiungere il server PostgreSQL di Neon. Verifica hostname e connettività SSL.";
+
+  if (low.includes("endpoint") && low.includes("does not exist")) {
+    return `Endpoint Neon non trovato o branch sospeso/eliminato (${msg}).`;
   }
-  if (low.includes("wrong url scheme") || low.includes("not a valid url") || low.includes("missing user, host or database")) {
-    return "Formato di NEON_DATABASE_URL / DATABASE_URL non valido: verifica schema postgresql://, utente, host e nome database.";
+
+  if (low.includes("does not exist") && !code) {
+    return `Oggetto non trovato su Neon: ${msg}`;
   }
-  if (low.includes("channel_binding")) {
-    return "Parametro channel_binding non supportato sull'endpoint HTTP di Neon: verifica la connection string.";
-  }
-  if (low.includes("http status 400") || low.includes("http status 500") || low.includes("http status 502") || low.includes("http status 503")) {
-    return "L'endpoint HTTP di Neon ha restituito un errore: verifica che la connection string punti a un database Neon attivo.";
-  }
-  return fallback;
+
+  return msg || _fallback || "Errore di connessione o query su Neon.";
 }
 
 export function mapProfiloRow(r: any) {

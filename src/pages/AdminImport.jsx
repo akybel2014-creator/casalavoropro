@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -14,6 +14,7 @@ import {
     FileSpreadsheet,
     ArrowLeft,
     Wrench,
+    FileUp,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,30 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const ADMIN_SESSION_STORAGE_KEY = "clpro_admin_session_token";
+
+function getStoredAdminToken() {
+    try {
+        return sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY) || "";
+    } catch {
+        return "";
+    }
+}
+
+function setStoredAdminToken(token) {
+    try {
+        if (token) sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, token);
+        else sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+    } catch {
+        // Ignora errori sessionStorage in ambienti restrittivi
+    }
+}
+
+function adminHeaders() {
+    const tok = getStoredAdminToken();
+    return tok ? { "X-Admin-Session": tok } : {};
+}
 
 const TABLE_LABELS = {
     aziende: "Aziende (directory)",
@@ -219,11 +244,16 @@ export default function AdminImport() {
     const [importBusy, setImportBusy] = useState(false);
     const [initBusy, setInitBusy] = useState(false);
     const [lastResult, setLastResult] = useState(null);
+    const [uploadedFileName, setUploadedFileName] = useState("");
+    const fileInputRef = useRef(null);
 
     const loadStatus = useCallback(async () => {
         setLoadingStatus(true);
         try {
-            const { data } = await api.get("/admin/status");
+            const { data } = await api.get("/admin/status", { headers: adminHeaders() });
+            if (!data?.authorized) {
+                setStoredAdminToken("");
+            }
             setStatus(data);
         } catch (err) {
             toast.error(formatApiError(err));
@@ -241,7 +271,10 @@ export default function AdminImport() {
         if (!adminKey.trim()) return;
         setAuthBusy(true);
         try {
-            await api.post("/admin/auth", { key: adminKey.trim() });
+            const { data } = await api.post("/admin/auth", { key: adminKey.trim() });
+            if (data?.admin_token) {
+                setStoredAdminToken(data.admin_token);
+            }
             setAdminKey("");
             toast.success("Accesso amministratore attivato.");
             await loadStatus();
@@ -254,9 +287,11 @@ export default function AdminImport() {
 
     const handleLogout = async () => {
         try {
-            await api.post("/admin/logout");
+            await api.post("/admin/logout", {}, { headers: adminHeaders() });
+            setStoredAdminToken("");
             setPreview(null);
             setLastResult(null);
+            setUploadedFileName("");
             await loadStatus();
             toast.success("Sessione amministratore chiusa.");
         } catch (err) {
@@ -264,14 +299,22 @@ export default function AdminImport() {
         }
     };
 
+    const handleUnauthorizedIfNeeded = async (err) => {
+        if (err?.response?.status === 401) {
+            setStoredAdminToken("");
+            await loadStatus();
+        }
+    };
+
     const handleInitSchema = async () => {
         setInitBusy(true);
         try {
-            const { data } = await api.post("/admin/init-schema");
+            const { data } = await api.post("/admin/init-schema", {}, { headers: adminHeaders() });
             toast.success(data?.message || "Schema Neon inizializzato.");
             await loadStatus();
         } catch (err) {
             toast.error(formatApiError(err));
+            await handleUnauthorizedIfNeeded(err);
         } finally {
             setInitBusy(false);
         }
@@ -285,16 +328,27 @@ export default function AdminImport() {
         setPreviewBusy(true);
         setLastResult(null);
         try {
-            const { data } = await api.post("/admin/preview", {
-                table,
-                format,
-                data: rawData,
-            });
+            const { data } = await api.post(
+                "/admin/preview",
+                {
+                    table,
+                    format,
+                    data: rawData,
+                },
+                { headers: adminHeaders() }
+            );
             setPreview(data);
-            toast.success(`Analizzate ${data.total_detected} righe pronte per l'importazione.`);
+            if (data.total_detected > 500) {
+                toast.warning(
+                    `Rilevate ${data.total_detected} righe: ogni invio accetta fino a 500 righe per volta.`
+                );
+            } else {
+                toast.success(`Analizzate ${data.total_detected} righe pronte per l'importazione.`);
+            }
         } catch (err) {
             setPreview(null);
             toast.error(formatApiError(err));
+            await handleUnauthorizedIfNeeded(err);
         } finally {
             setPreviewBusy(false);
         }
@@ -309,12 +363,16 @@ export default function AdminImport() {
         setImportBusy(true);
         setLastResult(null);
         try {
-            const { data } = await api.post("/admin/import", {
-                table,
-                format,
-                mode,
-                data: rawData,
-            });
+            const { data } = await api.post(
+                "/admin/import",
+                {
+                    table,
+                    format,
+                    mode,
+                    data: rawData,
+                },
+                { headers: adminHeaders() }
+            );
             setLastResult(data);
             toast.success(
                 `Importazione completata in "${data.table}": ${data.imported} record salvati (${data.skipped} saltati).`
@@ -322,14 +380,41 @@ export default function AdminImport() {
             await loadStatus();
         } catch (err) {
             toast.error(formatApiError(err));
+            await handleUnauthorizedIfNeeded(err);
         } finally {
             setImportBusy(false);
+        }
+    };
+
+    const handleFileSelect = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const lowerName = file.name.toLowerCase();
+            if (lowerName.endsWith(".json") || lowerName.endsWith(".ndjson")) {
+                setFormat("json");
+            } else if (lowerName.endsWith(".csv")) {
+                setFormat("csv");
+            } else {
+                setFormat("auto");
+            }
+            setRawData(text);
+            setUploadedFileName(file.name);
+            setPreview(null);
+            setLastResult(null);
+            toast.success(`File "${file.name}" caricato. Esegui l'anteprima prima di importare (max 500 righe per invio).`);
+        } catch {
+            toast.error("Impossibile leggere il file selezionato.");
+        } finally {
+            e.target.value = "";
         }
     };
 
     const loadSample = (kind) => {
         setPreview(null);
         setLastResult(null);
+        setUploadedFileName("");
         if (kind === "json") {
             setFormat("json");
             setRawData(JSON_SAMPLES[table] || "[]");
@@ -560,7 +645,25 @@ export default function AdminImport() {
 
                             <div className="rounded-2xl border border-white/10 bg-navy/50 px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-3">
                                 <span>{TABLE_HINTS[table]}</span>
-                                <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept=".csv,.json,.ndjson,.txt,application/json,text/csv"
+                                        onChange={handleFileSelect}
+                                        data-testid="admin-file-input"
+                                        className="hidden"
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        data-testid="admin-upload-file-button"
+                                        className="rounded-lg border-white/15 text-slate-200 hover:bg-white/5 h-8 text-xs gap-1.5"
+                                    >
+                                        <FileUp className="h-3.5 w-3.5 text-brand" /> Carica file .csv/.json
+                                    </Button>
                                     <Button
                                         type="button"
                                         size="sm"
@@ -583,16 +686,23 @@ export default function AdminImport() {
                             </div>
 
                             <div className="space-y-2">
-                                <Label htmlFor="import-payload" className="text-slate-300">
-                                    Dati da importare (max 500 righe per invio)
-                                </Label>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <Label htmlFor="import-payload" className="text-slate-300">
+                                        Dati da importare (max 500 righe per invio)
+                                    </Label>
+                                    {uploadedFileName && (
+                                        <span className="text-xs text-slate-400">
+                                            File caricato: <code className="text-slate-200">{uploadedFileName}</code>
+                                        </span>
+                                    )}
+                                </div>
                                 <Textarea
                                     id="import-payload"
                                     rows={12}
                                     value={rawData}
                                     onChange={(e) => setRawData(e.target.value)}
                                     data-testid="admin-payload-textarea"
-                                    placeholder="Incolla qui un array JSON [...], righe NDJSON oppure un CSV con intestazione…"
+                                    placeholder="Incolla qui un array JSON [...], righe NDJSON oppure un CSV con intestazione, oppure carica un file…"
                                     className="bg-navy/80 border-white/10 text-slate-100 placeholder:text-slate-500 font-mono text-xs leading-relaxed"
                                 />
                             </div>

@@ -1,14 +1,22 @@
 import crypto from "node:crypto";
 
 let generatedJwtSecret: string | null = null;
-function getGeneratedJwtSecret(): string {
-  if (!generatedJwtSecret) {
-    generatedJwtSecret = crypto.randomBytes(32).toString("hex");
-  }
-  return generatedJwtSecret;
-}
-
 const runtimeEnv: Record<string, string> = {};
+
+function cleanEnvValue(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  let val = raw.trim();
+  if (/^psql\s+/i.test(val)) {
+    val = val.replace(/^psql\s+/i, "").trim();
+  }
+  if (
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2) ||
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2)
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
 
 /**
  * Sincronizza le variabili d'ambiente dal runtime Cloudflare Pages (`context.env`)
@@ -18,38 +26,45 @@ export function bindRuntimeEnv(env?: Record<string, unknown> | null): void {
   if (!env || typeof env !== "object") return;
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === "string") {
-      runtimeEnv[key] = value;
+      const cleaned = cleanEnvValue(value);
+      runtimeEnv[key] = cleaned;
       if (typeof process !== "undefined" && process.env) {
-        process.env[key] = value;
+        process.env[key] = cleaned;
       }
     }
   }
 }
 
 function readEnv(key: string): string {
-  const fromProcess = typeof process !== "undefined" ? process.env?.[key] : undefined;
-  if (typeof fromProcess === "string") return fromProcess.trim();
   const fromRuntime = runtimeEnv[key];
-  return typeof fromRuntime === "string" ? fromRuntime.trim() : "";
+  if (typeof fromRuntime === "string" && fromRuntime.trim()) return cleanEnvValue(fromRuntime);
+  const fromProcess = typeof process !== "undefined" ? process.env?.[key] : undefined;
+  return cleanEnvValue(fromProcess);
+}
+
+function getFallbackJwtSecret(): string {
+  // Su Cloudflare Workers/Pages gli isolate possono essere riciclati ad ogni richiesta:
+  // se JWT_SECRET non è configurata, deriviamo una chiave stabile dai secret già presenti
+  // (ADMIN_IMPORT_KEY / NEON_DATABASE_URL / DATABASE_URL) invece di rigenerarla casualmente.
+  const seed = [getAdminImportKey(), getNeonConnectionString()].filter(Boolean).join("|");
+  if (seed) {
+    return crypto
+      .createHmac("sha256", "casalavoropro-edge-jwt-fallback-v1")
+      .update(seed)
+      .digest("hex");
+  }
+  if (!generatedJwtSecret) {
+    generatedJwtSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return generatedJwtSecret;
 }
 
 export function getNeonConnectionString(): string {
-  return (
-    (typeof process !== "undefined"
-      ? process.env.NEON_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim()
-      : "") ||
-    runtimeEnv.NEON_DATABASE_URL?.trim() ||
-    runtimeEnv.DATABASE_URL?.trim() ||
-    ""
-  );
+  return readEnv("NEON_DATABASE_URL") || readEnv("DATABASE_URL") || "";
 }
 
 export function getAdminImportKey(): string {
-  return (
-    (typeof process !== "undefined" ? process.env.ADMIN_IMPORT_KEY?.trim() : "") ||
-    runtimeEnv.ADMIN_IMPORT_KEY?.trim() ||
-    ""
-  );
+  return readEnv("ADMIN_IMPORT_KEY") || "";
 }
 
 export const serverEnv = {
@@ -71,7 +86,7 @@ export const serverEnv = {
     return getAdminImportKey();
   },
   get jwtSecret(): string {
-    return readEnv("JWT_SECRET") || getGeneratedJwtSecret();
+    return readEnv("JWT_SECRET") || getFallbackJwtSecret();
   },
   get geminiApiKey(): string {
     return readEnv("GEMINI_API_KEY");

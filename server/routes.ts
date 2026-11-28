@@ -3060,9 +3060,11 @@ function isAdminAuthorized(req: express.Request): boolean {
   if (user && user.role === "admin") return true;
 
   const cookieToken = req.cookies?.admin_session;
-  if (cookieToken) {
+  const headerToken = typeof req.headers["x-admin-session"] === "string" ? req.headers["x-admin-session"].trim() : "";
+  for (const candidate of [cookieToken, headerToken]) {
+    if (!candidate) continue;
     try {
-      const payload = jwt.verify(String(cookieToken), JWT_SECRET) as { role?: string; type?: string };
+      const payload = jwt.verify(String(candidate), JWT_SECRET) as { role?: string; type?: string };
       if (payload.type === "admin_import" && payload.role === "admin") return true;
     } catch {
       /* token non valido o scaduto */
@@ -3097,14 +3099,15 @@ apiRouter.post("/admin/auth", (req, res) => {
 
   const adminToken = jwt.sign({ role: "admin", type: "admin_import" }, JWT_SECRET, { expiresIn: "4h" });
   const isSecure = req.secure || req.headers["x-forwarded-proto"] === "https";
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
   res.cookie("admin_session", adminToken, {
     httpOnly: true,
     path: "/",
-    sameSite: isSecure ? "none" : "lax",
+    sameSite: isSecure && fetchSite === "cross-site" ? "none" : "lax",
     secure: isSecure,
     maxAge: 4 * 60 * 60 * 1000,
   });
-  res.json({ ok: true });
+  res.json({ ok: true, admin_token: adminToken });
 });
 
 apiRouter.post("/admin/logout", (_req, res) => {

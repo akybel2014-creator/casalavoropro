@@ -23,6 +23,27 @@ export function isNeonConfiguredCore(): boolean {
   return /^postgres(?:ql)?:\/\//i.test(conn);
 }
 
+/**
+ * Normalizza la connection string Neon per il driver HTTP `@neondatabase/serverless`
+ * o per `pg`: preserva `sslmode=require` e rimuove `channel_binding`, che su HTTP `/sql`
+ * (e su alcuni parser edge) può generare errori pur essendo pensato solo per TCP SCRAM-PLUS.
+ */
+export function normalizeNeonConnectionString(rawConn: string, stripChannelBinding = true): string {
+  const trimmed = String(rawConn || "").trim();
+  if (!/^postgres(?:ql)?:\/\//i.test(trimmed)) return trimmed;
+  try {
+    const protoMatch = trimmed.match(/^(postgres(?:ql)?:)\/\//i);
+    const scheme = protoMatch ? protoMatch[1].toLowerCase() : "postgresql:";
+    const parsed = new URL("http://" + trimmed.replace(/^postgres(?:ql)?:\/\//i, ""));
+    if (stripChannelBinding && parsed.searchParams.has("channel_binding")) {
+      parsed.searchParams.delete("channel_binding");
+    }
+    return `${scheme}//${parsed.href.slice("http://".length)}`;
+  } catch {
+    return trimmed;
+  }
+}
+
 export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
   Idraulica: ["Idraulica", "Idraulico"],
   Idraulico: ["Idraulico", "Idraulica"],
@@ -221,14 +242,45 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
 ];
 
 export function sanitizePgError(err: any, fallback = "Errore di connessione al database PostgreSQL."): string {
-  const code = String(err?.code || "");
+  const code = String(err?.code || err?.sourceError?.code || "").toUpperCase();
+  const rawMsg = String(err?.message || err?.sourceError?.message || "");
+  const msg = rawMsg.replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, "postgresql://[redacted]");
+  const low = msg.toLowerCase();
+
   if (code === "23505") return "Esiste già un record con questo identificativo o valore univoco.";
   if (code === "23502") return "Mancano alcuni campi obbligatori richiesti dalla tabella.";
   if (code === "22P02") return "Formato non valido per uno dei valori numerici, array o JSON.";
   if (code === "42P01") return "Tabella non trovata su Neon. Inizializza prima lo schema.";
-  if (code === "28P01" || code === "28000") return "Autenticazione al database Neon fallita. Verifica DATABASE_URL / NEON_DATABASE_URL.";
-  if (code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "ETIMEDOUT") {
-    return "Impossibile raggiungere il server PostgreSQL di Neon. Verifica la connessione e SSL.";
+  if (code === "42601") return "Errore di sintassi nella query SQL verso Neon.";
+  if (code === "42501") return "Permessi insufficienti sul database Neon per eseguire l'operazione.";
+  if (code === "3D000" || low.includes("does not exist")) {
+    return "Database indicato nella connection string non trovato su Neon.";
+  }
+  if (code === "53300" || low.includes("too many clients")) {
+    return "Limite massimo di connessioni Neon raggiunto. Riprova tra qualche secondo.";
+  }
+  if (code === "28P01" || code === "28000" || low.includes("password authentication failed") || low.includes("http status 401") || low.includes("http status 403")) {
+    return "Autenticazione al database Neon fallita. Verifica username e password in NEON_DATABASE_URL / DATABASE_URL.";
+  }
+  if (
+    code === "ECONNREFUSED" ||
+    code === "ENOTFOUND" ||
+    code === "ETIMEDOUT" ||
+    code === "08001" ||
+    code === "08006" ||
+    low.includes("error connecting to database") ||
+    low.includes("fetch failed")
+  ) {
+    return "Impossibile raggiungere il server PostgreSQL di Neon. Verifica hostname e connettività SSL.";
+  }
+  if (low.includes("wrong url scheme") || low.includes("not a valid url") || low.includes("missing user, host or database")) {
+    return "Formato di NEON_DATABASE_URL / DATABASE_URL non valido: verifica schema postgresql://, utente, host e nome database.";
+  }
+  if (low.includes("channel_binding")) {
+    return "Parametro channel_binding non supportato sull'endpoint HTTP di Neon: verifica la connection string.";
+  }
+  if (low.includes("http status 400") || low.includes("http status 500") || low.includes("http status 502") || low.includes("http status 503")) {
+    return "L'endpoint HTTP di Neon ha restituito un errore: verifica che la connection string punti a un database Neon attivo.";
   }
   return fallback;
 }
@@ -740,7 +792,9 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const role = ["privato", "azienda", "admin"].includes(roleRaw) ? roleRaw : "privato";
     const passwordHash = raw.password_hash
       ? String(raw.password_hash).trim()
-      : hashPasswordCore(String(raw.password || crypto.randomBytes(16).toString("hex")));
+      : raw.password
+      ? hashPasswordCore(String(raw.password))
+      : `!imported-${newUuidOrHex()}`;
 
     return {
       id,

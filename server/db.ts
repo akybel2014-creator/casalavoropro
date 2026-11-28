@@ -14,6 +14,7 @@ import {
   normalizeBoolean,
   normalizeImportRow,
   normalizeJsonb,
+  normalizeNeonConnectionString,
   normalizeNumber,
   normalizeTextArray,
   parseCsvRows,
@@ -49,8 +50,9 @@ export function isNeonConfigured(): boolean {
 }
 
 export function getPool(): Pool | null {
-  const conn = getNeonConnectionString();
-  if (!/^postgres(?:ql)?:\/\//i.test(conn)) return null;
+  const rawConn = getNeonConnectionString();
+  if (!/^postgres(?:ql)?:\/\//i.test(rawConn)) return null;
+  const conn = normalizeNeonConnectionString(rawConn, true);
 
   if (!pool) {
     const isLocal = /localhost|127\.0\.0\.1/i.test(conn);

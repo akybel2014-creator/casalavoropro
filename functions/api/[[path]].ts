@@ -24,6 +24,7 @@ import {
   mapProfiloRow,
   newUuidOrHex,
   normalizeImportRow,
+  normalizeNeonConnectionString,
   nowIsoCore,
   parseImportPayload,
   sanitizePgError,
@@ -39,21 +40,42 @@ const FOUNDER_LIMIT = 50;
 let schemaInitializedForConn: string | null = null;
 
 function getSqlClient() {
-  const conn = getNeonConnectionString();
-  if (!/^postgres(?:ql)?:\/\//i.test(conn)) return null;
-  return neon(conn, { fullResults: true });
+  const rawConn = getNeonConnectionString();
+  if (!/^postgres(?:ql)?:\/\//i.test(rawConn)) return null;
+  const conn = normalizeNeonConnectionString(rawConn, true);
+  return { sql: neon(conn, { fullResults: true }), conn };
 }
 
-async function ensureNeonSchemaEdge() {
-  const conn = getNeonConnectionString();
-  const sql = getSqlClient();
-  if (!sql) {
+async function ensureNeonSchemaEdge(forceVerify = false) {
+  const client = getSqlClient();
+  if (!client) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
   }
-  if (schemaInitializedForConn === conn) return sql;
-  for (const stmt of NEON_SCHEMA_STATEMENTS) {
-    await sql.query(stmt, []);
+  const { sql, conn } = client;
+  if (!forceVerify && schemaInitializedForConn === conn) return sql;
+
+  if (!forceVerify) {
+    const check = await sql.query(
+      `SELECT
+         to_regclass('public.profili') IS NOT NULL AS p,
+         to_regclass('public.aziende') IS NOT NULL AS a,
+         to_regclass('public.mercatino') IS NOT NULL AS m,
+         to_regclass('public.statistiche_sito') IS NOT NULL AS s,
+         to_regclass('public.recensioni') IS NOT NULL AS r,
+         to_regclass('public.offerte_lavoro') IS NOT NULL AS o,
+         to_regclass('public.preferiti') IS NOT NULL AS pa,
+         to_regclass('public.preferiti_annunci') IS NOT NULL AS pm,
+         to_regclass('public.password_reset_tokens') IS NOT NULL AS pr`,
+      []
+    );
+    const row = check.rows[0];
+    if (row && row.p && row.a && row.m && row.s && row.r && row.o && row.pa && row.pm && row.pr) {
+      schemaInitializedForConn = conn;
+      return sql;
+    }
   }
+
+  await sql.transaction((txn) => NEON_SCHEMA_STATEMENTS.map((stmt) => txn.query(stmt, [])));
   schemaInitializedForConn = conn;
   return sql;
 }
@@ -99,9 +121,11 @@ function buildCookieHeader(
   name: string,
   value: string,
   maxAgeSeconds: number,
-  secure: boolean
+  secure: boolean,
+  req?: Request
 ): string {
-  const sameSite = secure ? "None" : "Lax";
+  const fetchSite = req?.headers.get("sec-fetch-site")?.toLowerCase() || "";
+  const sameSite = secure && fetchSite === "cross-site" ? "None" : "Lax";
   const parts = [
     `${name}=${encodeURIComponent(value)}`,
     "Path=/",
@@ -158,8 +182,8 @@ function appendAuthCookies(headers: Headers, req: Request, userId: string, email
   const access_token = signJwt({ sub: userId, email, type: "access" }, 2 * 60 * 60);
   const refresh_token = signJwt({ sub: userId, email, type: "refresh" }, 14 * 24 * 60 * 60);
   const secure = isHttpsRequest(req);
-  headers.append("Set-Cookie", buildCookieHeader("access_token", access_token, 2 * 60 * 60, secure));
-  headers.append("Set-Cookie", buildCookieHeader("refresh_token", refresh_token, 14 * 24 * 60 * 60, secure));
+  headers.append("Set-Cookie", buildCookieHeader("access_token", access_token, 2 * 60 * 60, secure, req));
+  headers.append("Set-Cookie", buildCookieHeader("refresh_token", refresh_token, 14 * 24 * 60 * 60, secure, req));
   return { access_token, refresh_token };
 }
 
@@ -190,8 +214,10 @@ async function getAuthedUser(req: Request, url: URL) {
 function isAdminAuthorizedEdge(req: Request, user: ReturnType<typeof mapProfiloRow>): boolean {
   if (user && user.role === "admin") return true;
   const cookies = parseCookies(req);
-  if (cookies.admin_session) {
-    const payload = verifyJwt(cookies.admin_session);
+  const headerToken = (req.headers.get("x-admin-session") || "").trim();
+  for (const candidate of [cookies.admin_session, headerToken]) {
+    if (!candidate) continue;
+    const payload = verifyJwt(candidate);
     if (payload && payload.type === "admin_import" && payload.role === "admin") {
       return true;
     }
@@ -303,13 +329,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       const adminToken = signJwt({ role: "admin", type: "admin_import" }, 4 * 60 * 60);
       const headers = new Headers();
-      headers.append("Set-Cookie", buildCookieHeader("admin_session", adminToken, 4 * 60 * 60, isHttpsRequest(req)));
-      return jsonRes({ ok: true }, 200, headers);
+      headers.append("Set-Cookie", buildCookieHeader("admin_session", adminToken, 4 * 60 * 60, isHttpsRequest(req), req));
+      return jsonRes({ ok: true, admin_token: adminToken }, 200, headers);
     }
 
     if (method === "POST" && path === "/admin/logout") {
       const headers = new Headers();
-      headers.append("Set-Cookie", buildCookieHeader("admin_session", "", 0, isHttpsRequest(req)));
+      headers.append("Set-Cookie", buildCookieHeader("admin_session", "", 0, isHttpsRequest(req), req));
       return jsonRes({ ok: true }, 200, headers);
     }
 
@@ -324,12 +350,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (neonConfigured && authorized) {
         try {
-          await ensureNeonSchemaEdge();
+          const sql = await ensureNeonSchemaEdge();
           neonConnected = true;
-          for (const tbl of ALLOWED_IMPORT_TABLES) {
-            const r = await edgeQuery(`SELECT COUNT(*)::int AS c FROM ${tbl}`);
-            counts[tbl] = Number(r.rows[0]?.c ?? 0);
-          }
+          const countResults = await sql.transaction((txn) =>
+            ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, []))
+          );
+          ALLOWED_IMPORT_TABLES.forEach((tbl, idx) => {
+            counts[tbl] = Number(countResults[idx]?.rows[0]?.c ?? 0);
+          });
         } catch (err: any) {
           neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
         }
@@ -361,7 +389,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         try {
           schemaInitializedForConn = null;
-          await ensureNeonSchemaEdge();
+          await ensureNeonSchemaEdge(true);
           return jsonRes({ ok: true, message: "Schema Neon verificato e tabelle pronte." });
         } catch (err: any) {
           return jsonRes({ detail: sanitizePgError(err, "Impossibile inizializzare le tabelle su Neon.") }, 500);
@@ -650,8 +678,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     if (method === "POST" && path === "/auth/logout") {
       const headers = new Headers();
       const secure = isHttpsRequest(req);
-      headers.append("Set-Cookie", buildCookieHeader("access_token", "", 0, secure));
-      headers.append("Set-Cookie", buildCookieHeader("refresh_token", "", 0, secure));
+      headers.append("Set-Cookie", buildCookieHeader("access_token", "", 0, secure, req));
+      headers.append("Set-Cookie", buildCookieHeader("refresh_token", "", 0, secure, req));
       return jsonRes({ ok: true }, 200, headers);
     }
 

@@ -19,5 +19,5 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "server.ts", "server"]
+  "include": ["src", "server.ts", "server", "functions"]
 }

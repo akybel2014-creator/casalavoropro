@@ -240,7 +240,7 @@ export default function Aziende() {
         };
     }, [fetchItems]);
 
-    // Gestisce raggio e ordinamento per distanza sui risultati già caricati senza rilanciare query Supabase
+    // Gestisce raggio e ordinamento per distanza sui risultati già caricati senza rilanciare query sul database
     const items = useMemo(() => {
         if (rawItems === null) return null;
         if (!geo) return rawItems;

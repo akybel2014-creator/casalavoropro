@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { api, formatApiError } from "@/lib/api";
 
 export default function Login() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { login } = useAuth();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -26,7 +27,12 @@ export default function Login() {
         try {
             const { user } = await login(email, password);
             toast.success(`Bentornato, ${user.name}!`);
-            navigate(dashboardPathFor(user.role));
+            const rawFrom = location.state?.from;
+            const safeFrom =
+                typeof rawFrom === "string" && rawFrom.startsWith("/") && !rawFrom.startsWith("//")
+                    ? rawFrom
+                    : null;
+            navigate(safeFrom || dashboardPathFor(user.role));
         } catch (err) {
             setError(err?.message || formatApiError(err));
         } finally {

@@ -15,9 +15,12 @@ CasaLavoroPRO è il marketplace italiano che unisce privati, aziende e professio
    npm install
    ```
 2. Configura le variabili d'ambiente (vedi `.env.example`):
+   - `NEON_DATABASE_URL`: stringa di connessione PostgreSQL Neon per il marketplace
+   - `NEON_GESTIONALE_DATABASE_URL`: stringa di connessione PostgreSQL Neon dedicata al Gestionale Preventivi
+   - `BACKEND_ORIGIN`: origine opzionale del backend Node per il proxy delle API su Cloudflare Pages
+   - `JWT_SECRET`: segreto per la firma dei token di sessione
    - `GEMINI_API_KEY`: chiave API Gemini per analisi bollette e macchinari
-   - `JWT_SECRET`: segreto per la firma dei token di sessione (opzionale in sviluppo)
-   - `VITE_MAPBOX_TOKEN`: token Mapbox opzionale per geocoding (fallback automatico su OpenStreetMap Nominatim)
+   - `VITE_APP_DOWNLOAD_URL`: URL opzionale personalizzato per il collegamento diretto al gestionale/app
 3. Avvia il server di sviluppo (porta `3000`):
    ```bash
    npm run dev

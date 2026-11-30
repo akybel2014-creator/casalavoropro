@@ -51,6 +51,8 @@ import {
   sanitizePgError,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
+import { gestionaleQuery, isNeonGestionaleConfigured } from "./gestionale-db.ts";
+import { sanitizeGestionaleSnapshot } from "./gestionale-core.ts";
 
 export const apiRouter = express.Router();
 
@@ -120,17 +122,6 @@ apiRouter.use(async (req, _res, next) => {
     /* token assente o scaduto: gestito dai middleware successivi */
   }
   next();
-});
-
-apiRouter.get("/config/supabase", (_req, res) => {
-  const url = serverEnv.supabaseUrl;
-  const anonKey = serverEnv.supabaseAnonKey;
-  res.json({
-    configured: Boolean(url && anonKey),
-    neonConfigured: isNeonConfigured(),
-    url,
-    anonKey,
-  });
 });
 
 const upload = multer({
@@ -3150,7 +3141,7 @@ apiRouter.get("/admin/status", async (req, res) => {
 
 apiRouter.post("/admin/init-schema", requireAdminAccess, async (_req, res) => {
   if (!isNeonConfigured()) {
-    res.status(400).json({ detail: "Variabile DATABASE_URL (o NEON_DATABASE_URL) non impostata sul server." });
+    res.status(400).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
     return;
   }
   try {
@@ -3204,7 +3195,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     return;
   }
   if (!isNeonConfigured()) {
-    res.status(400).json({ detail: "Database Neon non configurato. Imposta DATABASE_URL sul server." });
+    res.status(400).json({ detail: "Database Neon non configurato. Imposta NEON_DATABASE_URL sul server." });
     return;
   }
 
@@ -3223,3 +3214,93 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     });
   }
 });
+
+// ---------- GESTIONALE LOCAL-FIRST CLOUD SYNC ----------
+
+apiRouter.get("/gestionale/status", (req, res) => {
+  const user = getUserFromRequest(req);
+  const neonConfigured = isNeonGestionaleConfigured();
+  res.json({
+    neon_configured: neonConfigured,
+    authenticated: Boolean(user),
+    storage: neonConfigured ? "neon" : "memory",
+  });
+});
+
+apiRouter.get("/gestionale", requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.user!.id;
+  if (isNeonGestionaleConfigured()) {
+    try {
+      const { rows } = await gestionaleQuery(
+        `SELECT payload, synced_at FROM gestionale_workspaces WHERE user_id = $1 LIMIT 1`,
+        [userId]
+      );
+      if (!rows[0]) {
+        res.json({ snapshot: null, synced_at: null, storage: "neon" });
+        return;
+      }
+      const syncedAt =
+        rows[0].synced_at instanceof Date ? rows[0].synced_at.toISOString() : String(rows[0].synced_at || nowIso());
+      const snapshot = sanitizeGestionaleSnapshot({ ...(rows[0].payload || {}), last_synced_at: syncedAt });
+      res.json({ snapshot, synced_at: syncedAt, storage: "neon" });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile leggere il gestionale da Neon.") });
+      return;
+    }
+  }
+
+  const entry = db.gestionale_workspaces.get(userId);
+  if (!entry) {
+    res.json({ snapshot: null, synced_at: null, storage: "memory" });
+    return;
+  }
+  const snapshot = sanitizeGestionaleSnapshot({ ...(entry.payload || {}), last_synced_at: entry.synced_at });
+  res.json({ snapshot, synced_at: entry.synced_at, storage: "memory" });
+});
+
+async function handleGestionaleSync(req: AuthedRequest, res: express.Response) {
+  const userId = req.user!.id;
+  const rawPayload = req.body?.snapshot ?? req.body;
+  if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+    res.status(400).json({ detail: "Payload gestionale non valido." });
+    return;
+  }
+
+  const syncedAt = nowIso();
+  const sanitized = sanitizeGestionaleSnapshot(rawPayload);
+  const finalSnapshot = { ...sanitized, last_synced_at: syncedAt };
+  const az = aziendaForUser(userId);
+  const aziendaNome = az?.nome || req.user!.name || "";
+
+  if (isNeonGestionaleConfigured()) {
+    try {
+      await gestionaleQuery(
+        `INSERT INTO gestionale_workspaces (user_id, user_email, azienda_nome, payload, client_updated_at, synced_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz, $6::timestamptz)
+         ON CONFLICT (user_id) DO UPDATE SET
+           user_email = EXCLUDED.user_email,
+           azienda_nome = CASE WHEN EXCLUDED.azienda_nome <> '' THEN EXCLUDED.azienda_nome ELSE gestionale_workspaces.azienda_nome END,
+           payload = EXCLUDED.payload,
+           client_updated_at = EXCLUDED.client_updated_at,
+           synced_at = EXCLUDED.synced_at`,
+        [userId, req.user!.email || "", aziendaNome, JSON.stringify(finalSnapshot), finalSnapshot.updated_at, syncedAt]
+      );
+      res.json({ ok: true, snapshot: finalSnapshot, synced_at: syncedAt, storage: "neon" });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Impossibile sincronizzare il gestionale su Neon.") });
+      return;
+    }
+  }
+
+  db.gestionale_workspaces.set(userId, {
+    payload: finalSnapshot,
+    client_updated_at: finalSnapshot.updated_at,
+    synced_at: syncedAt,
+  });
+  res.json({ ok: true, snapshot: finalSnapshot, synced_at: syncedAt, storage: "memory" });
+}
+
+apiRouter.put("/gestionale", requireAuth, handleGestionaleSync);
+apiRouter.post("/gestionale", requireAuth, handleGestionaleSync);

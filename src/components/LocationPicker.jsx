@@ -4,8 +4,6 @@ import { MapPin, Navigation, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "";
-
 export default function LocationPicker({ value, onChange, placeholder, testPrefix = "location" }) {
     const [text, setText] = useState("");
     const [suggestions, setSuggestions] = useState([]);
@@ -13,7 +11,6 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
     const reqId = useRef(0);
 
     useEffect(() => {
-        if (!MAPBOX_TOKEN) return undefined;
         if (text.trim().length < 3) {
             setSuggestions([]);
             return undefined;
@@ -21,16 +18,19 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
         const id = ++reqId.current;
         const timer = setTimeout(async () => {
             try {
-                const url = `https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(
+                const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
                     text.trim(),
-                )}&autocomplete=true&limit=5&language=it&access_token=${MAPBOX_TOKEN}`;
+                )}&countrycodes=it&limit=5&accept-language=it`;
                 const res = await fetch(url);
+                if (!res.ok) return;
                 const data = await res.json();
-                if (id === reqId.current) setSuggestions(data.features || []);
+                if (id === reqId.current) {
+                    setSuggestions(Array.isArray(data) ? data : []);
+                }
             } catch {
                 /* suggerimenti opzionali: ignora errori di rete */
             }
-        }, 300);
+        }, 350);
         return () => clearTimeout(timer);
     }, [text]);
 
@@ -72,37 +72,41 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
                 </div>
             ) : (
                 <div className="flex flex-col sm:flex-row gap-2">
-                    {MAPBOX_TOKEN && (
-                        <div className="relative flex-1">
-                            <Input
-                                value={text}
-                                onChange={(e) => setText(e.target.value)}
-                                placeholder={placeholder || "Cerca un indirizzo o una città"}
-                                data-testid={`${testPrefix}-search-input`}
-                                className="bg-navy/80 border-white/10 text-white placeholder:text-slate-500"
-                            />
-                            {suggestions.length > 0 && (
-                                <ul className="absolute z-20 mt-1 w-full rounded-xl border border-white/10 bg-navy-700 shadow-2xl overflow-hidden" data-testid={`${testPrefix}-suggestions`}>
-                                    {suggestions.map((s, i) => (
-                                        <li key={s.id || i}>
+                    <div className="relative flex-1">
+                        <Input
+                            value={text}
+                            onChange={(e) => setText(e.target.value)}
+                            placeholder={placeholder || "Cerca un indirizzo o una città"}
+                            data-testid={`${testPrefix}-search-input`}
+                            className="bg-navy/80 border-white/10 text-white placeholder:text-slate-500"
+                        />
+                        {suggestions.length > 0 && (
+                            <ul className="absolute z-20 mt-1 w-full rounded-xl border border-white/10 bg-navy-700 shadow-2xl overflow-hidden" data-testid={`${testPrefix}-suggestions`}>
+                                {suggestions.map((s, i) => {
+                                    const label = s.display_name || text;
+                                    return (
+                                        <li key={s.place_id || i}>
                                             <button
                                                 type="button"
                                                 className="w-full px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-white/5 hover:text-white"
                                                 onClick={() => {
-                                                    const [lng, lat] = s.geometry.coordinates;
-                                                    onChange({ lat, lng, label: s.properties.full_address || s.properties.name || text });
-                                                    setText(s.properties.full_address || s.properties.name || text);
+                                                    const lat = parseFloat(s.lat);
+                                                    const lng = parseFloat(s.lon);
+                                                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                                                        onChange({ lat, lng, label });
+                                                        setText(label);
+                                                    }
                                                     setSuggestions([]);
                                                 }}
                                             >
-                                                {s.properties.full_address || s.properties.name}
+                                                {label}
                                             </button>
                                         </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </div>
-                    )}
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </div>
                     <Button
                         type="button"
                         variant="outline"

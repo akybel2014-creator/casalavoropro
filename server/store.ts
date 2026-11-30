@@ -339,6 +339,7 @@ export const db = {
   files: new Map<string, StoredFile>(),
   password_reset_tokens: [] as Array<{ token: string; email: string; used: boolean; expires_at: number }>,
   payment_transactions: [] as PaymentTxDoc[],
+  gestionale_workspaces: new Map<string, { payload: any; client_updated_at: string; synced_at: string }>(),
   site_visits: 0,
 };
 
@@ -409,7 +410,7 @@ export function notify(userId: string, titolo: string, messaggio: string, link =
 }
 
 export function notifyAdmins(_titolo: string, _messaggio: string, _link = "") {
-  // no-op: sezione admin rimossa, gestione tramite Supabase
+  // no-op: pannello amministrazione gestito tramite import Neon
 }
 
 export function createAuthTokens(userId: string, email: string) {

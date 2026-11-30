@@ -127,7 +127,7 @@ const JSON_SAMPLES = {
             {
                 id: "homepage_visits",
                 count: 1420,
-                metadata: { fonte: "migrazione_supabase", aggiornato: "2026-11-28" },
+                metadata: { fonte: "importazione_neon", aggiornato: "2026-11-28" },
             },
         ],
         null,
@@ -492,7 +492,7 @@ export default function AdminImport() {
                                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
                                 <span>
                                     Variabile d'ambiente <code>ADMIN_IMPORT_KEY</code> non ancora configurata sul server. Impostala prima
-                                    nelle variabili di ambiente insieme a <code>DATABASE_URL</code>.
+                                    nelle variabili di ambiente insieme a <code>NEON_DATABASE_URL</code>.
                                 </span>
                             </div>
                         )}
@@ -536,7 +536,7 @@ export default function AdminImport() {
                                     ) : (
                                         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-semibold text-amber-300">
                                             <AlertTriangle className="h-3.5 w-3.5" />{" "}
-                                            {status.neon_configured ? "Connessione Neon in errore" : "DATABASE_URL non configurata"}
+                                            {status.neon_configured ? "Connessione Neon in errore" : "NEON_DATABASE_URL non configurata"}
                                         </span>
                                     )}
                                     {status.neon_error && <span className="text-xs text-red-400">{status.neon_error}</span>}

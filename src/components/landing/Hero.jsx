@@ -1,9 +1,9 @@
 import { useRef, useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
     Search, ShieldCheck, Star, MapPin, Camera,
-    ImagePlus, X, Loader2, Send, FileText, Smartphone, Download
+    ImagePlus, X, Loader2, Send, FileText, Smartphone, Download, Wrench, ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -304,12 +304,12 @@ export default function Hero() {
             <div className="absolute bottom-0 left-0 h-72 w-72 rounded-full bg-brand-amber/10 blur-[120px]" aria-hidden="true" />
 
             <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-32 pb-16 sm:pb-24">
-                {/* Pulsante download App Gestionale Mobile centrato subito sotto il menu di navigazione */}
+                {/* Pulsanti App Gestionale Mobile + Gestionale Web centrati sotto il menu di navigazione */}
                 <motion.div
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.6 }}
-                    className="mb-8 sm:mb-10 flex justify-center"
+                    className="mb-8 sm:mb-10 flex flex-wrap items-center justify-center gap-3"
                     data-testid="hero-app-download-wrapper"
                 >
                     <a
@@ -333,6 +333,25 @@ export default function Hero() {
                         </span>
                         <Download className="h-4 w-4 ml-1 text-white transition-transform duration-300 group-hover:translate-y-0.5" />
                     </a>
+
+                    <Link
+                        to="/gestionale"
+                        data-testid="hero-gestionale-button"
+                        className="group inline-flex items-center gap-3 rounded-full border border-white/15 bg-navy-700/80 hover:border-brand hover:bg-navy-600 px-6 py-2.5 text-white shadow-lg transition-all duration-300 hover:-translate-y-0.5"
+                    >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand/15 border border-brand/30">
+                            <Wrench className="h-4 w-4 text-brand" />
+                        </span>
+                        <span className="flex flex-col text-left leading-tight">
+                            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                                Local-First Online
+                            </span>
+                            <span className="font-display text-sm sm:text-base font-bold text-white">
+                                Gestionale Preventivi
+                            </span>
+                        </span>
+                        <ArrowRight className="h-4 w-4 ml-1 text-brand transition-transform duration-300 group-hover:translate-x-0.5" />
+                    </Link>
                 </motion.div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">

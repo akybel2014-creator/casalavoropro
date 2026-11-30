@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GESTIONALE_TARGET_URL, isExternalGestionaleUrl } from "@/lib/gestionaleLink";
 
 const PRIVATO = {
     title: "Sei un Privato?",
@@ -29,8 +30,8 @@ const AZIENDA = {
     cta: "Registrati gratis",
     to: "/registrati?ruolo=azienda",
     testid: "cta-azienda-button",
-    gestionaleCta: "Scopri il Gestionale per Artigiani",
-    gestionaleTo: "/registrati?ruolo=azienda",
+    gestionaleCta: "Apri Gestionale Preventivi",
+    gestionaleTo: GESTIONALE_TARGET_URL,
 };
 
 function CtaCard({ data, variant }) {
@@ -78,13 +79,25 @@ function CtaCard({ data, variant }) {
                 {data.cta} <ArrowRight className="h-4 w-4 ml-2" />
             </Button>
             {data.gestionaleCta && (
-                <Button
-                    data-testid="gestionale-cta-button"
-                    onClick={() => navigate(data.gestionaleTo)}
-                    className="mt-3 w-full rounded-full px-6 font-semibold bg-navy/80 text-white hover:bg-navy-600 border border-white/20"
-                >
-                    {data.gestionaleCta} <ArrowRight className="h-4 w-4 ml-2" />
-                </Button>
+                isExternalGestionaleUrl(data.gestionaleTo) ? (
+                    <Button
+                        asChild
+                        data-testid="gestionale-cta-button"
+                        className="mt-3 w-full rounded-full px-6 font-semibold bg-navy/80 text-white hover:bg-navy-600 border border-white/20"
+                    >
+                        <a href={data.gestionaleTo} target="_blank" rel="noopener noreferrer">
+                            {data.gestionaleCta} <ArrowRight className="h-4 w-4 ml-2" />
+                        </a>
+                    </Button>
+                ) : (
+                    <Button
+                        data-testid="gestionale-cta-button"
+                        onClick={() => navigate(data.gestionaleTo)}
+                        className="mt-3 w-full rounded-full px-6 font-semibold bg-navy/80 text-white hover:bg-navy-600 border border-white/20"
+                    >
+                        {data.gestionaleCta} <ArrowRight className="h-4 w-4 ml-2" />
+                    </Button>
+                )
             )}
         </motion.div>
     );

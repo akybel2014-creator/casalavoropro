@@ -4,8 +4,14 @@ import {
   bindRuntimeEnv,
   getAdminImportKey,
   getNeonConnectionString,
+  getNeonGestionaleConnectionString,
   serverEnv,
 } from "../../server/env.ts";
+import {
+  GESTIONALE_SCHEMA_STATEMENTS,
+  isNeonGestionaleConfiguredCore,
+  sanitizeGestionaleSnapshot,
+} from "../../server/gestionale-core.ts";
 import {
   ALLOWED_IMPORT_TABLES,
   CATEGORIE_ANNUNCI_CORE,
@@ -38,12 +44,34 @@ interface CloudflarePagesContext {
 
 const FOUNDER_LIMIT = 50;
 let schemaInitializedForConn: string | null = null;
+let gestionaleSchemaInitForConn: string | null = null;
 
 function getSqlClient() {
   const rawConn = getNeonConnectionString();
   if (!/^postgres(?:ql)?:\/\//i.test(rawConn)) return null;
   const conn = normalizeNeonConnectionString(rawConn, true);
   return { sql: neon(conn, { fullResults: true }), conn };
+}
+
+function getGestionaleSqlClient() {
+  const rawConn = getNeonGestionaleConnectionString();
+  if (!/^postgres(?:ql)?:\/\//i.test(rawConn)) return null;
+  const conn = normalizeNeonConnectionString(rawConn, true);
+  return { sql: neon(conn, { fullResults: true }), conn };
+}
+
+async function ensureNeonGestionaleSchemaEdge() {
+  const client = getGestionaleSqlClient();
+  if (!client) {
+    throw new Error("Database Neon Gestionale non configurato (variabile NEON_GESTIONALE_DATABASE_URL mancante).");
+  }
+  const { sql, conn } = client;
+  if (gestionaleSchemaInitForConn === conn) return sql;
+  for (const stmt of GESTIONALE_SCHEMA_STATEMENTS) {
+    await sql.query(stmt, []);
+  }
+  gestionaleSchemaInitForConn = conn;
+  return sql;
 }
 
 async function ensureNeonSchemaEdge(forceVerify = false) {
@@ -293,17 +321,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         message: "CasaLavoroPRO API",
         database: isNeonConfiguredCore() ? "neon" : "not_configured",
         runtime: "cloudflare-pages",
-      });
-    }
-
-    if (method === "GET" && path === "/config/supabase") {
-      const sbUrl = serverEnv.supabaseUrl;
-      const anonKey = serverEnv.supabaseAnonKey;
-      return jsonRes({
-        configured: Boolean(sbUrl && anonKey),
-        neonConfigured: isNeonConfiguredCore(),
-        url: sbUrl,
-        anonKey,
       });
     }
 
@@ -1350,6 +1367,85 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       return jsonRes({ total: 0, per_risposta: {} });
+    }
+
+    // 8b. Gestionale Local-First Cloud Sync (NEON_GESTIONALE_DATABASE_URL)
+    if (method === "GET" && path === "/gestionale/status") {
+      const user = await getAuthedUser(req, url).catch(() => null);
+      const token = extractAuthToken(req, url);
+      const tokenValid = !user && !isNeonConfiguredCore() && token ? Boolean(verifyJwt(token)?.sub) : false;
+      const neonConfigured = isNeonGestionaleConfiguredCore();
+      return jsonRes({
+        neon_configured: neonConfigured,
+        authenticated: Boolean(user || tokenValid),
+        storage: neonConfigured ? "neon" : "memory",
+      });
+    }
+
+    if (path === "/gestionale" && (method === "GET" || method === "PUT" || method === "POST")) {
+      let user = await getAuthedUser(req, url);
+      if (!user && !isNeonConfiguredCore()) {
+        const token = extractAuthToken(req, url);
+        const payload = token ? verifyJwt(token) : null;
+        if (payload && (!payload.type || payload.type === "access") && payload.sub) {
+          user = {
+            id: String(payload.sub),
+            email: String(payload.email || ""),
+            name: String(payload.email || ""),
+            role: "azienda",
+            telefono: "",
+            avatar_url: null,
+            suspended: false,
+            created_at: nowIsoCore(),
+          };
+        }
+      }
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (!isNeonGestionaleConfiguredCore()) {
+        return jsonRes(
+          {
+            detail: "Database cloud del gestionale non configurato (imposta NEON_GESTIONALE_DATABASE_URL). I tuoi dati restano salvati in locale.",
+          },
+          503
+        );
+      }
+
+      const sql = await ensureNeonGestionaleSchemaEdge();
+      if (method === "GET") {
+        const { rows } = await sql.query(
+          `SELECT payload, synced_at FROM gestionale_workspaces WHERE user_id = $1 LIMIT 1`,
+          [user.id]
+        );
+        if (!rows[0]) {
+          return jsonRes({ snapshot: null, synced_at: null, storage: "neon" });
+        }
+        const syncedAt =
+          rows[0].synced_at instanceof Date ? rows[0].synced_at.toISOString() : String(rows[0].synced_at || nowIsoCore());
+        const snapshot = sanitizeGestionaleSnapshot({ ...(rows[0].payload || {}), last_synced_at: syncedAt });
+        return jsonRes({ snapshot, synced_at: syncedAt, storage: "neon" });
+      }
+
+      const body = await readJsonBody(req);
+      const rawPayload = body?.snapshot ?? body;
+      if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+        return jsonRes({ detail: "Payload gestionale non valido." }, 400);
+      }
+      const syncedAt = nowIsoCore();
+      const sanitized = sanitizeGestionaleSnapshot(rawPayload);
+      const finalSnapshot = { ...sanitized, last_synced_at: syncedAt };
+
+      await sql.query(
+        `INSERT INTO gestionale_workspaces (user_id, user_email, azienda_nome, payload, client_updated_at, synced_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz, $6::timestamptz)
+         ON CONFLICT (user_id) DO UPDATE SET
+           user_email = EXCLUDED.user_email,
+           azienda_nome = CASE WHEN EXCLUDED.azienda_nome <> '' THEN EXCLUDED.azienda_nome ELSE gestionale_workspaces.azienda_nome END,
+           payload = EXCLUDED.payload,
+           client_updated_at = EXCLUDED.client_updated_at,
+           synced_at = EXCLUDED.synced_at`,
+        [user.id, user.email || "", user.name || "", JSON.stringify(finalSnapshot), finalSnapshot.updated_at, syncedAt]
+      );
+      return jsonRes({ ok: true, snapshot: finalSnapshot, synced_at: syncedAt, storage: "neon" });
     }
 
     // 9. Optional Proxy Fallback verso backend Node esterno (se BACKEND_ORIGIN è configurato)

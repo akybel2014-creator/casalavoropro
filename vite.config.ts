@@ -16,5 +16,5 @@ export default defineConfig({
     hmr: false,
     allowedHosts: true,
   },
-  envPrefix: ["VITE_", "SUPABASE_"],
+  envPrefix: ["VITE_"],
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, CreditCard, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Zap, ArrowLeft, Plus, Heart, Lock } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, CreditCard, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Zap, ArrowLeft, Plus, Heart, Lock, FolderKanban } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,22 +18,46 @@ import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { OfferteLavoroPanel } from "@/components/OfferteLavoroPanel";
 import { InterventiPanel } from "@/components/InterventiPanel";
 import RichiestaFotoGallery from "@/components/RichiestaFotoGallery";
+import { GESTIONALE_TARGET_URL, isExternalGestionaleUrl } from "@/lib/gestionaleLink";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const FILES_BASE = "/api/files/";
 
 // Box arancione d'azione rapida: sfondo scuro profondo, testo bianco, bordo arancione pieno.
 function HubBox({ to, testid, Icon, title, desc }) {
+    const cls =
+        "group rounded-2xl border-2 border-brand p-6 sm:p-7 text-left shadow-lg shadow-brand/5 transition-colors hover:bg-brand/10";
+    const inner = (
+        <>
+            <Icon className="h-8 w-8 text-brand" />
+            <p className="mt-4 font-display font-bold text-white text-lg sm:text-xl leading-tight">{title}</p>
+            <p className="mt-1 text-sm text-slate-300">{desc}</p>
+        </>
+    );
+
+    if (isExternalGestionaleUrl(to)) {
+        return (
+            <a
+                href={to}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={testid}
+                style={{ backgroundColor: "#0A0F1C" }}
+                className={cls}
+            >
+                {inner}
+            </a>
+        );
+    }
+
     return (
         <Link
             to={to}
             data-testid={testid}
             style={{ backgroundColor: "#0A0F1C" }}
-            className="group rounded-2xl border-2 border-brand p-6 sm:p-7 text-left shadow-lg shadow-brand/5 transition-colors hover:bg-brand/10"
+            className={cls}
         >
-            <Icon className="h-8 w-8 text-brand" />
-            <p className="mt-4 font-display font-bold text-white text-lg sm:text-xl leading-tight">{title}</p>
-            <p className="mt-1 text-sm text-slate-300">{desc}</p>
+            {inner}
         </Link>
     );
 }
@@ -312,7 +336,27 @@ export default function DashboardAzienda() {
                         <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Area aziende</p>
                         <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">{mine?.nome}</h1>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {isExternalGestionaleUrl(GESTIONALE_TARGET_URL) ? (
+                            <Button asChild size="sm" className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
+                                <a
+                                    href={GESTIONALE_TARGET_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="dashboard-gestionale-button"
+                                >
+                                    <FolderKanban className="h-3.5 w-3.5 mr-1.5" />
+                                    Gestionale Preventivi
+                                </a>
+                            </Button>
+                        ) : (
+                            <Button asChild size="sm" className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
+                                <Link to={GESTIONALE_TARGET_URL} data-testid="dashboard-gestionale-button">
+                                    <FolderKanban className="h-3.5 w-3.5 mr-1.5" />
+                                    Gestionale Preventivi
+                                </Link>
+                            </Button>
+                        )}
                         {mine?.plan === "pro" && <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand uppercase tracking-wide">Abbonamento PRO</span>}
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${VER_STYLES[mine?.verification_status]?.[0]}`}>
                             {VER_STYLES[mine?.verification_status]?.[1]}
@@ -322,6 +366,7 @@ export default function DashboardAzienda() {
 
                 {!section && (
                     <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="azienda-quick-actions">
+                        <HubBox to={GESTIONALE_TARGET_URL} testid="box-gestionale" Icon={FolderKanban} title="Gestionale Preventivi" desc="Il mio Gestionale: cantieri, clienti, preventivi, backup .json e sync cloud" />
                         <HubBox to="/dashboard/nuovo-intervento" testid="box-nuovo-intervento" Icon={Plus} title="Nuovo Intervento" desc="Registra un nuovo lavoro o cantiere" />
                         <HubBox to="/analisi-energetica" testid="box-scansione-ai" Icon={Zap} title="Scansione Energetica AI" desc="Analizza una bolletta" />
                         <HubBox to="/dashboard/cerca-operai" testid="box-cerca-operai" Icon={Megaphone} title="Cerca Operai" desc="Trova personale qualificato per la tua ditta" />
@@ -341,7 +386,29 @@ export default function DashboardAzienda() {
 
                 <div className="pb-2">
                     {section === "nuovo-intervento" && (
-                        <div className="mt-6" data-testid="nuovo-intervento-panel">
+                        <div className="mt-6 space-y-5" data-testid="nuovo-intervento-panel">
+                            <div className="rounded-2xl border border-brand/30 bg-brand/10 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <p className="font-display font-bold text-white text-base">Vuoi il gestionale completo Local-First?</p>
+                                    <p className="text-xs sm:text-sm text-slate-300">Gestisci cantieri, rubrica clienti, preventivi, scadenze, backup .json e sync cloud su Neon.</p>
+                                </div>
+                                <Button asChild className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold shrink-0">
+                                    {isExternalGestionaleUrl(GESTIONALE_TARGET_URL) ? (
+                                        <a
+                                            href={GESTIONALE_TARGET_URL}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="interventi-open-gestionale"
+                                        >
+                                            Apri Gestionale Preventivi
+                                        </a>
+                                    ) : (
+                                        <Link to={GESTIONALE_TARGET_URL} data-testid="interventi-open-gestionale">
+                                            Apri Gestionale Preventivi
+                                        </Link>
+                                    )}
+                                </Button>
+                            </div>
                             <InterventiPanel isPro={isPro} onGoToAbbonamento={() => navigate("/dashboard/profilo")} />
                         </div>
                     )}

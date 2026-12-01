@@ -508,8 +508,8 @@ export default function ArticleRistrutturazioniCasa() {
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Torna a tutti gli articoli del Blog
                     </Link>
-                    <Link to="/aziende?categoria=Ristrutturazioni" className="text-brand hover:underline">
-                        Visualizza le imprese verificate per ristrutturazioni →
+                    <Link to="/nuova-richiesta?categoria=Ristrutturazioni" className="text-brand hover:underline">
+                        Richiedi preventivi per ristrutturazioni nella tua zona →
                     </Link>
                 </div>
             </div>

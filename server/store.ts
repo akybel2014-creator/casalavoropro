@@ -339,7 +339,6 @@ export const db = {
   files: new Map<string, StoredFile>(),
   password_reset_tokens: [] as Array<{ token: string; email: string; used: boolean; expires_at: number }>,
   payment_transactions: [] as PaymentTxDoc[],
-  gestionale_workspaces: new Map<string, { payload: any; client_updated_at: string; synced_at: string }>(),
   site_visits: 0,
 };
 
@@ -348,9 +347,18 @@ export function cleanUser(u: UserDoc) {
   return rest;
 }
 
+export function isPublicAziendaDoc(a: any): boolean {
+  if (!a) return false;
+  if (Boolean(a.created_by_admin)) return false;
+  return Boolean(a.owner_id && String(a.owner_id).trim() !== "") || Boolean(a.is_claimed);
+}
+
 export function cleanAzienda(a: AziendaDoc, dropOwner = false) {
   const copy: any = { ...a };
-  if (dropOwner) delete copy.owner_id;
+  if (dropOwner) {
+    delete copy.owner_id;
+    delete copy.created_by_admin;
+  }
   return copy;
 }
 

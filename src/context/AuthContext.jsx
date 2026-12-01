@@ -42,6 +42,15 @@ function normalizeAziendaRow(row) {
     };
 }
 
+function normalizeUserRow(user) {
+    if (!user) return null;
+    const rawRole = String(user.role || "privato").trim().toLowerCase();
+    return {
+        ...user,
+        role: rawRole === "company" ? "azienda" : rawRole,
+    };
+}
+
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
     const [azienda, setAzienda] = useState(null);
@@ -51,7 +60,7 @@ export function AuthProvider({ children }) {
         try {
             const { data } = await api.get("/auth/me");
             if (data?.user) {
-                setUser(data.user);
+                setUser(normalizeUserRow(data.user));
                 setAzienda(normalizeAziendaRow(data.azienda));
                 return true;
             }
@@ -66,7 +75,7 @@ export function AuthProvider({ children }) {
                         setStoredTokens(refData.access_token, refData.refresh_token);
                         const { data: meData } = await api.get("/auth/me");
                         if (meData?.user) {
-                            setUser(meData.user);
+                            setUser(normalizeUserRow(meData.user));
                             setAzienda(normalizeAziendaRow(meData.azienda));
                             return true;
                         }
@@ -93,10 +102,11 @@ export function AuthProvider({ children }) {
                 password,
             });
             setStoredTokens(data.access_token, data.refresh_token);
+            const normUser = normalizeUserRow(data.user);
             const normAz = normalizeAziendaRow(data.azienda);
-            setUser(data.user);
+            setUser(normUser);
             setAzienda(normAz);
-            return { user: data.user, azienda: normAz };
+            return { user: normUser, azienda: normAz };
         } catch (err) {
             throw new Error(formatApiError(err));
         }
@@ -106,11 +116,12 @@ export function AuthProvider({ children }) {
         try {
             const { data } = await api.post("/auth/register", payload);
             setStoredTokens(data.access_token, data.refresh_token);
+            const normUser = normalizeUserRow(data.user);
             const normAz = normalizeAziendaRow(data.azienda);
-            setUser(data.user);
+            setUser(normUser);
             setAzienda(normAz);
             return {
-                user: data.user,
+                user: normUser,
                 azienda: normAz,
                 needsEmailConfirmation: false,
             };

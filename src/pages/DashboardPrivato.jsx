@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { AziendaAvatar, VerifiedBadge } from "@/pages/Aziende";
+import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
 import { Stars, StarInput } from "@/components/StarRating";
 import ChatDialog from "@/components/ChatDialog";
 import { PreferiteList } from "@/components/PreferiteList";

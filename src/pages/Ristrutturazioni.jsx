@@ -184,11 +184,6 @@ export default function Ristrutturazioni() {
                                 <ArrowRight className="h-4 w-4 ml-2" />
                             </Link>
                         </Button>
-                        <Button asChild variant="outline" className="rounded-xl border-white/20 bg-navy-700/60 text-white hover:bg-white/10 text-sm">
-                            <Link to="/aziende?categoria=Ristrutturazioni">
-                                Esplora le imprese verificate
-                            </Link>
-                        </Button>
                     </div>
 
                     <div className="mt-8 flex flex-wrap items-center gap-y-2 gap-x-6 text-xs text-slate-400">
@@ -462,11 +457,6 @@ export default function Ristrutturazioni() {
                             <Link to="/nuova-richiesta?categoria=Ristrutturazioni">
                                 Invia richiesta di preventivo
                                 <ArrowRight className="h-4 w-4 ml-2" />
-                            </Link>
-                        </Button>
-                        <Button asChild variant="outline" className="rounded-xl border-white/20 bg-navy-700/60 text-white hover:bg-white/10 text-sm">
-                            <Link to="/aziende?categoria=Ristrutturazioni">
-                                Guarda le imprese nella directory
                             </Link>
                         </Button>
                     </div>

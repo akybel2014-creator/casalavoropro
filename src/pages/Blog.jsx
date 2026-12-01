@@ -532,8 +532,8 @@ function SingleArticleTemplate({ slug, onBack }) {
                             Torna a tutti gli articoli
                         </Link>
                     )}
-                    <Link to="/aziende" className="text-brand hover:underline">
-                        Esplora la directory delle imprese verificate →
+                    <Link to="/nuova-richiesta" className="text-brand hover:underline">
+                        Richiedi un preventivo gratuito alle imprese verificate →
                     </Link>
                 </div>
             </div>

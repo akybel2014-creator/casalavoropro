@@ -14,7 +14,7 @@ import { optimizeRemoteImg } from "@/lib/img";
 import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
 
 const LINE_EASE = [0.22, 1, 0.36, 1];
-const APP_GESTIONALE_URL = "https://appgestionale.workers.dev";
+const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
 const HERO_IMG = "https://images.pexels.com/photos/6473978/pexels-photo-6473978.jpeg?auto=compress&cs=tinysrgb&w=1200";
 const CATS = ["Idraulico", "Elettricista", "Imbianchino", "Climatizzazione", "Fabbro", "Muratore"];
 const FILES_BASE = "/api/files/";
@@ -223,14 +223,27 @@ export default function Hero() {
         });
     };
 
-    // Ricerca semplice nella directory aziende (quando non si invia richiesta o su richiesta specifica)
+    // Avvia richiesta preventivo pre-compilata con i campi inseriti (sostituisce la directory pubblica)
     const submitPlainSearch = () => {
         const cosa = (cosaRef.current?.value || "").trim();
         const dove = (doveRef.current?.value || "").trim();
+        const mappedCat = SERVICE_CATEGORIES.find((c) => c.toLowerCase() === cosa.toLowerCase()) || "";
         const params = new URLSearchParams();
-        if (cosa) params.set("q", cosa);
+        if (mappedCat) params.set("categoria", mappedCat);
+        else if (cosa) params.set("titolo", `Richiesta: ${cosa}`);
         if (dove) params.set("zona", dove);
-        navigate(`/aziende?${params.toString()}`);
+        const query = params.toString();
+        const target = query ? `/nuova-richiesta?${query}` : "/nuova-richiesta";
+
+        if (user && user.role === "privato") {
+            navigate(target);
+            return;
+        }
+        sessionStorage.setItem(
+            "clpro_pending_richiesta",
+            JSON.stringify({ cosa, dove, descrizione: "", foto_base64: [] })
+        );
+        navigate(target);
     };
 
     // Invio intelligente: se l'utente ha inserito una descrizione o foto, invia richiesta reale di preventivo
@@ -294,11 +307,11 @@ export default function Hero() {
         }
     };
 
-    const cercaCategoria = (cat) => navigate(`/aziende?q=${encodeURIComponent(cat)}`);
+    const cercaCategoria = (cat) => navigate(`/nuova-richiesta?categoria=${encodeURIComponent(cat)}`);
 
     const hasWorkDetails = descrizione.trim().length > 0 || photos.length > 0;
 
-    const isCompanyUser = Boolean(user && user.role === "azienda");
+    const isCompanyUser = Boolean(user && (user.role === "azienda" || user.role === "company"));
 
     useEffect(() => {
         if (authLoading || !user) return;
@@ -306,12 +319,12 @@ export default function Hero() {
         const nextParams = new URLSearchParams(searchParams);
         nextParams.delete("download-app");
         setSearchParams(nextParams, { replace: true });
-        if (user.role !== "azienda") {
+        if (!isCompanyUser) {
             toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
             return;
         }
         window.location.assign(APP_GESTIONALE_URL);
-    }, [authLoading, user, searchParams, setSearchParams]);
+    }, [authLoading, user, isCompanyUser, searchParams, setSearchParams]);
 
     const handleAppInstallClick = () => {
         if (authLoading) return;
@@ -320,7 +333,7 @@ export default function Hero() {
             navigate("/registrati?type=company&redirect=download-app");
             return;
         }
-        if (user.role !== "azienda") {
+        if (!isCompanyUser) {
             toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
             navigate("/registrati?type=company&redirect=download-app");
             return;
@@ -536,18 +549,6 @@ export default function Hero() {
                                             </>
                                         )}
                                     </Button>
-
-                                    {hasWorkDetails && (
-                                        <div className="mt-2 text-center">
-                                            <button
-                                                type="button"
-                                                onClick={submitPlainSearch}
-                                                className="text-xs text-slate-400 hover:text-white underline transition-colors"
-                                            >
-                                                oppure cerca solo nella directory aziende →
-                                            </button>
-                                        </div>
-                                    )}
                                 </div>
                             </form>
 

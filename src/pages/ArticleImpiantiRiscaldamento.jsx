@@ -513,8 +513,8 @@ export default function ArticleImpiantiRiscaldamento() {
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Torna a tutti gli articoli del Blog
                     </Link>
-                    <Link to="/aziende?categoria=Termoidraulica" className="text-brand hover:underline">
-                        Visualizza le imprese termoidrauliche verificate →
+                    <Link to="/nuova-richiesta?categoria=Termoidraulica" className="text-brand hover:underline">
+                        Richiedi un preventivo alle imprese termoidrauliche →
                     </Link>
                 </div>
             </div>

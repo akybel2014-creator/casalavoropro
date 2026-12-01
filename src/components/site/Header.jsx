@@ -12,7 +12,6 @@ export const NAV_ITEMS = [
     { label: "Categorie", to: "/#categorie", id: "header-nav-categorie" },
     { label: "Noleggio Attrezzi", to: "/noleggio", id: "header-nav-noleggio" },
     { label: "Marketplace", to: "/mercatino", id: "header-nav-mercatino" },
-    { label: "Aziende", to: "/aziende", id: "header-nav-aziende" },
     { label: "Per le aziende", to: "/#per-le-aziende", id: "header-nav-per-aziende" },
     { label: "Prezzi", to: "/prezzi", id: "header-nav-prezzi" },
     { label: "Contatti", to: "/#contatti", id: "header-nav-contatti" },
@@ -138,7 +137,7 @@ export default function Header() {
                                     onClick={() => navigate(dashboardPathFor(user.role))}
                                 >
                                     <LayoutDashboard className="h-4 w-4 mr-2" />
-                                    {user.role === "azienda" ? "Area Aziende" : "Area Privati"}
+                                    {user.role === "admin" ? "Area Admin" : user.role === "azienda" ? "Area Aziende" : "Area Privati"}
                                     {unread > 0 && (
                                         <span data-testid="unread-badge-header" className="ml-1 inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-brand text-white text-[11px] font-bold">
                                             {unread}
@@ -213,7 +212,7 @@ export default function Header() {
                                     data-testid="header-dashboard-button-mobile"
                                     onClick={() => navigate(dashboardPathFor(user.role))}
                                 >
-                                    {user.role === "azienda" ? "Area Aziende" : "Area Privati"}
+                                    {user.role === "admin" ? "Area Admin" : user.role === "azienda" ? "Area Aziende" : "Area Privati"}
                                     {unread > 0 && (
                                         <span data-testid="unread-badge-header-mobile" className="ml-1 inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-white/20 text-white text-[11px] font-bold">
                                             {unread}

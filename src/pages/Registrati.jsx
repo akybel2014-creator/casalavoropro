@@ -44,15 +44,19 @@ export default function Registrati() {
         setError("");
         try {
             const payload = {
-                name: form.name, email: form.email, password: form.password, ruolo,
+                name: form.name.trim(),
+                email: form.email.trim().toLowerCase(),
+                password: form.password,
+                ruolo,
+                role: ruolo,
             };
             if (ruolo === "azienda") {
                 payload.azienda = {
-                    nome: form.nome || form.name,
+                    nome: (form.nome || form.name).trim(),
                     categorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
-                    piva: form.piva || undefined,
-                    descrizione: form.descrizione || undefined,
+                    piva: form.piva.trim() || undefined,
+                    descrizione: form.descrizione.trim() || undefined,
                 };
             }
             const { user, azienda, needsEmailConfirmation } = await register(payload);
@@ -78,7 +82,7 @@ export default function Registrati() {
             toast.success(`Benvenuto su CasaLavoroPRO, ${user.name}!`);
             if (isDownloadRedirect) {
                 if (ruolo === "azienda" || user?.role === "azienda") {
-                    window.location.assign("https://appgestionale.workers.dev");
+                    window.location.assign("https://gestionale.applicazione.workers.dev");
                     return;
                 }
                 toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");

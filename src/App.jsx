@@ -11,8 +11,6 @@ import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
 import "@/App.css";
 
 // Route in code-splitting: caricate on-demand per alleggerire il bundle iniziale (JS inutilizzato in home).
-const Aziende = lazy(() => import("@/pages/Aziende"));
-const AziendaDettaglio = lazy(() => import("@/pages/AziendaDettaglio"));
 const Annunci = lazy(() => import("@/pages/Annunci"));
 const Prezzi = lazy(() => import("@/pages/Prezzi"));
 const AnnuncioDettaglio = lazy(() => import("@/pages/AnnuncioDettaglio"));
@@ -119,9 +117,21 @@ function ProtectedRoute({ roles, children }) {
         );
     }
     if (!user) {
-        return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+        return <Navigate to="/login" state={{ from: `${location.pathname}${location.search}` }} replace />;
     }
     if (roles && !roles.includes(user.role)) {
+        return <Navigate to={dashboardPathFor(user.role)} replace />;
+    }
+    return children;
+}
+
+function AdminRoute({ children }) {
+    const { user, loading } = useAuth();
+
+    if (loading) {
+        return <PageLoader />;
+    }
+    if (user && user.role !== "admin") {
         return <Navigate to={dashboardPathFor(user.role)} replace />;
     }
     return children;
@@ -167,8 +177,8 @@ function App() {
                     <Routes>
                         <Route element={<PublicLayout />}>
                             <Route path="/" element={<Home />} />
-                            <Route path="/aziende" element={<Aziende />} />
-                            <Route path="/aziende/:id" element={<AziendaDettaglio />} />
+                            <Route path="/aziende" element={<Navigate to="/" replace />} />
+                            <Route path="/aziende/*" element={<Navigate to="/" replace />} />
                             <Route path="/noleggio" element={<Annunci tipo="noleggio" />} />
                             <Route path="/mercatino" element={<Annunci tipo="usato" />} />
                             <Route path="/prezzi" element={<Prezzi />} />
@@ -195,7 +205,7 @@ function App() {
                         <Route path="/dashboard/azienda" element={<Navigate to="/dashboard" replace />} />
                         <Route path="/dashboard/:section" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
                         <Route path="/analisi-energetica" element={<ProtectedRoute roles={["privato", "azienda"]}><DashLayout><AnalisiEnergetica /></DashLayout></ProtectedRoute>} />
-                        <Route path="/admin/import" element={<AdminImport />} />
+                        <Route path="/admin/import" element={<AdminRoute><AdminImport /></AdminRoute>} />
                         <Route path="/payment/success" element={<PaymentSuccess />} />
                         <Route path="/payment/cancel" element={<PaymentCancel />} />
                     </Routes>

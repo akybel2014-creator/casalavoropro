@@ -698,11 +698,6 @@ export default function ArticleEfficienzaEnergetica() {
                                             Richiedi preventivo gratuito
                                         </Link>
                                     </Button>
-                                    <Button asChild variant="outline" className="w-full sm:w-auto border-white/15 text-slate-200 hover:bg-white/10 rounded-xl">
-                                        <Link to="/aziende">
-                                            Esplora professionisti
-                                        </Link>
-                                    </Button>
                                 </div>
                             </div>
                         </div>

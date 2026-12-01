@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
-import { Heart, MapPin, Star, Siren, ArrowRight, Zap, Trash2 } from "lucide-react";
+import { Heart, MapPin, Star, Siren, Zap, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AziendaAvatar, VerifiedBadge } from "@/pages/Aziende";
+import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
 
 function quoteLink(a) {
     const q = new URLSearchParams();
@@ -21,7 +21,7 @@ export function PreferiteList({ items, onRemove }) {
                 <h3 className="mt-4 font-display font-bold text-white text-lg">Nessuna azienda preferita</h3>
                 <p className="mt-1 text-sm text-slate-400">Salva le aziende che ti convincono con il cuore: le ritroverai qui per ricontattarle al volo.</p>
                 <Button asChild className="mt-5 rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
-                    <Link to="/aziende" data-testid="preferite-browse-link">Esplora le aziende</Link>
+                    <Link to="/nuova-richiesta" data-testid="preferite-browse-link">Richiedi un preventivo</Link>
                 </Button>
             </div>
         );
@@ -68,11 +68,6 @@ export function PreferiteList({ items, onRemove }) {
                         <Button asChild className="flex-1 rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/20">
                             <Link to={quoteLink(a)} data-testid={`preferita-quote-${a.id}`}>
                                 <Zap className="h-4 w-4 mr-1.5" /> Ricontatta al volo
-                            </Link>
-                        </Button>
-                        <Button asChild variant="outline" className="rounded-xl bg-white/5 border-white/10 text-white hover:bg-white/10 hover:text-white">
-                            <Link to={`/aziende/${a.id}`} data-testid={`preferita-view-${a.id}`}>
-                                Profilo <ArrowRight className="h-4 w-4 ml-1.5" />
                             </Link>
                         </Button>
                     </div>

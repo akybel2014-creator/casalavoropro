@@ -60,7 +60,7 @@ export default function AnnuncioDettaglio() {
             });
             navigate(`/nuova-richiesta?${q.toString()}`);
         } else {
-            navigate(`/aziende/${a.azienda_id}`);
+            document.querySelector('[data-testid="annuncio-whatsapp-button"], [data-testid="annuncio-chiama-button"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
     };
 

@@ -25,7 +25,7 @@ export default function NuovaRichiesta() {
         zona: params.get("zona") || "",
         budget: "",
         descrizione: params.get("descrizione") || "",
-        urgente: false,
+        urgente: params.get("urgente") === "true",
     });
     const [photos, setPhotos] = useState([]); // Array di { id, file, previewUrl, name, size, base64 }
     const [error, setError] = useState("");

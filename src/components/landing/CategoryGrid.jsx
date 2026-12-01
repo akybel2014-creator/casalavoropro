@@ -165,8 +165,8 @@ export default function CategoryGrid() {
                             Ogni lavoro ha il suo professionista
                         </h2>
                     </motion.div>
-                    <Link to="/aziende" className="text-sm font-semibold text-brand hover:text-white transition-colors inline-flex items-center gap-1.5">
-                        Vedi tutte le aziende <ArrowUpRight className="h-4 w-4" />
+                    <Link to="/nuova-richiesta" className="text-sm font-semibold text-brand hover:text-white transition-colors inline-flex items-center gap-1.5">
+                        Richiedi un preventivo <ArrowUpRight className="h-4 w-4" />
                     </Link>
                 </div>
 
@@ -183,7 +183,7 @@ export default function CategoryGrid() {
                             transition={{ duration: 0.55, delay: (i % 4) * 0.08 }}
                         >
                             <Link
-                                to={`/aziende?categoria=${encodeURIComponent(c.name)}`}
+                                to={`/nuova-richiesta?categoria=${encodeURIComponent(c.name)}`}
                                 data-testid={c.id}
                                 className="group flex flex-col items-start h-full rounded-2xl border border-white/10 bg-navy-700/60 p-5 sm:p-6 hover:-translate-y-1.5 hover:border-brand/50 hover:shadow-xl hover:shadow-brand/10 transition-all duration-300"
                             >

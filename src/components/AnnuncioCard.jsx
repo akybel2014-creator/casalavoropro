@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Truck, Recycle, MapPin, Phone, ArrowRight, Star, MessageCircle, Heart, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { VerifiedBadge } from "@/pages/Aziende";
+import { VerifiedBadge } from "@/components/AziendaUi";
 import { BlurImage } from "@/components/BlurImage";
 import { optimizeRemoteImg } from "@/lib/img";
 
@@ -255,13 +255,12 @@ export function ContattoAzienda({ a }) {
                     </span>
                 </span>
             ) : (
-                <Link
-                    to={a.azienda_id ? `/aziende/${a.azienda_id}` : "#"}
+                <span
                     data-testid="annuncio-azienda-link"
-                    className="flex items-center gap-2 text-white font-semibold hover:text-brand transition-colors"
+                    className="flex items-center gap-2 text-white font-semibold"
                 >
                     {a.azienda_nome} {a.azienda_verified && <VerifiedBadge verified={a.azienda_verified} />}
-                </Link>
+                </span>
             )}
 
             {comuneRitiro && (

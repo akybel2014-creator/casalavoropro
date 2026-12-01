@@ -274,16 +274,34 @@ export function sanitizePgError(error: any, _fallback?: string): string {
 
 export function mapProfiloRow(r: any) {
   if (!r) return null;
+  const rawRole = String(r.role || "privato").trim().toLowerCase();
+  const role: "privato" | "azienda" | "admin" =
+    rawRole === "company" || rawRole === "azienda"
+      ? "azienda"
+      : rawRole === "admin"
+        ? "admin"
+        : "privato";
   return {
     id: String(r.id),
     email: String(r.email),
     name: String(r.name || ""),
-    role: r.role || "privato",
+    role,
     telefono: r.telefono || "",
     avatar_url: r.avatar_url || null,
     suspended: Boolean(r.suspended),
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
+}
+
+export const PUBLIC_AZIENDA_SQL =
+  "(COALESCE(created_by_admin, FALSE) = FALSE AND ((owner_id IS NOT NULL AND owner_id <> '') OR COALESCE(is_claimed, FALSE) = TRUE))";
+
+export function isImportedOrUnclaimedRow(r: any): boolean {
+  if (!r) return true;
+  if (Boolean(r.created_by_admin)) return true;
+  const hasOwner = Boolean(r.owner_id && String(r.owner_id).trim() !== "");
+  const isClaimed = Boolean(r.is_claimed);
+  return !hasOwner && !isClaimed;
 }
 
 export function mapAziendaRow(r: any, dropOwner = false) {
@@ -338,6 +356,7 @@ export function mapAziendaRow(r: any, dropOwner = false) {
   };
   if (!dropOwner) {
     out.owner_id = r.owner_id || "";
+    out.created_by_admin = Boolean(r.created_by_admin);
   }
   return out;
 }

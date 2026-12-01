@@ -36,12 +36,12 @@ export default function Login() {
                     ? rawFrom
                     : null;
             if (isDownloadRedirect) {
-                if (user.role !== "azienda") {
+                if (user.role !== "azienda" && user.role !== "company") {
                     toast.info("L'App Gestionale Mobile è riservata alle aziende. Registrati come azienda per accedervi.");
                     navigate("/registrati?type=company&redirect=download-app");
                     return;
                 }
-                window.location.assign("https://appgestionale.workers.dev");
+                window.location.assign("https://gestionale.applicazione.workers.dev");
                 return;
             }
             navigate(safeFrom || dashboardPathFor(user.role));

@@ -12,6 +12,7 @@ import {
   haversineKm,
   cleanUser,
   cleanAzienda,
+  isPublicAziendaDoc,
   aziendaForUser,
   aziendaProActive,
   proStatus,
@@ -38,9 +39,11 @@ import {
 import { analyzeBollettaFiles, analyzeMacchinarioImage } from "./gemini.ts";
 import {
   ALLOWED_IMPORT_TABLES,
+  PUBLIC_AZIENDA_SQL,
   ensureNeonSchema,
   importRowsIntoNeon,
   isAllowedImportTable,
+  isImportedOrUnclaimedRow,
   isNeonConfigured,
   mapAziendaRow,
   mapMercatinoRow,
@@ -49,10 +52,9 @@ import {
   normalizeImportRow,
   parseImportPayload,
   sanitizePgError,
+  withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
-import { gestionaleQuery, isNeonGestionaleConfigured } from "./gestionale-db.ts";
-import { sanitizeGestionaleSnapshot } from "./gestionale-core.ts";
 
 export const apiRouter = express.Router();
 
@@ -165,6 +167,7 @@ apiRouter.get("/stats/hero", async (_req, res) => {
         neonQuery(
           `SELECT id, owner_id, nome, logo_url, foto, verified, verificata, is_claimed, is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
            FROM aziende
+           WHERE ${PUBLIC_AZIENDA_SQL}
            ORDER BY COALESCE(is_verified, verificata, verified, false) DESC, created_at DESC
            LIMIT 5`
         ),
@@ -174,7 +177,8 @@ apiRouter.get("/stats/hero", async (_req, res) => {
              COUNT(*) FILTER (WHERE COALESCE(is_verified, verificata, verified, false) = true)::int AS verified_count,
              COALESCE(AVG(NULLIF(rating, 0)), 4.8)::float AS avg_rating,
              COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
-           FROM aziende`
+           FROM aziende
+           WHERE ${PUBLIC_AZIENDA_SQL}`
         ),
       ]);
       const agg = aggRes.rows[0] || {};
@@ -193,14 +197,15 @@ apiRouter.get("/stats/hero", async (_req, res) => {
     }
   }
 
-  const verif = db.aziende.filter((a) => a.verified !== false);
-  const rated = db.aziende.filter((a) => (a.rating || 0) > 0);
+  const publicAziende = db.aziende.filter(isPublicAziendaDoc);
+  const verif = publicAziende.filter((a) => a.verified !== false);
+  const rated = publicAziende.filter((a) => (a.rating || 0) > 0);
   res.json({
-    avatars: (verif.length > 0 ? verif : db.aziende).slice(0, 5).map((a) => cleanAzienda(a, true)),
-    verified_count: verif.length > 0 ? verif.length : db.aziende.length,
-    total_count: db.aziende.length,
+    avatars: (verif.length > 0 ? verif : publicAziende).slice(0, 5).map((a) => cleanAzienda(a, true)),
+    verified_count: verif.length > 0 ? verif.length : publicAziende.length,
+    total_count: publicAziende.length,
     avg_rating: rated.length ? rated.reduce((s, a) => s + a.rating, 0) / rated.length : 4.8,
-    total_recensioni: db.aziende.reduce((s, a) => s + (a.recensioni || 0), 0),
+    total_recensioni: publicAziende.reduce((s, a) => s + (a.recensioni || 0), 0),
   });
 });
 
@@ -262,7 +267,11 @@ apiRouter.get("/founder-offer", async (_req, res) => {
 // ---------- AUTH ----------
 
 apiRouter.post("/auth/register", async (req, res) => {
-  const { name, email: rawEmail, password, ruolo = "privato", azienda: azIn } = req.body || {};
+  const { name, email: rawEmail, password, azienda: azIn } = req.body || {};
+  const rawRole = String(req.body?.ruolo ?? req.body?.role ?? req.body?.type ?? "privato")
+    .trim()
+    .toLowerCase();
+  const ruolo = rawRole === "company" || rawRole === "azienda" ? "azienda" : rawRole === "privato" ? "privato" : "";
   const email = String(rawEmail || "").toLowerCase().trim();
   const cleanName = String(name || "").trim();
 
@@ -278,7 +287,7 @@ apiRouter.post("/auth/register", async (req, res) => {
     res.status(400).json({ detail: "La password deve contenere almeno 8 caratteri" });
     return;
   }
-  if (ruolo !== "privato" && ruolo !== "azienda") {
+  if (!ruolo) {
     res.status(400).json({ detail: "Ruolo non valido" });
     return;
   }
@@ -295,26 +304,38 @@ apiRouter.post("/auth/register", async (req, res) => {
         return;
       }
 
-      await neonQuery(
-        `INSERT INTO profili (id, email, password_hash, name, role, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
-        [userId, email, pwHash, cleanName, ruolo, createdAt]
-      );
+      const aziendaOut = await withNeonTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO profili (id, email, password_hash, name, role, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
+          [userId, email, pwHash, cleanName, ruolo, createdAt]
+        );
 
-      let aziendaOut: any = null;
-      if (ruolo === "azienda") {
-        const countRes = await neonQuery(`SELECT COUNT(*)::int AS taken FROM aziende WHERE founder50 = true`);
+        if (ruolo !== "azienda") {
+          return null;
+        }
+
+        const countRes = await client.query(`SELECT COUNT(*)::int AS taken FROM aziende WHERE founder50 = true`);
         const founder = Number(countRes.rows[0]?.taken ?? 0) < FOUNDER_LIMIT;
         const azId = newId();
-        const azNome = String(azIn?.nome || cleanName).trim();
-        const azCats = Array.isArray(azIn?.categorie) && azIn.categorie.length > 0 ? azIn.categorie : ["Altri Servizi"];
-        const azZone = Array.isArray(azIn?.zone) ? azIn.zone : [];
-        const azPiva = String(azIn?.piva || "").trim();
-        const azDesc = String(azIn?.descrizione || "").trim();
+        const azNome = String(azIn?.nome || req.body?.azienda_nome || cleanName).trim() || cleanName;
+        const azCats =
+          Array.isArray(azIn?.categorie) && azIn.categorie.length > 0
+            ? azIn.categorie
+            : Array.isArray(req.body?.categorie) && req.body.categorie.length > 0
+              ? req.body.categorie
+              : ["Altri Servizi"];
+        const azZone = Array.isArray(azIn?.zone)
+          ? azIn.zone
+          : Array.isArray(req.body?.zone)
+            ? req.body.zone
+            : [];
+        const azPiva = String(azIn?.piva || req.body?.piva || "").trim();
+        const azDesc = String(azIn?.descrizione || req.body?.descrizione || "").trim();
         const plan = founder ? "pro" : "free";
         const subStatus = founder ? "active" : "none";
 
-        const insertedAz = await neonQuery(
+        const insertedAz = await client.query(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, zone, piva, descrizione, email,
              verified, verificata, is_claimed, is_verified, is_premium, verification_status,
@@ -347,7 +368,10 @@ apiRouter.post("/auth/register", async (req, res) => {
             createdAt,
           ]
         );
-        aziendaOut = mapAziendaRow(insertedAz.rows[0], false);
+        return mapAziendaRow(insertedAz.rows[0], false);
+      });
+
+      if (aziendaOut) {
         db.aziende.push(aziendaOut);
       }
 
@@ -642,10 +666,10 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
         neonQuery(
           `SELECT cat AS categoria, COUNT(*)::int AS totale
            FROM aziende, LATERAL unnest(categorie) AS cat
-           WHERE cat IS NOT NULL AND cat <> ''
+           WHERE ${PUBLIC_AZIENDA_SQL} AND cat IS NOT NULL AND cat <> ''
            GROUP BY cat`
         ),
-        neonQuery(`SELECT COUNT(*)::int AS totale FROM aziende`),
+        neonQuery(`SELECT COUNT(*)::int AS totale FROM aziende WHERE ${PUBLIC_AZIENDA_SQL}`),
       ]);
       const counts: Record<string, number> = {};
       for (const r of catRes.rows) {
@@ -659,13 +683,14 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
     }
   }
 
+  const publicAziende = db.aziende.filter(isPublicAziendaDoc);
   const counts: Record<string, number> = {};
-  for (const a of db.aziende) {
+  for (const a of publicAziende) {
     for (const c of a.categorie || []) {
       if (c) counts[c] = (counts[c] || 0) + 1;
     }
   }
-  res.json({ counts, totale: db.aziende.length });
+  res.json({ counts, totale: publicAziende.length });
 });
 
 apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
@@ -948,7 +973,7 @@ apiRouter.get("/aziende", async (req, res) => {
 
   if (isNeonConfigured()) {
     try {
-      const conditions: string[] = [];
+      const conditions: string[] = [PUBLIC_AZIENDA_SQL];
       const params: any[] = [];
       let pIdx = 1;
 
@@ -982,7 +1007,7 @@ apiRouter.get("/aziende", async (req, res) => {
         conditions.push(`emergenze_notturno = true`);
       }
 
-      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const whereSql = `WHERE ${conditions.join(" AND ")}`;
       const sql = `
         SELECT
           id, owner_id, nome, categorie, zone, descrizione, telefono, tipo_telefono,
@@ -1034,6 +1059,7 @@ apiRouter.get("/aziende", async (req, res) => {
   const zonaLow = zona.toLowerCase();
   const qLow = q.toLowerCase();
   const list = db.aziende.filter((a) => {
+    if (!isPublicAziendaDoc(a)) return false;
     if (categoria) {
       const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
       if (!a.categorie.some((c) => cats.includes(c))) return false;
@@ -1078,14 +1104,15 @@ apiRouter.get("/aziende", async (req, res) => {
 });
 
 apiRouter.get("/aziende/:azienda_id", async (req, res) => {
+  const adminAccess = isAdminAuthorized(req);
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(`SELECT * FROM aziende WHERE id = $1 LIMIT 1`, [req.params.azienda_id]);
-      if (!rows[0]) {
+      if (!rows[0] || (isImportedOrUnclaimedRow(rows[0]) && !adminAccess)) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
       }
-      res.json(mapAziendaRow(rows[0], true));
+      res.json(mapAziendaRow(rows[0], !adminAccess));
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento del profilo azienda.") });
@@ -1093,16 +1120,25 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
     }
   }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
-  if (!az) {
+  if (!az || (!isPublicAziendaDoc(az) && !adminAccess)) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
-  res.json(cleanAzienda(az, true));
+  res.json(cleanAzienda(az, !adminAccess));
 });
 
 apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
+  const adminAccess = isAdminAuthorized(req);
   if (isNeonConfigured()) {
     try {
+      const azRes = await neonQuery(
+        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id = $1 LIMIT 1`,
+        [req.params.azienda_id]
+      );
+      if (azRes.rows[0] && isImportedOrUnclaimedRow(azRes.rows[0]) && !adminAccess) {
+        res.status(404).json({ detail: "Azienda non trovata" });
+        return;
+      }
       const { rows } = await neonQuery(
         `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
          FROM recensioni WHERE azienda_id = $1 ORDER BY created_at DESC LIMIT 50`,
@@ -1116,7 +1152,7 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
     }
   }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
-  if (!az) {
+  if (!az || (!isPublicAziendaDoc(az) && !adminAccess)) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
@@ -1127,8 +1163,17 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
 });
 
 apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
+  const adminAccess = isAdminAuthorized(req);
   if (isNeonConfigured()) {
     try {
+      const azRes = await neonQuery(
+        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id = $1 LIMIT 1`,
+        [req.params.azienda_id]
+      );
+      if (azRes.rows[0] && isImportedOrUnclaimedRow(azRes.rows[0]) && !adminAccess) {
+        res.status(404).json({ detail: "Azienda non trovata" });
+        return;
+      }
       const { rows } = await neonQuery(
         `SELECT id, titolo, descrizione, zona, tipo_contratto, retribuzione, contatto_email, contatto_telefono, in_evidenza, attivo, azienda_id, azienda_nome, azienda_verified, created_at
          FROM offerte_lavoro WHERE azienda_id = $1 AND attivo = true ORDER BY created_at DESC LIMIT 50`,
@@ -1140,6 +1185,11 @@ apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
       res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle offerte di lavoro.") });
       return;
     }
+  }
+  const az = db.aziende.find((a) => a.id === req.params.azienda_id);
+  if (az && !isPublicAziendaDoc(az) && !adminAccess) {
+    res.status(404).json({ detail: "Azienda non trovata" });
+    return;
   }
   const docs = db.offerte_lavoro
     .filter((o) => o.azienda_id === req.params.azienda_id && o.attivo)
@@ -1582,7 +1632,7 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
         `SELECT a.*, p.created_at AS saved_at
          FROM preferiti p
          JOIN aziende a ON a.id = p.azienda_id
-         WHERE p.user_id = $1
+         WHERE p.user_id = $1 AND ${PUBLIC_AZIENDA_SQL.replace(/\b(created_by_admin|owner_id|is_claimed)\b/g, "a.$1")}
          ORDER BY p.created_at DESC
          LIMIT 100`,
         [req.user!.id]
@@ -1597,7 +1647,7 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
   const prefs = db.preferiti.filter((p) => p.user_id === req.user!.id);
   const out = [];
   for (const p of prefs) {
-    const a = db.aziende.find((x) => x.id === p.azienda_id);
+    const a = db.aziende.find((x) => x.id === p.azienda_id && isPublicAziendaDoc(x));
     if (a) out.push({ ...cleanAzienda(a, true), saved_at: p.created_at });
   }
   res.json(out);
@@ -1606,7 +1656,9 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
 apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
-      const check = await neonQuery(`SELECT id FROM aziende WHERE id = $1 LIMIT 1`, [req.params.azienda_id]);
+      const check = await neonQuery(`SELECT id FROM aziende WHERE id = $1 AND ${PUBLIC_AZIENDA_SQL} LIMIT 1`, [
+        req.params.azienda_id,
+      ]);
       if (!check.rows[0]) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
@@ -1622,7 +1674,7 @@ apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), async (req: Aut
       return;
     }
   }
-  const az = db.aziende.find((x) => x.id === req.params.azienda_id);
+  const az = db.aziende.find((x) => x.id === req.params.azienda_id && isPublicAziendaDoc(x));
   if (!az) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
@@ -3066,6 +3118,11 @@ function isAdminAuthorized(req: express.Request): boolean {
 
 function requireAdminAccess(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (!isAdminAuthorized(req)) {
+    const user = getUserFromRequest(req);
+    if (user) {
+      res.status(403).json({ detail: "Accesso negato: area riservata esclusivamente all'amministratore." });
+      return;
+    }
     res.status(401).json({ detail: "Accesso amministratore richiesto." });
     return;
   }
@@ -3107,7 +3164,9 @@ apiRouter.post("/admin/logout", (_req, res) => {
 });
 
 apiRouter.get("/admin/status", async (req, res) => {
+  const user = getUserFromRequest(req);
   const authorized = isAdminAuthorized(req);
+  const forbidden = Boolean(user && !authorized);
   const neonConfigured = isNeonConfigured();
   const adminKeyConfigured = Boolean(getAdminImportKey());
   const counts: Record<string, number> = {};
@@ -3126,10 +3185,18 @@ apiRouter.get("/admin/status", async (req, res) => {
     } catch (err: any) {
       neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
     }
+  } else if (!neonConfigured && authorized) {
+    counts.aziende = db.aziende.length;
+    counts.mercatino = db.annunci.length;
+    counts.profili = db.users.length;
+    counts.recensioni = db.recensioni.length;
+    counts.offerte_lavoro = db.offerte_lavoro.length;
   }
 
   res.json({
     authorized,
+    forbidden,
+    user_role: user?.role || null,
     neon_configured: neonConfigured,
     neon_connected: neonConnected,
     neon_error: neonError,
@@ -3137,6 +3204,255 @@ apiRouter.get("/admin/status", async (req, res) => {
     tables: [...ALLOWED_IMPORT_TABLES],
     counts,
   });
+});
+
+apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const categoria = String(req.query.categoria || "").trim();
+  const zona = String(req.query.zona || "").trim();
+  const scope = String(req.query.scope || "imported").trim().toLowerCase() === "all" ? "all" : "imported";
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+
+  if (isNeonConfigured()) {
+    try {
+      const conditions: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+
+      if (scope === "imported") {
+        conditions.push(`NOT ${PUBLIC_AZIENDA_SQL}`);
+      }
+      if (categoria) {
+        const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
+        conditions.push(`categorie && $${pIdx++}::text[]`);
+        params.push(cats);
+      }
+      if (zona) {
+        conditions.push(
+          `(EXISTS (SELECT 1 FROM unnest(zone) AS z WHERE z ILIKE $${pIdx}) OR indirizzo ILIKE $${pIdx})`
+        );
+        params.push(`%${zona}%`);
+        pIdx++;
+      }
+      if (q) {
+        conditions.push(
+          `(id ILIKE $${pIdx} OR nome ILIKE $${pIdx} OR email ILIKE $${pIdx} OR piva ILIKE $${pIdx} OR indirizzo ILIKE $${pIdx})`
+        );
+        params.push(`%${q}%`);
+        pIdx++;
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const [listRes, totalRes, importedCountRes] = await Promise.all([
+        neonQuery(
+          `SELECT * FROM aziende ${whereSql} ORDER BY created_at DESC, nome ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          [...params, limit, offset]
+        ),
+        neonQuery(`SELECT COUNT(*)::int AS total FROM aziende ${whereSql}`, params),
+        neonQuery(`SELECT COUNT(*)::int AS total FROM aziende WHERE NOT ${PUBLIC_AZIENDA_SQL}`),
+      ]);
+
+      res.json({
+        items: listRes.rows.map((r) => mapAziendaRow(r, false)),
+        total: Number(totalRes.rows[0]?.total ?? 0),
+        imported_total: Number(importedCountRes.rows[0]?.total ?? 0),
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle aziende importate.") });
+      return;
+    }
+  }
+
+  const qLow = q.toLowerCase();
+  const zonaLow = zona.toLowerCase();
+  const filtered = db.aziende.filter((a) => {
+    if (scope === "imported" && isPublicAziendaDoc(a)) return false;
+    if (categoria) {
+      const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
+      if (!a.categorie.some((c) => cats.includes(c))) return false;
+    }
+    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow))) return false;
+    if (
+      qLow &&
+      !a.id.toLowerCase().includes(qLow) &&
+      !a.nome.toLowerCase().includes(qLow) &&
+      !(a as any).email?.toLowerCase().includes(qLow) &&
+      !a.piva.toLowerCase().includes(qLow)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const importedTotal = db.aziende.filter((a) => !isPublicAziendaDoc(a)).length;
+  res.json({
+    items: filtered.slice(offset, offset + limit).map((a) => cleanAzienda(a, false)),
+    total: filtered.length,
+    imported_total: importedTotal,
+  });
+});
+
+apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  const b = req.body || {};
+
+  const parseArrayField = (val: unknown, fallback: string[]) => {
+    if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+    if (typeof val === "string") return val.split(/[,|]/).map((x) => x.trim()).filter(Boolean);
+    return fallback;
+  };
+
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(`SELECT * FROM aziende WHERE id = $1 LIMIT 1`, [aziendaId]);
+      if (!existing.rows[0]) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      const cur = existing.rows[0];
+      const nextNome = b.nome !== undefined ? String(b.nome).trim() : cur.nome;
+      if (!nextNome) {
+        res.status(400).json({ detail: "Il nome dell'azienda è obbligatorio." });
+        return;
+      }
+      const nextVerified =
+        b.verified !== undefined
+          ? Boolean(b.verified)
+          : b.verificata !== undefined
+            ? Boolean(b.verificata)
+            : Boolean(cur.is_verified ?? cur.verificata ?? cur.verified);
+      const nextPlan =
+        b.plan !== undefined || b.piano !== undefined
+          ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
+            ? "pro"
+            : "free"
+          : String(cur.plan || cur.piano || "free");
+      const nextPremium = nextPlan === "pro";
+
+      const updated = await neonQuery(
+        `UPDATE aziende SET
+           nome = $1,
+           categorie = $2::text[],
+           zone = $3::text[],
+           piva = $4,
+           descrizione = $5,
+           telefono = $6,
+           tipo_telefono = $7,
+           email = $8,
+           indirizzo = $9,
+           sito = $10,
+           whatsapp = $11,
+           emergenze = $12,
+           emergenze_weekend = $13,
+           emergenze_notturno = $14,
+           emergenze_telefono = $15,
+           verified = $16,
+           verificata = $16,
+           is_verified = $16,
+           verification_status = $17,
+           plan = $18,
+           piano = $18,
+           is_premium = $19,
+           subscription_status = $20
+         WHERE id = $21
+         RETURNING *`,
+        [
+          nextNome,
+          parseArrayField(b.categorie, cur.categorie || []),
+          parseArrayField(b.zone, cur.zone || []),
+          b.piva !== undefined ? String(b.piva).trim() : cur.piva || "",
+          b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
+          b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
+          b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
+          b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || "",
+          b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "",
+          b.sito !== undefined ? String(b.sito).trim() : cur.sito || "",
+          b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "",
+          b.emergenze !== undefined ? Boolean(b.emergenze) : Boolean(cur.emergenze),
+          b.emergenze_weekend !== undefined ? Boolean(b.emergenze_weekend) : Boolean(cur.emergenze_weekend),
+          b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
+          b.emergenze_telefono !== undefined ? String(b.emergenze_telefono).trim() : cur.emergenze_telefono || "",
+          nextVerified,
+          nextVerified ? "verificata" : "none",
+          nextPlan,
+          nextPremium,
+          nextPremium ? "active" : "none",
+          aziendaId,
+        ]
+      );
+      const mapped = mapAziendaRow(updated.rows[0], false);
+      const idx = db.aziende.findIndex((a) => a.id === aziendaId);
+      if (idx >= 0) db.aziende[idx] = mapped;
+      res.json({ ok: true, item: mapped });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento del profilo azienda.") });
+      return;
+    }
+  }
+
+  const az = db.aziende.find((a) => a.id === aziendaId);
+  if (!az) {
+    res.status(404).json({ detail: "Profilo azienda non trovato." });
+    return;
+  }
+  if (b.nome !== undefined) {
+    const cleanNome = String(b.nome).trim();
+    if (!cleanNome) {
+      res.status(400).json({ detail: "Il nome dell'azienda è obbligatorio." });
+      return;
+    }
+    az.nome = cleanNome;
+  }
+  if (b.categorie !== undefined) az.categorie = parseArrayField(b.categorie, az.categorie);
+  if (b.zone !== undefined) az.zone = parseArrayField(b.zone, az.zone);
+  if (b.piva !== undefined) az.piva = String(b.piva).trim();
+  if (b.descrizione !== undefined) az.descrizione = String(b.descrizione);
+  if (b.telefono !== undefined) az.telefono = String(b.telefono).trim();
+  if (b.email !== undefined) (az as any).email = String(b.email).trim().toLowerCase();
+  if (b.indirizzo !== undefined) (az as any).indirizzo = String(b.indirizzo).trim();
+  if (b.sito !== undefined) az.sito = String(b.sito).trim();
+  if (b.emergenze !== undefined) az.emergenze = Boolean(b.emergenze);
+  if (b.emergenze_weekend !== undefined) az.emergenze_weekend = Boolean(b.emergenze_weekend);
+  if (b.emergenze_notturno !== undefined) az.emergenze_notturno = Boolean(b.emergenze_notturno);
+  if (b.emergenze_telefono !== undefined) az.emergenze_telefono = String(b.emergenze_telefono).trim();
+  if (b.verified !== undefined || b.verificata !== undefined) {
+    az.verified = Boolean(b.verified ?? b.verificata);
+    az.verification_status = az.verified ? "verificata" : "none";
+  }
+  if (b.plan !== undefined || b.piano !== undefined) {
+    az.plan = String(b.plan ?? b.piano).trim().toLowerCase() === "pro" ? "pro" : "free";
+    az.subscription_status = az.plan === "pro" ? "active" : "none";
+  }
+  res.json({ ok: true, item: cleanAzienda(az, false) });
+});
+
+apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  if (isNeonConfigured()) {
+    try {
+      const delRes = await neonQuery(`DELETE FROM aziende WHERE id = $1 RETURNING id`, [aziendaId]);
+      if (!delRes.rows[0]) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      const idx = db.aziende.findIndex((a) => a.id === aziendaId);
+      if (idx >= 0) db.aziende.splice(idx, 1);
+      res.json({ ok: true, id: aziendaId });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'eliminazione del profilo azienda.") });
+      return;
+    }
+  }
+  const idx = db.aziende.findIndex((a) => a.id === aziendaId);
+  if (idx < 0) {
+    res.status(404).json({ detail: "Profilo azienda non trovato." });
+    return;
+  }
+  db.aziende.splice(idx, 1);
+  res.json({ ok: true, id: aziendaId });
 });
 
 apiRouter.post("/admin/init-schema", requireAdminAccess, async (_req, res) => {
@@ -3214,93 +3530,3 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     });
   }
 });
-
-// ---------- GESTIONALE LOCAL-FIRST CLOUD SYNC ----------
-
-apiRouter.get("/gestionale/status", (req, res) => {
-  const user = getUserFromRequest(req);
-  const neonConfigured = isNeonGestionaleConfigured();
-  res.json({
-    neon_configured: neonConfigured,
-    authenticated: Boolean(user),
-    storage: neonConfigured ? "neon" : "memory",
-  });
-});
-
-apiRouter.get("/gestionale", requireAuth, async (req: AuthedRequest, res) => {
-  const userId = req.user!.id;
-  if (isNeonGestionaleConfigured()) {
-    try {
-      const { rows } = await gestionaleQuery(
-        `SELECT payload, synced_at FROM gestionale_workspaces WHERE user_id = $1 LIMIT 1`,
-        [userId]
-      );
-      if (!rows[0]) {
-        res.json({ snapshot: null, synced_at: null, storage: "neon" });
-        return;
-      }
-      const syncedAt =
-        rows[0].synced_at instanceof Date ? rows[0].synced_at.toISOString() : String(rows[0].synced_at || nowIso());
-      const snapshot = sanitizeGestionaleSnapshot({ ...(rows[0].payload || {}), last_synced_at: syncedAt });
-      res.json({ snapshot, synced_at: syncedAt, storage: "neon" });
-      return;
-    } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Impossibile leggere il gestionale da Neon.") });
-      return;
-    }
-  }
-
-  const entry = db.gestionale_workspaces.get(userId);
-  if (!entry) {
-    res.json({ snapshot: null, synced_at: null, storage: "memory" });
-    return;
-  }
-  const snapshot = sanitizeGestionaleSnapshot({ ...(entry.payload || {}), last_synced_at: entry.synced_at });
-  res.json({ snapshot, synced_at: entry.synced_at, storage: "memory" });
-});
-
-async function handleGestionaleSync(req: AuthedRequest, res: express.Response) {
-  const userId = req.user!.id;
-  const rawPayload = req.body?.snapshot ?? req.body;
-  if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
-    res.status(400).json({ detail: "Payload gestionale non valido." });
-    return;
-  }
-
-  const syncedAt = nowIso();
-  const sanitized = sanitizeGestionaleSnapshot(rawPayload);
-  const finalSnapshot = { ...sanitized, last_synced_at: syncedAt };
-  const az = aziendaForUser(userId);
-  const aziendaNome = az?.nome || req.user!.name || "";
-
-  if (isNeonGestionaleConfigured()) {
-    try {
-      await gestionaleQuery(
-        `INSERT INTO gestionale_workspaces (user_id, user_email, azienda_nome, payload, client_updated_at, synced_at)
-         VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz, $6::timestamptz)
-         ON CONFLICT (user_id) DO UPDATE SET
-           user_email = EXCLUDED.user_email,
-           azienda_nome = CASE WHEN EXCLUDED.azienda_nome <> '' THEN EXCLUDED.azienda_nome ELSE gestionale_workspaces.azienda_nome END,
-           payload = EXCLUDED.payload,
-           client_updated_at = EXCLUDED.client_updated_at,
-           synced_at = EXCLUDED.synced_at`,
-        [userId, req.user!.email || "", aziendaNome, JSON.stringify(finalSnapshot), finalSnapshot.updated_at, syncedAt]
-      );
-      res.json({ ok: true, snapshot: finalSnapshot, synced_at: syncedAt, storage: "neon" });
-      return;
-    } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Impossibile sincronizzare il gestionale su Neon.") });
-      return;
-    }
-  }
-
-  db.gestionale_workspaces.set(userId, {
-    payload: finalSnapshot,
-    client_updated_at: finalSnapshot.updated_at,
-    synced_at: syncedAt,
-  });
-  res.json({ ok: true, snapshot: finalSnapshot, synced_at: syncedAt, storage: "memory" });
-}
-
-apiRouter.put("/gestionale", requireAuth, handleGestionaleSync);
-apiRouter.post("/gestionale", requireAuth, handleGestionaleSync);

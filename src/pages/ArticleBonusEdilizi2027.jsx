@@ -686,8 +686,8 @@ export default function ArticleBonusEdilizi2027() {
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Torna a tutti gli articoli del Blog
                     </Link>
-                    <Link to="/aziende" className="text-brand hover:underline">
-                        Trova aziende edili verificate nella tua provincia →
+                    <Link to="/nuova-richiesta" className="text-brand hover:underline">
+                        Richiedi preventivi ad aziende edili verificate nella tua provincia →
                     </Link>
                 </div>
             </div>

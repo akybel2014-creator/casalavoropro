@@ -63,10 +63,6 @@ export function getNeonConnectionString(): string {
   return readEnv("NEON_DATABASE_URL") || readEnv("DATABASE_URL") || "";
 }
 
-export function getNeonGestionaleConnectionString(): string {
-  return readEnv("NEON_GESTIONALE_DATABASE_URL") || "";
-}
-
 export function getAdminImportKey(): string {
   return readEnv("ADMIN_IMPORT_KEY") || "";
 }
@@ -85,9 +81,6 @@ export const serverEnv = {
   },
   get databaseUrl(): string {
     return getNeonConnectionString();
-  },
-  get gestionaleDatabaseUrl(): string {
-    return getNeonGestionaleConnectionString();
   },
   get adminImportKey(): string {
     return getAdminImportKey();

@@ -40,10 +40,10 @@ export default function Emergenze() {
                     </div>
                     <Button
                         data-testid="emergenze-cta-button"
-                        onClick={() => navigate("/aziende?emergenze=true")}
+                        onClick={() => navigate("/nuova-richiesta?urgente=true")}
                         className="mt-8 rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white shadow-lg shadow-orange-500/25 font-semibold px-6"
                     >
-                        Trova aziende per emergenze <ArrowRight className="h-4 w-4 ml-2" />
+                        Richiedi intervento urgente <ArrowRight className="h-4 w-4 ml-2" />
                     </Button>
                 </motion.div>
 

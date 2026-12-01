@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,10 @@ import { api, formatApiError } from "@/lib/api";
 export default function Login() {
     const navigate = useNavigate();
     const location = useLocation();
+    const [searchParams] = useSearchParams();
     const { login } = useAuth();
+    const redirectParam = searchParams.get("redirect");
+    const isDownloadRedirect = redirectParam === "download-app";
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
@@ -32,6 +35,15 @@ export default function Login() {
                 typeof rawFrom === "string" && rawFrom.startsWith("/") && !rawFrom.startsWith("//")
                     ? rawFrom
                     : null;
+            if (isDownloadRedirect) {
+                if (user.role !== "azienda") {
+                    toast.info("L'App Gestionale Mobile è riservata alle aziende. Registrati come azienda per accedervi.");
+                    navigate("/registrati?type=company&redirect=download-app");
+                    return;
+                }
+                window.location.assign("https://appgestionale.workers.dev");
+                return;
+            }
             navigate(safeFrom || dashboardPathFor(user.role));
         } catch (err) {
             setError(err?.message || formatApiError(err));
@@ -64,7 +76,11 @@ export default function Login() {
                 </div>
                 <div className="mt-8 rounded-3xl border border-white/10 bg-navy-700/70 p-7 sm:p-9 shadow-2xl">
                     <h1 className="font-display font-black text-2xl text-white tracking-tight">Accedi</h1>
-                    <p className="mt-1 text-sm text-slate-400">Entra nella tua area CasaLavoroPRO</p>
+                    <p className="mt-1 text-sm text-slate-400">
+                        {isDownloadRedirect
+                            ? "Accedi con il tuo account azienda per scaricare e installare l'App Gestionale Mobile."
+                            : "Entra nella tua area CasaLavoroPRO"}
+                    </p>
 
                     <form onSubmit={submit} className="mt-7 space-y-5" data-testid="login-form">
                         <div className="space-y-2">
@@ -111,7 +127,13 @@ export default function Login() {
 
                 <p className="mt-6 text-center text-sm text-slate-400">
                     Non hai un account?{" "}
-                    <Link to="/registrati" data-testid="login-to-register-link" className="text-brand font-semibold hover:underline">Registrati gratis</Link>
+                    <Link
+                        to={isDownloadRedirect ? "/registrati?type=company&redirect=download-app" : "/registrati"}
+                        data-testid="login-to-register-link"
+                        className="text-brand font-semibold hover:underline"
+                    >
+                        Registrati gratis
+                    </Link>
                 </p>
             </div>
         </div>

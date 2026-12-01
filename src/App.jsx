@@ -31,7 +31,6 @@ const DirittiGdpr = lazy(() => import("@/pages/DirittiGdpr"));
 const Blog = lazy(() => import("@/pages/Blog"));
 const Ristrutturazioni = lazy(() => import("@/pages/Ristrutturazioni"));
 const AdminImport = lazy(() => import("@/pages/AdminImport"));
-const Gestionale = lazy(() => import("@/pages/Gestionale"));
 
 class ErrorBoundary extends Component {
     constructor(props) {
@@ -185,7 +184,6 @@ function App() {
                             <Route path="/blog" element={<Blog />} />
                             <Route path="/blog/:slug" element={<Blog />} />
                             <Route path="/ristrutturazioni" element={<Ristrutturazioni />} />
-                            <Route path="/gestionale" element={<Gestionale />} />
                             <Route path="*" element={<NotFound />} />
                         </Route>
                         <Route path="/login" element={<Login />} />

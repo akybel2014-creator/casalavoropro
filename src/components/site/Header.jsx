@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, LayoutDashboard, FolderKanban } from "lucide-react";
+import { Menu, X, LogOut, LayoutDashboard } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import Logo from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
-import { GESTIONALE_TARGET_URL, isExternalGestionaleUrl } from "@/lib/gestionaleLink";
 
 export const NAV_ITEMS = [
     { label: "Come funziona", to: "/#come-funziona", id: "header-nav-come-funziona" },
@@ -14,7 +13,6 @@ export const NAV_ITEMS = [
     { label: "Noleggio Attrezzi", to: "/noleggio", id: "header-nav-noleggio" },
     { label: "Marketplace", to: "/mercatino", id: "header-nav-mercatino" },
     { label: "Aziende", to: "/aziende", id: "header-nav-aziende" },
-    { label: "Gestionale Preventivi", to: GESTIONALE_TARGET_URL, id: "header-nav-gestionale" },
     { label: "Per le aziende", to: "/#per-le-aziende", id: "header-nav-per-aziende" },
     { label: "Prezzi", to: "/prezzi", id: "header-nav-prezzi" },
     { label: "Contatti", to: "/#contatti", id: "header-nav-contatti" },
@@ -37,7 +35,6 @@ export default function Header() {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
-    const externalGestionale = isExternalGestionaleUrl(GESTIONALE_TARGET_URL);
 
     // L'analisi energetica compare nel menu solo per privati/aziende loggati (dopo l'iscrizione).
     const navItems = user
@@ -80,10 +77,6 @@ export default function Header() {
     }, [location.pathname]);
 
     const onNavClick = (e, to) => {
-        if (isExternalGestionaleUrl(to)) {
-            setOpen(false);
-            return;
-        }
         e.preventDefault();
         setOpen(false);
         if (to.includes("#")) {
@@ -116,23 +109,17 @@ export default function Header() {
 
                     <nav className="hidden xl:flex items-center gap-0.5">
                         {navItems.map((item) => {
-                            const external = isExternalGestionaleUrl(item.to);
-                            const isGestionale = item.id === "header-nav-gestionale";
-                            const isActive = !external && !item.to.includes("#") && location.pathname === item.to;
+                            const isActive = !item.to.includes("#") && location.pathname === item.to;
                             return (
                                 <a
                                     key={item.id}
                                     href={item.to}
-                                    target={external ? "_blank" : undefined}
-                                    rel={external ? "noopener noreferrer" : undefined}
                                     data-testid={item.id}
                                     onClick={(e) => onNavClick(e, item.to)}
                                     className={`px-2 2xl:px-2.5 py-2 text-[13px] 2xl:text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                                         isActive
                                             ? "text-brand bg-brand/10"
-                                            : isGestionale
-                                              ? "text-brand hover:text-white hover:bg-brand/15 font-semibold"
-                                              : "text-slate-300 hover:text-white hover:bg-white/5"
+                                            : "text-slate-300 hover:text-white hover:bg-white/5"
                                     }`}
                                 >
                                     {item.label}
@@ -191,27 +178,6 @@ export default function Header() {
                     </div>
 
                     <div className="xl:hidden flex items-center gap-2 shrink-0">
-                        {externalGestionale ? (
-                            <a
-                                href={GESTIONALE_TARGET_URL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                data-testid="header-gestionale-compact"
-                                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/10 px-3.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
-                            >
-                                <FolderKanban className="h-3.5 w-3.5" />
-                                Gestionale Preventivi
-                            </a>
-                        ) : (
-                            <Link
-                                to={GESTIONALE_TARGET_URL}
-                                data-testid="header-gestionale-compact"
-                                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/10 px-3.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
-                            >
-                                <FolderKanban className="h-3.5 w-3.5" />
-                                Gestionale Preventivi
-                            </Link>
-                        )}
                         <button
                             data-testid="header-mobile-toggle"
                             className="p-2 text-slate-200 rounded-lg hover:bg-white/10"
@@ -226,47 +192,18 @@ export default function Header() {
 
             {open && (
                 <div className="xl:hidden border-t border-white/10 bg-navy/95 backdrop-blur-xl px-4 pb-6 pt-3">
-                    {externalGestionale ? (
-                        <a
-                            href={GESTIONALE_TARGET_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            data-testid="header-gestionale-mobile-cta"
-                            onClick={() => setOpen(false)}
-                            className="mb-3 flex w-full items-center justify-center gap-2 rounded-full border border-brand/60 bg-brand/15 px-4 py-2.5 text-sm font-bold text-brand hover:bg-brand hover:text-white transition-colors"
-                        >
-                            <FolderKanban className="h-4 w-4" />
-                            Gestionale Preventivi
-                        </a>
-                    ) : (
-                        <Link
-                            to={GESTIONALE_TARGET_URL}
-                            data-testid="header-gestionale-mobile-cta"
-                            onClick={() => setOpen(false)}
-                            className="mb-3 flex w-full items-center justify-center gap-2 rounded-full border border-brand/60 bg-brand/15 px-4 py-2.5 text-sm font-bold text-brand hover:bg-brand hover:text-white transition-colors"
-                        >
-                            <FolderKanban className="h-4 w-4" />
-                            Gestionale Preventivi
-                        </Link>
-                    )}
-
                     <nav className="flex flex-col">
-                        {navItems.map((item) => {
-                            const external = isExternalGestionaleUrl(item.to);
-                            return (
-                                <a
-                                    key={item.id}
-                                    href={item.to}
-                                    target={external ? "_blank" : undefined}
-                                    rel={external ? "noopener noreferrer" : undefined}
-                                    data-testid={`${item.id}-mobile`}
-                                    onClick={(e) => onNavClick(e, item.to)}
-                                    className="px-3 py-3 text-base font-medium text-slate-200 hover:text-white border-b border-white/5"
-                                >
-                                    {item.label}
-                                </a>
-                            );
-                        })}
+                        {navItems.map((item) => (
+                            <a
+                                key={item.id}
+                                href={item.to}
+                                data-testid={`${item.id}-mobile`}
+                                onClick={(e) => onNavClick(e, item.to)}
+                                className="px-3 py-3 text-base font-medium text-slate-200 hover:text-white border-b border-white/5"
+                            >
+                                {item.label}
+                            </a>
+                        ))}
                     </nav>
                     <div className="mt-4 flex gap-3">
                         {user ? (

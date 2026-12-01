@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Building2, User, Sparkles } from "lucide-react";
@@ -16,7 +16,19 @@ export default function Registrati() {
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const { register } = useAuth();
-    const [ruolo, setRuolo] = useState(params.get("ruolo") === "azienda" ? "azienda" : "privato");
+    const redirectParam = params.get("redirect");
+    const isDownloadRedirect = redirectParam === "download-app";
+    const isCompanyPrefill =
+        params.get("ruolo") === "azienda" ||
+        params.get("type") === "company" ||
+        isDownloadRedirect;
+    const [ruolo, setRuolo] = useState(isCompanyPrefill ? "azienda" : "privato");
+
+    useEffect(() => {
+        if (isCompanyPrefill) {
+            setRuolo("azienda");
+        }
+    }, [isCompanyPrefill]);
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [plan] = useState("base");
@@ -64,6 +76,15 @@ export default function Registrati() {
             }
 
             toast.success(`Benvenuto su CasaLavoroPRO, ${user.name}!`);
+            if (isDownloadRedirect) {
+                if (ruolo === "azienda" || user?.role === "azienda") {
+                    window.location.assign("https://appgestionale.workers.dev");
+                    return;
+                }
+                toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
+                navigate(dashboardPathFor(user.role));
+                return;
+            }
             // Offerta Fondatori: le prime 50 aziende hanno gia il PRO gratis -> nessun pagamento.
             if (ruolo === "azienda" && azienda?.founder50) {
                 toast.success("Sei tra le prime 50 aziende: PRO attivato GRATIS per sempre!");
@@ -98,7 +119,11 @@ export default function Registrati() {
                 </div>
                 <div className="mt-8 rounded-3xl border border-white/10 bg-navy-700/70 p-7 sm:p-9 shadow-2xl">
                     <h1 className="font-display font-black text-2xl text-white tracking-tight">Crea il tuo account</h1>
-                    <p className="mt-1 text-sm text-slate-400">Gratis, senza vincoli. Scegli chi sei.</p>
+                    <p className="mt-1 text-sm text-slate-400">
+                        {isDownloadRedirect
+                            ? "Registrati gratis come azienda per scaricare e installare l'App Gestionale Mobile."
+                            : "Gratis, senza vincoli. Scegli chi sei."}
+                    </p>
 
                     <div className="mt-6 grid grid-cols-2 gap-3" data-testid="register-role-toggle">
                         {[
@@ -200,7 +225,14 @@ export default function Registrati() {
                 </div>
 
                 <p className="mt-6 text-center text-sm text-slate-400">
-                    Hai già un account? <Link to="/login" data-testid="register-to-login-link" className="text-brand font-semibold hover:underline">Accedi</Link>
+                    Hai già un account?{" "}
+                    <Link
+                        to={isDownloadRedirect ? "/login?redirect=download-app" : "/login"}
+                        data-testid="register-to-login-link"
+                        className="text-brand font-semibold hover:underline"
+                    >
+                        Accedi
+                    </Link>
                 </p>
             </div>
         </div>

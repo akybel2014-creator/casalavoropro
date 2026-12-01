@@ -1,7 +1,6 @@
 import { Link } from "react-router-dom";
 import { Facebook, Instagram, Linkedin, Mail } from "lucide-react";
 import Logo from "@/components/Logo";
-import { GESTIONALE_TARGET_URL, isExternalGestionaleUrl } from "@/lib/gestionaleLink";
 
 const SOCIALS = [
     { id: "facebook", label: "Facebook", href: "https://www.facebook.com/casalavoropro", Icon: Facebook },
@@ -19,8 +18,6 @@ function TikTokIcon({ className = "" }) {
 }
 
 export default function Footer() {
-    const externalGestionale = isExternalGestionaleUrl(GESTIONALE_TARGET_URL);
-
     return (
         <footer id="contatti" className="border-t border-white/10 bg-navy/95">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
@@ -58,22 +55,6 @@ export default function Footer() {
                             <li><Link className="hover:text-brand transition-colors" to="/noleggio">Noleggio Attrezzi</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/mercatino">Marketplace</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/aziende">Directory aziende</Link></li>
-                            <li>
-                                {externalGestionale ? (
-                                    <a
-                                        className="hover:text-brand transition-colors"
-                                        href={GESTIONALE_TARGET_URL}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        Gestionale Preventivi
-                                    </a>
-                                ) : (
-                                    <Link className="hover:text-brand transition-colors" to={GESTIONALE_TARGET_URL}>
-                                        Gestionale Preventivi
-                                    </Link>
-                                )}
-                            </li>
                             <li><Link className="hover:text-brand transition-colors" to="/prezzi">Prezzi</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/blog">Blog</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/#per-le-aziende">Per le aziende</Link></li>

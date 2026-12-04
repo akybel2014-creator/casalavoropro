@@ -319,7 +319,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
     const [items, setItems] = useState(null);
     const [prenotazioni, setPrenotazioni] = useState(null);
     const [meta, setMeta] = useState({ categorie: [], unita: [], stati_usato: [] });
-    const isPro = azienda?.plan === "pro";
+    const isPro = !azienda?.suspended;
 
     const load = useCallback(async () => {
         try {

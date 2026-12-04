@@ -4,11 +4,22 @@ import {
   ALLOWED_IMPORT_TABLES,
   type AllowedImportTable,
   NEON_SCHEMA_STATEMENTS,
+  type NeonSchemaMeta,
   PUBLIC_AZIENDA_SQL,
+  REGISTERED_AZIENDA_SQL,
+  REQUIRED_SCHEMA_COLUMNS,
+  adaptArrayForColumn,
+  adaptIdForColumn,
+  aggregateCategoryCounts,
   buildImportStatement,
+  buildSchemaMetaFromInfoRows,
+  hasAllRequiredSchemaColumns,
   isAllowedImportTable,
   isImportedOrUnclaimedRow,
+  isJsonColumn,
   isNeonConfiguredCore,
+  isUuidColumn,
+  isValidUuid,
   mapAziendaRow,
   mapMercatinoRow,
   mapProfiloRow,
@@ -17,6 +28,7 @@ import {
   normalizeImportRow,
   normalizeJsonb,
   normalizeNeonConnectionString,
+  normalizeNullableId,
   normalizeNumber,
   normalizeTextArray,
   parseCsvRows,
@@ -27,10 +39,21 @@ import {
 export {
   ALLOWED_IMPORT_TABLES,
   type AllowedImportTable,
+  type NeonSchemaMeta,
   PUBLIC_AZIENDA_SQL,
+  REGISTERED_AZIENDA_SQL,
+  REQUIRED_SCHEMA_COLUMNS,
+  adaptArrayForColumn,
+  adaptIdForColumn,
+  aggregateCategoryCounts,
+  buildSchemaMetaFromInfoRows,
   getNeonConnectionString,
+  hasAllRequiredSchemaColumns,
   isAllowedImportTable,
   isImportedOrUnclaimedRow,
+  isJsonColumn,
+  isUuidColumn,
+  isValidUuid,
   mapAziendaRow,
   mapMercatinoRow,
   mapProfiloRow,
@@ -38,6 +61,7 @@ export {
   normalizeBoolean,
   normalizeImportRow,
   normalizeJsonb,
+  normalizeNullableId,
   normalizeNumber,
   normalizeTextArray,
   parseCsvRows,
@@ -48,6 +72,7 @@ export {
 let pool: Pool | null = null;
 let schemaReady = false;
 let schemaInitPromise: Promise<void> | null = null;
+let cachedSchemaMeta: NeonSchemaMeta | null = null;
 
 export function isNeonConfigured(): boolean {
   return isNeonConfiguredCore();
@@ -75,6 +100,28 @@ export function getPool(): Pool | null {
   return pool;
 }
 
+async function refreshSchemaMeta(p: Pool): Promise<NeonSchemaMeta> {
+  const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
+  const { rows } = await p.query(
+    `SELECT table_name, column_name, data_type, udt_name, is_nullable
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+    [tables]
+  );
+  cachedSchemaMeta = buildSchemaMetaFromInfoRows(rows);
+  return cachedSchemaMeta;
+}
+
+export async function getNeonSchemaMeta(forceRefresh = false): Promise<NeonSchemaMeta | null> {
+  const p = getPool();
+  if (!p) return null;
+  await ensureNeonSchema();
+  if (forceRefresh || !cachedSchemaMeta) {
+    return refreshSchemaMeta(p);
+  }
+  return cachedSchemaMeta;
+}
+
 export async function neonQuery<T extends QueryResultRow = any>(
   text: string,
   params: any[] = []
@@ -84,7 +131,19 @@ export async function neonQuery<T extends QueryResultRow = any>(
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
   }
   await ensureNeonSchema();
-  return p.query<T>(text, params);
+  try {
+    return await p.query<T>(text, params);
+  } catch (err: any) {
+    const code = String(err?.code || "").toUpperCase();
+    if (code === "42703") {
+      schemaReady = false;
+      schemaInitPromise = null;
+      cachedSchemaMeta = null;
+      await ensureNeonSchema();
+      return p.query<T>(text, params);
+    }
+    throw err;
+  }
 }
 
 export async function withNeonTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -118,6 +177,7 @@ export async function ensureNeonSchema(): Promise<void> {
     for (const stmt of NEON_SCHEMA_STATEMENTS) {
       await p.query(stmt);
     }
+    await refreshSchemaMeta(p);
     schemaReady = true;
   })().catch((err) => {
     schemaInitPromise = null;
@@ -130,6 +190,7 @@ export async function ensureNeonSchema(): Promise<void> {
 export function resetSchemaCacheForTests() {
   schemaReady = false;
   schemaInitPromise = null;
+  cachedSchemaMeta = null;
 }
 
 export async function importRowsIntoNeon(
@@ -155,12 +216,14 @@ export async function importRowsIntoNeon(
     }
   });
 
+  const schemaMeta = await getNeonSchemaMeta();
+
   return withNeonTransaction(async (client) => {
     let imported = 0;
     let skipped = 0;
 
     for (const row of normalized) {
-      const stmt = buildImportStatement(table, row, mode);
+      const stmt = buildImportStatement(table, row, mode, schemaMeta);
       const res = await client.query(stmt.text, stmt.params);
       if ((res.rowCount || 0) > 0) imported++;
       else skipped++;

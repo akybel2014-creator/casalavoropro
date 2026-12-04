@@ -1,0 +1,1212 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+    Building2,
+    CheckCircle2,
+    ImagePlus,
+    MapPin,
+    Package,
+    PauseCircle,
+    Pencil,
+    Phone,
+    PlayCircle,
+    Plus,
+    Recycle,
+    RefreshCw,
+    Search,
+    ShoppingBag,
+    Tag,
+    Trash2,
+    Truck,
+    User,
+    X,
+} from "lucide-react";
+import { api, formatApiError } from "@/lib/api";
+import { compressImageToDataUrl } from "@/lib/img";
+import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const DEFAULT_META = {
+    categorie: [
+        "Movimento terra",
+        "Edilizia e betoniere",
+        "Ponteggi e facciate",
+        "Lavori in quota",
+        "Elettroutensili",
+        "Giardinaggio",
+        "Idraulica e riscaldamento",
+        "Trasporto e sollevamento",
+        "Pulizia industriale",
+        "Altro",
+    ],
+    sottocategorie: {},
+    unita: ["giorno", "settimana", "mese", "fisso"],
+    stati_usato: ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"],
+};
+
+function emptyProductForm(defaultCat = "Altro") {
+    return {
+        mode: "create",
+        id: "",
+        tipo: "usato",
+        titolo: "",
+        prezzo: "",
+        unita_misura: "fisso",
+        stato: "Buono",
+        cauzione: "",
+        categoria: defaultCat,
+        sottocategoria: "",
+        comune: "",
+        descrizione: "",
+        immagine_url: "",
+        foto: [],
+        imageInputUrl: "",
+        sellerMode: "azienda",
+        azienda_id: "",
+        azienda_nome: "",
+        contatto_telefono: "",
+        attivo: true,
+        venduto: false,
+    };
+}
+
+export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauthorized, onCountsChanged }) {
+    const [items, setItems] = useState([]);
+    const [total, setTotal] = useState(0);
+    const [counts, setCounts] = useState({
+        all_total: 0,
+        active_total: 0,
+        suspended_total: 0,
+        sold_total: 0,
+    });
+    const [loading, setLoading] = useState(false);
+    const [search, setSearch] = useState("");
+    const [tipoFilter, setTipoFilter] = useState("all");
+    const [statusFilter, setStatusFilter] = useState("all");
+
+    const [meta, setMeta] = useState(DEFAULT_META);
+    const [companies, setCompanies] = useState([]);
+    const [formModal, setFormModal] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const [photoBusy, setPhotoBusy] = useState(false);
+    const [actionBusyId, setActionBusyId] = useState(null);
+    const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+    const [deletingId, setDeletingId] = useState(null);
+    const photoInputRef = useRef(null);
+
+    const loadMetaAndCompanies = useCallback(async () => {
+        try {
+            const [metaRes, azRes] = await Promise.all([
+                api.get("/annunci/meta").catch(() => null),
+                authorized
+                    ? api.get("/admin/aziende?scope=all&limit=200", { headers: adminHeaders() }).catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+            if (metaRes?.data?.categorie?.length) {
+                setMeta({
+                    categorie: metaRes.data.categorie,
+                    sottocategorie: metaRes.data.sottocategorie || {},
+                    unita: metaRes.data.unita || DEFAULT_META.unita,
+                    stati_usato: metaRes.data.stati_usato || DEFAULT_META.stati_usato,
+                });
+            }
+            if (Array.isArray(azRes?.data?.items)) {
+                setCompanies(azRes.data.items);
+            }
+        } catch {
+            // fallback silenzioso ai default
+        }
+    }, [authorized, adminHeaders]);
+
+    const loadProducts = useCallback(
+        async (searchVal = search, tipoVal = tipoFilter, statusVal = statusFilter) => {
+            if (!authorized) return;
+            setLoading(true);
+            try {
+                const params = new URLSearchParams();
+                if (searchVal.trim()) params.set("q", searchVal.trim());
+                params.set("tipo", tipoVal);
+                params.set("status", statusVal);
+                params.set("limit", "100");
+                const { data } = await api.get(`/admin/mercatino?${params.toString()}`, {
+                    headers: adminHeaders(),
+                });
+                setItems(Array.isArray(data?.items) ? data.items : []);
+                setTotal(Number(data?.total ?? 0));
+                setCounts({
+                    all_total: Number(data?.all_total ?? 0),
+                    active_total: Number(data?.active_total ?? 0),
+                    suspended_total: Number(data?.suspended_total ?? 0),
+                    sold_total: Number(data?.sold_total ?? 0),
+                });
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    await onUnauthorized?.(err);
+                } else {
+                    toast.error(formatApiError(err));
+                }
+            } finally {
+                setLoading(false);
+            }
+        },
+        [authorized, adminHeaders, onUnauthorized, search, tipoFilter, statusFilter]
+    );
+
+    useEffect(() => {
+        if (authorized) {
+            loadProducts(search, tipoFilter, statusFilter);
+            loadMetaAndCompanies();
+        }
+    }, [authorized, tipoFilter, statusFilter, loadProducts, loadMetaAndCompanies]);
+
+    const openCreateModal = () => {
+        loadMetaAndCompanies();
+        setFormModal(emptyProductForm(meta.categorie[0] || "Altro"));
+    };
+
+    const openEditModal = (item) => {
+        loadMetaAndCompanies();
+        const isUsato = item.tipo === "usato" || item.tipo === "vendita" || item.tipo === "marketplace";
+        const isPrivato = Boolean(item.venditore_privato) || !item.azienda_id;
+        const normalizedFoto = Array.isArray(item.foto)
+            ? item.foto
+                  .map((f, idx) =>
+                      typeof f === "string"
+                          ? { id: `f-${idx}`, path: f, filename: `foto-${idx + 1}.jpg` }
+                          : f
+                  )
+                  .filter((f) => f?.path)
+            : [];
+        if (item.immagine_url && !normalizedFoto.some((f) => f.path === item.immagine_url)) {
+            normalizedFoto.unshift({ id: "main", path: item.immagine_url, filename: "principale.jpg" });
+        }
+
+        setFormModal({
+            mode: "edit",
+            id: item.id,
+            tipo: isUsato ? "usato" : "noleggio",
+            titolo: item.titolo || "",
+            prezzo: item.prezzo !== undefined && item.prezzo !== null ? String(item.prezzo) : "",
+            unita_misura: item.unita_misura || item.unita || (isUsato ? "fisso" : "giorno"),
+            stato: item.stato || "Buono",
+            cauzione: item.cauzione !== undefined && item.cauzione !== null ? String(item.cauzione) : "",
+            categoria: item.categoria || meta.categorie[0] || "Altro",
+            sottocategoria: item.sottocategoria || "",
+            comune: item.comune || item.zona || "",
+            descrizione: item.descrizione || "",
+            immagine_url: item.immagine_url || normalizedFoto[0]?.path || "",
+            foto: normalizedFoto,
+            imageInputUrl: "",
+            sellerMode: isPrivato ? "privato" : "azienda",
+            azienda_id: item.azienda_id || "",
+            azienda_nome: item.azienda_nome || "",
+            contatto_telefono: item.contatto_telefono || item.azienda_telefono || "",
+            attivo: item.attivo !== false && item.disponibile !== false,
+            venduto: Boolean(item.venduto),
+        });
+    };
+
+    const handleSelectCompany = (aziendaId) => {
+        const comp = companies.find((c) => c.id === aziendaId);
+        setFormModal((prev) =>
+            prev
+                ? {
+                      ...prev,
+                      azienda_id: aziendaId,
+                      azienda_nome: comp?.nome || prev.azienda_nome,
+                      contatto_telefono: prev.contatto_telefono || comp?.telefono || "",
+                      comune: prev.comune || comp?.zone?.[0] || "",
+                  }
+                : prev
+        );
+    };
+
+    const handleAddImageUrl = () => {
+        if (!formModal) return;
+        const url = formModal.imageInputUrl.trim();
+        if (!url) return;
+        const entry = { id: `img-${Date.now()}`, path: url, filename: "immagine.jpg" };
+        setFormModal((prev) => {
+            if (!prev) return prev;
+            const nextFoto = [...prev.foto, entry];
+            return {
+                ...prev,
+                foto: nextFoto,
+                immagine_url: prev.immagine_url || url,
+                imageInputUrl: "",
+            };
+        });
+    };
+
+    const handleUploadPhotos = async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length || !formModal) return;
+        setPhotoBusy(true);
+        try {
+            const uploaded = [];
+            for (const f of files.slice(0, 6)) {
+                const dataUrl = await compressImageToDataUrl(f, { maxWidth: 960, maxHeight: 720, quality: 0.8 });
+                uploaded.push({
+                    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: dataUrl,
+                    filename: f.name,
+                });
+            }
+            setFormModal((prev) => {
+                if (!prev) return prev;
+                const nextFoto = [...prev.foto, ...uploaded];
+                return {
+                    ...prev,
+                    foto: nextFoto,
+                    immagine_url: prev.immagine_url || uploaded[0]?.path || "",
+                };
+            });
+            toast.success(`${uploaded.length} ${uploaded.length === 1 ? "foto caricata" : "foto caricate"}.`);
+        } catch (err) {
+            toast.error(err?.message || "Errore durante il caricamento della foto.");
+        } finally {
+            setPhotoBusy(false);
+            e.target.value = "";
+        }
+    };
+
+    const removePhotoAt = (idx) => {
+        setFormModal((prev) => {
+            if (!prev) return prev;
+            const nextFoto = prev.foto.filter((_, i) => i !== idx);
+            const removed = prev.foto[idx];
+            const nextMain =
+                prev.immagine_url === removed?.path ? nextFoto[0]?.path || "" : prev.immagine_url;
+            return { ...prev, foto: nextFoto, immagine_url: nextMain };
+        });
+    };
+
+    const handleSaveModal = async (e) => {
+        e.preventDefault();
+        if (!formModal) return;
+        if (!formModal.titolo.trim()) {
+            toast.error("Il titolo del prodotto è obbligatorio.");
+            return;
+        }
+        const numPrezzo = Number(formModal.prezzo);
+        if (formModal.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0) {
+            toast.error("Inserisci un prezzo valido.");
+            return;
+        }
+        if (formModal.sellerMode === "azienda" && !formModal.azienda_id && !formModal.azienda_nome.trim()) {
+            toast.error("Seleziona un'azienda associata o inserisci un venditore privato.");
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const isPrivato = formModal.sellerMode === "privato";
+            const finalFoto = [...formModal.foto];
+            if (formModal.imageInputUrl.trim()) {
+                finalFoto.push({
+                    id: `img-${Date.now()}`,
+                    path: formModal.imageInputUrl.trim(),
+                    filename: "immagine.jpg",
+                });
+            }
+            const mainImg = formModal.immagine_url.trim() || finalFoto[0]?.path || null;
+
+            const payload = {
+                tipo: formModal.tipo,
+                titolo: formModal.titolo.trim(),
+                prezzo: numPrezzo,
+                unita_misura: formModal.unita_misura || (formModal.tipo === "noleggio" ? "giorno" : "fisso"),
+                stato: formModal.tipo === "usato" ? formModal.stato || "Buono" : null,
+                cauzione:
+                    formModal.tipo === "noleggio" && formModal.cauzione !== ""
+                        ? Number(formModal.cauzione)
+                        : null,
+                categoria: formModal.categoria || "Altro",
+                sottocategoria: formModal.sottocategoria || null,
+                comune: formModal.comune.trim(),
+                zona: formModal.comune.trim(),
+                descrizione: formModal.descrizione.trim(),
+                immagine_url: mainImg,
+                foto: finalFoto,
+                venditore_privato: isPrivato,
+                azienda_id: isPrivato ? "" : formModal.azienda_id,
+                azienda_nome: formModal.azienda_nome.trim(),
+                contatto_telefono: formModal.contatto_telefono.trim(),
+                attivo: Boolean(formModal.attivo),
+                disponibile: Boolean(formModal.attivo),
+                venduto: Boolean(formModal.venduto),
+            };
+
+            if (formModal.mode === "create") {
+                await api.post("/admin/mercatino", payload, { headers: adminHeaders() });
+                toast.success("Prodotto inserito nel marketplace.");
+            } else {
+                await api.put(`/admin/mercatino/${encodeURIComponent(formModal.id)}`, payload, {
+                    headers: adminHeaders(),
+                });
+                toast.success("Prodotto aggiornato.");
+            }
+            setFormModal(null);
+            await Promise.all([loadProducts(search, tipoFilter, statusFilter), onCountsChanged?.()]);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleQuickUpdate = async (item, patch, successMsg) => {
+        setActionBusyId(item.id);
+        try {
+            await api.put(`/admin/mercatino/${encodeURIComponent(item.id)}`, patch, {
+                headers: adminHeaders(),
+            });
+            toast.success(successMsg);
+            await Promise.all([loadProducts(search, tipoFilter, statusFilter), onCountsChanged?.()]);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setActionBusyId(null);
+        }
+    };
+
+    const handleDeleteProduct = async (id) => {
+        setDeletingId(id);
+        try {
+            await api.delete(`/admin/mercatino/${encodeURIComponent(id)}`, {
+                headers: adminHeaders(),
+            });
+            toast.success("Prodotto eliminato dal marketplace.");
+            setConfirmDeleteId(null);
+            await Promise.all([loadProducts(search, tipoFilter, statusFilter), onCountsChanged?.()]);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setDeletingId(null);
+        }
+    };
+
+    const subcatsForSelected = formModal ? meta.sottocategorie?.[formModal.categoria] || [] : [];
+
+    const kpiCards = [
+        { key: "all", label: "Tutti i prodotti", value: counts.all_total, accent: "text-white" },
+        { key: "active", label: "Attivi", value: counts.active_total, accent: "text-emerald-400" },
+        { key: "suspended", label: "Sospesi", value: counts.suspended_total, accent: "text-amber-300" },
+        { key: "sold", label: "Venduti", value: counts.sold_total, accent: "text-red-400" },
+    ];
+
+    return (
+        <div className="space-y-5" data-testid="admin-mercatino-panel">
+            {/* KPI Status Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {kpiCards.map((card) => {
+                    const active = statusFilter === card.key;
+                    return (
+                        <button
+                            key={card.key}
+                            type="button"
+                            onClick={() => setStatusFilter(card.key)}
+                            data-testid={`admin-mercatino-kpi-${card.key}`}
+                            className={`text-left rounded-2xl border p-4 transition-all ${
+                                active
+                                    ? "border-brand bg-brand/10 shadow-lg shadow-brand/10"
+                                    : "border-white/10 bg-navy-700/60 hover:border-white/25"
+                            }`}
+                        >
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                {card.label}
+                            </p>
+                            <p className={`mt-1 font-display font-black text-2xl ${card.accent}`}>
+                                {card.value.toLocaleString("it-IT")}
+                            </p>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Filter & Search Bar + Create Button */}
+            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                        <h2 className="font-display font-bold text-lg text-white flex items-center gap-2">
+                            <ShoppingBag className="h-5 w-5 text-brand" />
+                            Prodotti &amp; Annunci Marketplace
+                        </h2>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                            Modera, sospendi, modifica o pubblica nuovi prodotti (usato e noleggio) associati alle aziende o ai venditori privati.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => loadProducts(search, tipoFilter, statusFilter)}
+                            className="text-xs text-slate-300 hover:text-white gap-1.5"
+                        >
+                            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Aggiorna
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            onClick={openCreateModal}
+                            data-testid="admin-mercatino-create-button"
+                            className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold gap-1.5 shadow-lg shadow-orange-500/20"
+                        >
+                            <Plus className="h-4 w-4" /> Nuovo Prodotto
+                        </Button>
+                    </div>
+                </div>
+
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        loadProducts(search, tipoFilter, statusFilter);
+                    }}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-3"
+                >
+                    <label className="md:col-span-5 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-navy/80 border border-white/10">
+                        <Search className="h-4 w-4 text-brand shrink-0" />
+                        <Input
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Cerca per titolo, categoria, comune o azienda…"
+                            data-testid="admin-mercatino-search"
+                            className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
+                        />
+                    </label>
+                    <div className="md:col-span-3">
+                        <Select value={statusFilter} onValueChange={setStatusFilter}>
+                            <SelectTrigger data-testid="admin-mercatino-status" className="bg-navy/80 border-white/10 text-white">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectItem value="all">Tutti gli stati ({counts.all_total})</SelectItem>
+                                <SelectItem value="active">Attivi ({counts.active_total})</SelectItem>
+                                <SelectItem value="suspended">Sospesi ({counts.suspended_total})</SelectItem>
+                                <SelectItem value="sold">Venduti ({counts.sold_total})</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="md:col-span-3">
+                        <Select value={tipoFilter} onValueChange={setTipoFilter}>
+                            <SelectTrigger data-testid="admin-mercatino-tipo" className="bg-navy/80 border-white/10 text-white">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectItem value="all">Usato + Noleggio</SelectItem>
+                                <SelectItem value="usato">Solo Usato</SelectItem>
+                                <SelectItem value="noleggio">Solo Noleggio</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <Button type="submit" className="md:col-span-1 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold">
+                        Cerca
+                    </Button>
+                </form>
+            </div>
+
+            {/* Products Table */}
+            {loading && items.length === 0 ? (
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-8 text-center text-sm text-slate-400">
+                    Caricamento prodotti marketplace in corso…
+                </div>
+            ) : items.length === 0 ? (
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="admin-mercatino-empty">
+                    <Package className="h-10 w-10 text-slate-500 mx-auto mb-3" />
+                    <p className="font-display font-bold text-white">Nessun prodotto trovato</p>
+                    <p className="mt-1 text-xs text-slate-400">
+                        Modifica i filtri oppure clicca su "Nuovo Prodotto" per aggiungerne uno al marketplace.
+                    </p>
+                </div>
+            ) : (
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 overflow-hidden" data-testid="admin-mercatino-list">
+                    <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between text-xs text-slate-400">
+                        <span>
+                            Mostrati <strong className="text-white">{items.length}</strong> su{" "}
+                            <strong className="text-white">{total}</strong> annunci
+                        </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr className="border-b border-white/10 bg-navy/40 text-[11px] uppercase tracking-wider text-slate-400">
+                                    <th className="py-3 px-4 font-semibold">Prodotto</th>
+                                    <th className="py-3 px-4 font-semibold">Prezzo</th>
+                                    <th className="py-3 px-4 font-semibold">Azienda / Venditore</th>
+                                    <th className="py-3 px-4 font-semibold">Stato</th>
+                                    <th className="py-3 px-4 font-semibold text-right">Azioni</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5">
+                                {items.map((item) => {
+                                    const isBusy = actionBusyId === item.id;
+                                    const isUsato =
+                                        item.tipo === "usato" || item.tipo === "vendita" || item.tipo === "marketplace";
+                                    const isSold = Boolean(item.venduto);
+                                    const isActive = item.attivo !== false && item.disponibile !== false && !isSold;
+                                    const isPrivato = Boolean(item.venditore_privato) || !item.azienda_id;
+                                    const comune = item.comune || item.zona;
+                                    const tel = item.contatto_telefono || item.azienda_telefono;
+
+                                    return (
+                                        <tr
+                                            key={item.id}
+                                            data-testid={`admin-mercatino-card-${item.id}`}
+                                            className="hover:bg-white/[0.02] align-top transition-colors"
+                                        >
+                                            <td className="py-4 px-4 min-w-[260px]">
+                                                <div className="flex items-start gap-3">
+                                                    <img
+                                                        src={annuncioImg(item)}
+                                                        alt={item.titolo}
+                                                        loading="lazy"
+                                                        className="h-14 w-16 shrink-0 rounded-xl object-cover bg-navy border border-white/10"
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <p className="font-display font-bold text-white leading-snug line-clamp-2">
+                                                            {item.titolo}
+                                                        </p>
+                                                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                                            <span
+                                                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                                                    isUsato
+                                                                        ? "bg-emerald-500/20 text-emerald-300"
+                                                                        : "bg-brand/20 text-brand"
+                                                                }`}
+                                                            >
+                                                                {isUsato ? (
+                                                                    <Recycle className="h-2.5 w-2.5" />
+                                                                ) : (
+                                                                    <Truck className="h-2.5 w-2.5" />
+                                                                )}
+                                                                {isUsato ? "Usato" : "Noleggio"}
+                                                            </span>
+                                                            {item.categoria && (
+                                                                <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
+                                                                    <Tag className="h-2.5 w-2.5 text-brand" />
+                                                                    {item.categoria}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {comune && (
+                                                            <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-400">
+                                                                <MapPin className="h-3 w-3 text-brand" /> {comune}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </td>
+
+                                            <td className="py-4 px-4 whitespace-nowrap">
+                                                <p className="font-display font-black text-brand text-base">
+                                                    {prezzoLabel(item)}
+                                                </p>
+                                                {item.cauzione !== null &&
+                                                    item.cauzione !== undefined &&
+                                                    Number(item.cauzione) > 0 && (
+                                                        <p className="text-[11px] text-amber-300 mt-0.5">
+                                                            Cauzione: {Number(item.cauzione).toLocaleString("it-IT")} €
+                                                        </p>
+                                                    )}
+                                                {isUsato && item.stato && (
+                                                    <p className="text-[11px] text-slate-400 mt-0.5">
+                                                        Stato: {item.stato}
+                                                    </p>
+                                                )}
+                                            </td>
+
+                                            <td className="py-4 px-4 min-w-[180px] text-xs">
+                                                <div className="flex items-center gap-1.5 font-semibold text-white">
+                                                    {isPrivato ? (
+                                                        <User className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                                    ) : (
+                                                        <Building2 className="h-3.5 w-3.5 text-brand shrink-0" />
+                                                    )}
+                                                    <span>{item.azienda_nome || (isPrivato ? "Venditore Privato" : "Azienda")}</span>
+                                                </div>
+                                                <p className="text-[11px] text-slate-400 mt-0.5">
+                                                    {isPrivato ? "Privato" : "Azienda associata"}
+                                                </p>
+                                                {tel && (
+                                                    <p className="mt-1 inline-flex items-center gap-1 text-slate-300">
+                                                        <Phone className="h-3 w-3 text-brand" /> {tel}
+                                                    </p>
+                                                )}
+                                            </td>
+
+                                            <td className="py-4 px-4 whitespace-nowrap">
+                                                {isSold ? (
+                                                    <span className="inline-flex items-center rounded-full bg-red-500/15 border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-400">
+                                                        Venduto
+                                                    </span>
+                                                ) : isActive ? (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-400">
+                                                        <CheckCircle2 className="h-3.5 w-3.5" /> Attivo
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                                                        <PauseCircle className="h-3.5 w-3.5" /> Sospeso
+                                                    </span>
+                                                )}
+                                            </td>
+
+                                            <td className="py-4 px-4 text-right">
+                                                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isBusy}
+                                                        onClick={() =>
+                                                            handleQuickUpdate(
+                                                                item,
+                                                                isActive
+                                                                    ? { attivo: false, disponibile: false }
+                                                                    : { attivo: true, disponibile: true, venduto: false },
+                                                                isActive
+                                                                    ? `"${item.titolo}" sospeso.`
+                                                                    : `"${item.titolo}" riattivato.`
+                                                            )
+                                                        }
+                                                        data-testid={`admin-mercatino-toggle-${item.id}`}
+                                                        className={`rounded-xl text-xs h-8 px-2.5 gap-1 ${
+                                                            isActive
+                                                                ? "border-amber-500/30 text-amber-300 hover:bg-amber-500/15"
+                                                                : "border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/15"
+                                                        }`}
+                                                    >
+                                                        {isActive ? (
+                                                            <>
+                                                                <PauseCircle className="h-3.5 w-3.5" /> Sospendi
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <PlayCircle className="h-3.5 w-3.5" /> Attiva
+                                                            </>
+                                                        )}
+                                                    </Button>
+
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isBusy}
+                                                        onClick={() =>
+                                                            handleQuickUpdate(
+                                                                item,
+                                                                {
+                                                                    venduto: !isSold,
+                                                                    attivo: isSold ? true : item.attivo,
+                                                                    disponibile: isSold ? true : false,
+                                                                },
+                                                                isSold
+                                                                    ? `"${item.titolo}" rimesso disponibile.`
+                                                                    : `"${item.titolo}" segnato venduto.`
+                                                            )
+                                                        }
+                                                        data-testid={`admin-mercatino-sold-${item.id}`}
+                                                        className="rounded-xl border-white/15 text-slate-300 hover:bg-white/10 text-xs h-8 px-2.5"
+                                                    >
+                                                        {isSold ? "Disponibile" : "Venduto"}
+                                                    </Button>
+
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => openEditModal(item)}
+                                                        data-testid={`admin-mercatino-edit-${item.id}`}
+                                                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 text-xs h-8 px-2.5 gap-1"
+                                                    >
+                                                        <Pencil className="h-3.5 w-3.5 text-brand" /> Modifica
+                                                    </Button>
+
+                                                    {confirmDeleteId === item.id ? (
+                                                        <div className="flex items-center gap-1">
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                disabled={deletingId === item.id}
+                                                                onClick={() => handleDeleteProduct(item.id)}
+                                                                data-testid={`admin-mercatino-confirm-delete-${item.id}`}
+                                                                className="rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs h-8 px-2.5"
+                                                            >
+                                                                {deletingId === item.id ? "Elimino…" : "Conferma"}
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                onClick={() => setConfirmDeleteId(null)}
+                                                                className="rounded-xl text-slate-400 hover:text-white text-xs h-8 px-2"
+                                                            >
+                                                                Annulla
+                                                            </Button>
+                                                        </div>
+                                                    ) : (
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            onClick={() => setConfirmDeleteId(item.id)}
+                                                            data-testid={`admin-mercatino-delete-${item.id}`}
+                                                            className="rounded-xl text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs h-8 px-2.5 gap-1"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" /> Elimina
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* Create / Edit Product Modal */}
+            {formModal && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    data-testid="admin-mercatino-edit-modal"
+                >
+                    <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-navy-800 p-6 sm:p-7 shadow-2xl">
+                        <div className="flex items-center justify-between gap-3 mb-5">
+                            <h2 className="font-display font-bold text-xl text-white">
+                                {formModal.mode === "create"
+                                    ? "Nuovo Prodotto Marketplace"
+                                    : "Modifica Prodotto Marketplace"}
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={() => setFormModal(null)}
+                                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"
+                                aria-label="Chiudi"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSaveModal} className="space-y-4">
+                            {/* Tipo annuncio */}
+                            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-navy/70 border border-white/10">
+                                {[
+                                    { key: "usato", label: "Vendita Usato", icon: Recycle },
+                                    { key: "noleggio", label: "Noleggio Mezzo / Attrezzo", icon: Truck },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() =>
+                                            setFormModal((p) => ({
+                                                ...p,
+                                                tipo: opt.key,
+                                                unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
+                                            }))
+                                        }
+                                        className={`inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold transition-colors ${
+                                            formModal.tipo === opt.key
+                                                ? "bg-brand text-white shadow"
+                                                : "text-slate-400 hover:text-white"
+                                        }`}
+                                    >
+                                        <opt.icon className="h-4 w-4" />
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <Label className="text-slate-300">Titolo prodotto *</Label>
+                                    <Input
+                                        required
+                                        value={formModal.titolo}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, titolo: e.target.value }))}
+                                        placeholder="Es. Martello Demolitore Bosch GSH 11 E"
+                                        data-testid="admin-mercatino-input-titolo"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Prezzo (€) *</Label>
+                                    <Input
+                                        required
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={formModal.prezzo}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, prezzo: e.target.value }))}
+                                        placeholder="Es. 180"
+                                        data-testid="admin-mercatino-input-prezzo"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Unità tariffa</Label>
+                                    <Select
+                                        value={formModal.unita_misura}
+                                        onValueChange={(v) => setFormModal((p) => ({ ...p, unita_misura: v }))}
+                                    >
+                                        <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            {meta.unita.map((u) => (
+                                                <SelectItem key={u} value={u}>
+                                                    {u === "fisso" ? "Prezzo fisso" : `al ${u}`}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Categoria *</Label>
+                                    <Select
+                                        value={formModal.categoria}
+                                        onValueChange={(v) =>
+                                            setFormModal((p) => ({ ...p, categoria: v, sottocategoria: "" }))
+                                        }
+                                    >
+                                        <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            {meta.categorie.map((c) => (
+                                                <SelectItem key={c} value={c}>
+                                                    {c}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                {subcatsForSelected.length > 0 ? (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Sottocategoria</Label>
+                                        <Select
+                                            value={formModal.sottocategoria || "__none__"}
+                                            onValueChange={(v) =>
+                                                setFormModal((p) => ({
+                                                    ...p,
+                                                    sottocategoria: v === "__none__" ? "" : v,
+                                                }))
+                                            }
+                                        >
+                                            <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                <SelectItem value="__none__">Nessuna</SelectItem>
+                                                {subcatsForSelected.map((sc) => (
+                                                    <SelectItem key={sc} value={sc}>
+                                                        {sc}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Comune / Città ritiro</Label>
+                                        <Input
+                                            value={formModal.comune}
+                                            onChange={(e) => setFormModal((p) => ({ ...p, comune: e.target.value }))}
+                                            placeholder="Es. Milano"
+                                            className="bg-navy/80 border-white/10 text-white"
+                                        />
+                                    </div>
+                                )}
+
+                                {subcatsForSelected.length > 0 && (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Comune / Città ritiro</Label>
+                                        <Input
+                                            value={formModal.comune}
+                                            onChange={(e) => setFormModal((p) => ({ ...p, comune: e.target.value }))}
+                                            placeholder="Es. Milano"
+                                            className="bg-navy/80 border-white/10 text-white"
+                                        />
+                                    </div>
+                                )}
+
+                                {formModal.tipo === "usato" ? (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Condizioni usato</Label>
+                                        <Select
+                                            value={formModal.stato || "Buono"}
+                                            onValueChange={(v) => setFormModal((p) => ({ ...p, stato: v }))}
+                                        >
+                                            <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                {meta.stati_usato.map((st) => (
+                                                    <SelectItem key={st} value={st}>
+                                                        {st}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Cauzione richiesta (€)</Label>
+                                        <Input
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            value={formModal.cauzione}
+                                            onChange={(e) => setFormModal((p) => ({ ...p, cauzione: e.target.value }))}
+                                            placeholder="Opzionale, es. 150"
+                                            className="bg-navy/80 border-white/10 text-white"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Associazione azienda o venditore privato */}
+                            <div className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <Label className="text-slate-200 font-semibold">
+                                        Associazione Venditore / Azienda
+                                    </Label>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormModal((p) => ({ ...p, sellerMode: "azienda" }))}
+                                            className={`rounded-lg px-3 py-1 text-xs font-semibold border transition-colors ${
+                                                formModal.sellerMode === "azienda"
+                                                    ? "bg-brand/20 border-brand text-brand"
+                                                    : "border-white/10 text-slate-400 hover:text-white"
+                                            }`}
+                                        >
+                                            Azienda
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setFormModal((p) => ({
+                                                    ...p,
+                                                    sellerMode: "privato",
+                                                    azienda_id: "",
+                                                }))
+                                            }
+                                            className={`rounded-lg px-3 py-1 text-xs font-semibold border transition-colors ${
+                                                formModal.sellerMode === "privato"
+                                                    ? "bg-brand/20 border-brand text-brand"
+                                                    : "border-white/10 text-slate-400 hover:text-white"
+                                            }`}
+                                        >
+                                            Venditore Privato
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {formModal.sellerMode === "azienda" ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-400 text-xs">Seleziona azienda esistente</Label>
+                                            <Select
+                                                value={formModal.azienda_id || "__none__"}
+                                                onValueChange={(v) =>
+                                                    handleSelectCompany(v === "__none__" ? "" : v)
+                                                }
+                                            >
+                                                <SelectTrigger
+                                                    data-testid="admin-mercatino-company-select"
+                                                    className="bg-navy/80 border-white/10 text-white text-xs"
+                                                >
+                                                    <SelectValue placeholder="Seleziona un'azienda…" />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-60">
+                                                    <SelectItem value="__none__">— Nessuna / nome manuale —</SelectItem>
+                                                    {companies.map((c) => (
+                                                        <SelectItem key={c.id} value={c.id}>
+                                                            {c.nome} {c.zone?.[0] ? `(${c.zone[0]})` : ""}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-400 text-xs">Nome azienda visualizzato</Label>
+                                            <Input
+                                                value={formModal.azienda_nome}
+                                                onChange={(e) =>
+                                                    setFormModal((p) => ({ ...p, azienda_nome: e.target.value }))
+                                                }
+                                                placeholder="Es. EdilNoleggi Nord"
+                                                className="bg-navy/80 border-white/10 text-white text-xs"
+                                            />
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-400 text-xs">Nome venditore privato</Label>
+                                        <Input
+                                            value={formModal.azienda_nome}
+                                            onChange={(e) =>
+                                                setFormModal((p) => ({ ...p, azienda_nome: e.target.value }))
+                                            }
+                                            placeholder="Es. Marco Bianchi"
+                                            className="bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                    </div>
+                                )}
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-400 text-xs">Telefono contatto / WhatsApp</Label>
+                                    <Input
+                                        value={formModal.contatto_telefono}
+                                        onChange={(e) =>
+                                            setFormModal((p) => ({ ...p, contatto_telefono: e.target.value }))
+                                        }
+                                        placeholder="+39 333 1234567"
+                                        className="bg-navy/80 border-white/10 text-white text-xs"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Foto Prodotto */}
+                            <div className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3">
+                                <Label className="text-slate-200 font-semibold">Foto prodotto</Label>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Input
+                                        value={formModal.imageInputUrl}
+                                        onChange={(e) =>
+                                            setFormModal((p) => ({ ...p, imageInputUrl: e.target.value }))
+                                        }
+                                        placeholder="Incolla URL immagine (https://…) e premi Aggiungi"
+                                        className="flex-1 min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={handleAddImageUrl}
+                                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 text-xs"
+                                    >
+                                        Aggiungi URL
+                                    </Button>
+                                    <input
+                                        ref={photoInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        multiple
+                                        onChange={handleUploadPhotos}
+                                        className="hidden"
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={photoBusy}
+                                        onClick={() => photoInputRef.current?.click()}
+                                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 text-xs"
+                                    >
+                                        <ImagePlus className="h-3.5 w-3.5 text-brand" />
+                                        {photoBusy ? "Compressione…" : "Carica foto"}
+                                    </Button>
+                                </div>
+
+                                {formModal.foto.length > 0 && (
+                                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 pt-1">
+                                        {formModal.foto.map((f, idx) => (
+                                            <div
+                                                key={f.id || idx}
+                                                className="relative group rounded-xl overflow-hidden border border-white/15 bg-navy aspect-square"
+                                            >
+                                                <img
+                                                    src={resolveFotoPath(f.path)}
+                                                    alt=""
+                                                    className="h-full w-full object-cover"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removePhotoAt(idx)}
+                                                    className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
+                                                    aria-label="Rimuovi foto"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">Descrizione</Label>
+                                <Textarea
+                                    rows={3}
+                                    value={formModal.descrizione}
+                                    onChange={(e) => setFormModal((p) => ({ ...p, descrizione: e.target.value }))}
+                                    placeholder="Condizioni, specifiche tecniche, dettagli per il ritiro…"
+                                    className="bg-navy/80 border-white/10 text-white"
+                                />
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-5 pt-1">
+                                <label className="inline-flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={formModal.attivo}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, attivo: e.target.checked }))}
+                                        className="h-4 w-4 accent-[#FF5A1F]"
+                                    />
+                                    Attivo e visibile nel marketplace
+                                </label>
+                                <label className="inline-flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={formModal.venduto}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, venduto: e.target.checked }))}
+                                        className="h-4 w-4 accent-[#FF5A1F]"
+                                    />
+                                    Segna come venduto
+                                </label>
+                            </div>
+
+                            <div className="flex justify-end gap-3 pt-3">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={() => setFormModal(null)}
+                                    className="rounded-xl text-slate-300 hover:text-white"
+                                >
+                                    Annulla
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={saving}
+                                    data-testid="admin-mercatino-save-button"
+                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6"
+                                >
+                                    {saving
+                                        ? "Salvataggio…"
+                                        : formModal.mode === "create"
+                                          ? "Pubblica Prodotto"
+                                          : "Salva modifiche"}
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

@@ -124,7 +124,7 @@ function OffertaDialog({ tipiContratto, zonaDefault, offerta, onSaved }) {
     );
 }
 
-export function OfferteLavoroPanel({ azienda, isPro = false, onGoToAbbonamento }) {
+export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento }) {
     const [items, setItems] = useState(null);
     const [tipiContratto, setTipiContratto] = useState(["Full-time", "Part-time", "Stagionale", "Apprendistato", "A chiamata", "Tirocinio"]);
     const zonaDefault = azienda?.zone?.[0] || "";

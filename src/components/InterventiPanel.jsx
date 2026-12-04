@@ -18,7 +18,7 @@ const STATO_STYLES = {
 
 const EMPTY = { titolo: "", cliente: "", indirizzo: "", data: "", importo: "", note: "", stato: "pianificato" };
 
-export function InterventiPanel({ isPro = false, onGoToAbbonamento }) {
+export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
     const [list, setList] = useState(null);
     const [form, setForm] = useState(EMPTY);
     const [busy, setBusy] = useState(false);

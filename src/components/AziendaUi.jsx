@@ -42,11 +42,14 @@ const FILES_BASE = "/api/files/";
 
 function aziendaLogoUrl(logo, foto) {
     if (logo) {
-        if (logo.startsWith("http") || logo.startsWith("/")) return logo;
+        if (logo.startsWith("http") || logo.startsWith("/") || logo.startsWith("data:")) return logo;
         return `${FILES_BASE}${logo}`;
     }
     const f = foto?.[0];
-    if (f?.path) return `${FILES_BASE}${f.path}`;
+    if (f?.path) {
+        if (f.path.startsWith("http") || f.path.startsWith("/") || f.path.startsWith("data:")) return f.path;
+        return `${FILES_BASE}${f.path}`;
+    }
     return null;
 }
 

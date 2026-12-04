@@ -11,22 +11,34 @@ import {
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
   NEON_SCHEMA_STATEMENTS,
+  type NeonSchemaMeta,
   PUBLIC_AZIENDA_SQL,
+  REGISTERED_AZIENDA_SQL,
+  REQUIRED_SCHEMA_COLUMNS,
   STATI_USATO_CORE,
   TIPI_CONTRATTO_CORE,
   UNITA_ANNUNCI_CORE,
+  adaptArrayForColumn,
+  adaptIdForColumn,
+  aggregateCategoryCounts,
   buildImportStatement,
+  buildSchemaMetaFromInfoRows,
+  hasAllRequiredSchemaColumns,
   hashPasswordCore,
   haversineKmCore,
   isAllowedImportTable,
   isImportedOrUnclaimedRow,
+  isJsonColumn,
   isNeonConfiguredCore,
   mapAziendaRow,
   mapMercatinoRow,
   mapProfiloRow,
   newUuidOrHex,
   normalizeImportRow,
+  normalizeJsonb,
   normalizeNeonConnectionString,
+  normalizeNullableId,
+  normalizeTextArray,
   nowIsoCore,
   parseImportPayload,
   sanitizePgError,
@@ -38,8 +50,8 @@ interface CloudflarePagesContext {
   env: Record<string, unknown>;
 }
 
-const FOUNDER_LIMIT = 50;
 let schemaInitializedForConn: string | null = null;
+let cachedSchemaMetaEdge: { conn: string; meta: NeonSchemaMeta } | null = null;
 
 function getSqlClient() {
   const rawConn = getNeonConnectionString();
@@ -48,43 +60,69 @@ function getSqlClient() {
   return { sql: neon(conn, { fullResults: true }), conn };
 }
 
+async function fetchEdgeSchemaMeta(sql: any, conn: string): Promise<NeonSchemaMeta> {
+  const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
+  const res = await sql.query(
+    `SELECT table_name, column_name, data_type, udt_name, is_nullable
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+    [tables]
+  );
+  const meta = buildSchemaMetaFromInfoRows(res.rows);
+  cachedSchemaMetaEdge = { conn, meta };
+  return meta;
+}
+
 async function ensureNeonSchemaEdge(forceVerify = false) {
   const client = getSqlClient();
   if (!client) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
   }
   const { sql, conn } = client;
-  if (!forceVerify && schemaInitializedForConn === conn) return sql;
+  if (!forceVerify && schemaInitializedForConn === conn && cachedSchemaMetaEdge?.conn === conn) {
+    return sql;
+  }
 
   if (!forceVerify) {
-    const check = await sql.query(
-      `SELECT
-         to_regclass('public.profili') IS NOT NULL AS p,
-         to_regclass('public.aziende') IS NOT NULL AS a,
-         to_regclass('public.mercatino') IS NOT NULL AS m,
-         to_regclass('public.statistiche_sito') IS NOT NULL AS s,
-         to_regclass('public.recensioni') IS NOT NULL AS r,
-         to_regclass('public.offerte_lavoro') IS NOT NULL AS o,
-         to_regclass('public.preferiti') IS NOT NULL AS pa,
-         to_regclass('public.preferiti_annunci') IS NOT NULL AS pm,
-         to_regclass('public.password_reset_tokens') IS NOT NULL AS pr`,
-      []
-    );
-    const row = check.rows[0];
-    if (row && row.p && row.a && row.m && row.s && row.r && row.o && row.pa && row.pm && row.pr) {
+    const meta = await fetchEdgeSchemaMeta(sql, conn);
+    if (hasAllRequiredSchemaColumns(meta)) {
       schemaInitializedForConn = conn;
       return sql;
     }
   }
 
-  await sql.transaction((txn) => NEON_SCHEMA_STATEMENTS.map((stmt) => txn.query(stmt, [])));
+  for (const stmt of NEON_SCHEMA_STATEMENTS) {
+    await sql.query(stmt, []);
+  }
+  await fetchEdgeSchemaMeta(sql, conn);
   schemaInitializedForConn = conn;
   return sql;
 }
 
+async function getEdgeSchemaMeta(): Promise<NeonSchemaMeta | null> {
+  const client = getSqlClient();
+  if (!client) return null;
+  await ensureNeonSchemaEdge();
+  if (cachedSchemaMetaEdge?.conn === client.conn) {
+    return cachedSchemaMetaEdge.meta;
+  }
+  return fetchEdgeSchemaMeta(client.sql, client.conn);
+}
+
 async function edgeQuery(text: string, params: any[] = []) {
   const sql = await ensureNeonSchemaEdge();
-  return sql.query(text, params);
+  try {
+    return await sql.query(text, params);
+  } catch (err: any) {
+    const code = String(err?.code || err?.pgCode || err?.sourceError?.code || "").toUpperCase();
+    if (code === "42703") {
+      schemaInitializedForConn = null;
+      cachedSchemaMetaEdge = null;
+      const migratedSql = await ensureNeonSchemaEdge(true);
+      return await migratedSql.query(text, params);
+    }
+    throw err;
+  }
 }
 
 // ---------- HTTP / COOKIES / JWT HELPERS ----------
@@ -206,7 +244,7 @@ async function getAuthedUser(req: Request, url: URL) {
   const payload = verifyJwt(token);
   if (!payload || (payload.type && payload.type !== "access") || !payload.sub) return null;
   const { rows } = await edgeQuery(
-    `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE id = $1 LIMIT 1`,
+    `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE id::text = $1 LIMIT 1`,
     [String(payload.sub)]
   );
   if (!rows[0] || rows[0].suspended) return null;
@@ -238,15 +276,14 @@ function buildProPayload(userRole: string, az: any) {
       trial_ends_at: null,
     };
   }
-  const activeStates = ["active", "trialing", "active_trial"];
-  const isPro = az.plan === "pro" && activeStates.includes(az.subscription_status || "");
+  const active = !Boolean(az.suspended);
   return {
-    plan: az.plan || "free",
-    pro_active: isPro,
-    subscription_status: az.subscription_status || "none",
+    plan: active ? "pro" : az.plan || "free",
+    pro_active: active,
+    subscription_status: active ? "active" : az.subscription_status || "none",
     trial: false,
     trial_days_left: 0,
-    trial_ends_at: az.trial_ends_at || null,
+    trial_ends_at: null,
   };
 }
 
@@ -260,15 +297,31 @@ async function readJsonBody(req: Request): Promise<Record<string, any>> {
   }
 }
 
+function normalizeHostValue(h: string): string {
+  return String(h || "")
+    .trim()
+    .toLowerCase()
+    .replace(/:(80|443)$/, "");
+}
+
 function checkSameOriginMutation(req: Request): boolean {
   const method = req.method.toUpperCase();
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) return true;
   const origin = req.headers.get("origin");
   if (!origin) return true;
   try {
-    const originHost = new URL(origin).host.toLowerCase();
-    const expectedHost = (req.headers.get("x-forwarded-host") || req.headers.get("host") || new URL(req.url).host).toLowerCase();
-    return originHost === expectedHost;
+    const originHost = normalizeHostValue(new URL(origin).host);
+    const candidates = new Set<string>();
+    const urlHost = normalizeHostValue(new URL(req.url).host);
+    if (urlHost) candidates.add(urlHost);
+    const hdrHost = normalizeHostValue(req.headers.get("host") || "");
+    if (hdrHost) candidates.add(hdrHost);
+    const xfh = req.headers.get("x-forwarded-host") || "";
+    for (const part of xfh.split(",")) {
+      const cleaned = normalizeHostValue(part);
+      if (cleaned) candidates.add(cleaned);
+    }
+    return candidates.has(originHost);
   } catch {
     return false;
   }
@@ -379,57 +432,191 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (method === "GET" && path === "/admin/aziende") {
         if (!isNeonConfiguredCore()) {
-          return jsonRes({ items: [], total: 0, imported_total: 0 });
+          return jsonRes({
+            items: [],
+            total: 0,
+            all_total: 0,
+            imported_total: 0,
+            registered_total: 0,
+            approved_total: 0,
+            pending_total: 0,
+            suspended_total: 0,
+          });
         }
         const q = String(url.searchParams.get("q") || "").trim();
         const categoria = String(url.searchParams.get("categoria") || "").trim();
         const zona = String(url.searchParams.get("zona") || "").trim();
-        const scope = String(url.searchParams.get("scope") || "imported").trim().toLowerCase() === "all" ? "all" : "imported";
-        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+        const rawScope = String(url.searchParams.get("scope") || "all").trim().toLowerCase();
+        const scope = rawScope === "imported" || rawScope === "registered" ? rawScope : "all";
+        const rawStatus = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+        const statusFilter = ["approved", "pending", "suspended"].includes(rawStatus) ? rawStatus : "all";
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
         const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
 
+        const schemaMeta = await getEdgeSchemaMeta();
         const conditions: string[] = [];
         const params: any[] = [];
         let pIdx = 1;
 
         if (scope === "imported") {
-          conditions.push(`NOT ${PUBLIC_AZIENDA_SQL}`);
+          conditions.push(`NOT ${REGISTERED_AZIENDA_SQL}`);
+        } else if (scope === "registered") {
+          conditions.push(REGISTERED_AZIENDA_SQL);
         }
+
+        if (statusFilter === "approved") {
+          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE`);
+        } else if (statusFilter === "pending") {
+          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE`);
+        } else if (statusFilter === "suspended") {
+          conditions.push(`COALESCE(suspended, FALSE) = TRUE`);
+        }
+
         if (categoria) {
           const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
-          conditions.push(`categorie && $${pIdx++}::text[]`);
+          if (isJsonColumn(schemaMeta, "aziende", "categorie")) {
+            conditions.push(`categorie::jsonb ?| $${pIdx++}::text[]`);
+          } else {
+            conditions.push(`categorie && $${pIdx++}::text[]`);
+          }
           params.push(cats);
         }
         if (zona) {
           conditions.push(
-            `(EXISTS (SELECT 1 FROM unnest(zone) AS z WHERE z ILIKE $${pIdx}) OR indirizzo ILIKE $${pIdx})`
+            `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
           );
           params.push(`%${zona}%`);
           pIdx++;
         }
         if (q) {
           conditions.push(
-            `(id ILIKE $${pIdx} OR nome ILIKE $${pIdx} OR email ILIKE $${pIdx} OR piva ILIKE $${pIdx} OR indirizzo ILIKE $${pIdx})`
+            `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
         }
 
         const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-        const [listRes, totalRes, importedCountRes] = await Promise.all([
+        const [listRes, totalRes, countsRes] = await Promise.all([
           edgeQuery(
             `SELECT * FROM aziende ${whereSql} ORDER BY created_at DESC, nome ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
             [...params, limit, offset]
           ),
           edgeQuery(`SELECT COUNT(*)::int AS total FROM aziende ${whereSql}`, params),
-          edgeQuery(`SELECT COUNT(*)::int AS total FROM aziende WHERE NOT ${PUBLIC_AZIENDA_SQL}`),
+          edgeQuery(
+            `SELECT
+               COUNT(*)::int AS all_total,
+               COUNT(*) FILTER (WHERE NOT ${REGISTERED_AZIENDA_SQL})::int AS imported_total,
+               COUNT(*) FILTER (WHERE ${REGISTERED_AZIENDA_SQL})::int AS registered_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE)::int AS approved_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE)::int AS pending_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE)::int AS suspended_total
+             FROM aziende`
+          ),
         ]);
 
+        const c = countsRes.rows[0] || {};
         return jsonRes({
           items: listRes.rows.map((r: any) => mapAziendaRow(r, false)),
           total: Number(totalRes.rows[0]?.total ?? 0),
-          imported_total: Number(importedCountRes.rows[0]?.total ?? 0),
+          all_total: Number(c.all_total ?? 0),
+          imported_total: Number(c.imported_total ?? 0),
+          registered_total: Number(c.registered_total ?? 0),
+          approved_total: Number(c.approved_total ?? 0),
+          pending_total: Number(c.pending_total ?? 0),
+          suspended_total: Number(c.suspended_total ?? 0),
         });
+      }
+
+      if (method === "POST" && path === "/admin/aziende") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const b = await readJsonBody(req);
+        const nome = String(b.nome || "").trim();
+        if (!nome) {
+          return jsonRes({ detail: "Il nome dell'azienda è obbligatorio." }, 400);
+        }
+        const parseArrayField = (val: unknown): string[] => {
+          if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+          if (typeof val === "string") return val.split(/[,|]/).map((x) => x.trim()).filter(Boolean);
+          return [];
+        };
+
+        const id = adaptIdForColumn(schemaMeta, "aziende", "id", b.id, { allowNull: false, generateIfEmpty: true })!;
+        const categorie = parseArrayField(b.categorie);
+        const zone = parseArrayField(b.zone);
+        const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", categorie);
+        const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zone);
+        const piva = String(b.piva || "").trim();
+        const descrizione = String(b.descrizione || "").trim();
+        const telefono = String(b.telefono || "").trim();
+        const tipoTelefono = String(b.tipo_telefono || "").trim();
+        const email = String(b.email || "").trim().toLowerCase();
+        const indirizzo = String(b.indirizzo || "").trim();
+        const sito = String(b.sito || "").trim();
+        const whatsapp = String(b.whatsapp || "").trim();
+        const logoRaw = b.logo_url ?? b.logo;
+        const logoUrl = logoRaw ? String(logoRaw).trim() : null;
+        const verified = b.verified !== undefined ? Boolean(b.verified) : b.verificata !== undefined ? Boolean(b.verificata) : true;
+        const suspended = Boolean(b.suspended);
+        const plan = String(b.plan ?? b.piano ?? "free").trim().toLowerCase() === "pro" ? "pro" : "free";
+        const isPremium = plan === "pro";
+        const emergenze = Boolean(b.emergenze);
+        const emergenzeWeekend = Boolean(b.emergenze_weekend);
+        const emergenzeNotturno = Boolean(b.emergenze_notturno);
+        const emergenzeTelefono = String(b.emergenze_telefono || "").trim();
+        const isPublic = Boolean(b.is_public);
+        const createdByAdmin = !isPublic;
+        const isClaimed = isPublic;
+        const createdAt = nowIsoCore();
+
+        const inserted = await edgeQuery(
+          `INSERT INTO aziende (
+             id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
+             email, indirizzo, sito, whatsapp, logo_url, foto, docs,
+             verified, verificata, is_claimed, is_verified, is_premium, verification_status,
+             plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
+             emergenze_telefono, suspended, created_by_admin, created_at
+           ) VALUES (
+             $1, NULL, $2, $3${catParam.cast}, $4${zoneParam.cast}, $5, $6, $7, $8,
+             $9, $10, $11, $12, $13, '[]'::jsonb, '[]'::jsonb,
+             $14, $14, $15, $14, $16, $17,
+             $18, $18, $19, $20, $21, $22,
+             $23, $24, $25, $26::timestamptz
+           )
+           RETURNING *`,
+          [
+            id,
+            nome,
+            catParam.value,
+            zoneParam.value,
+            piva,
+            descrizione,
+            telefono,
+            tipoTelefono,
+            email,
+            indirizzo,
+            sito,
+            whatsapp,
+            logoUrl,
+            verified,
+            isClaimed,
+            isPremium,
+            verified ? "verificata" : "none",
+            plan,
+            isPremium ? "active" : "none",
+            emergenze,
+            emergenzeWeekend,
+            emergenzeNotturno,
+            emergenzeTelefono,
+            suspended,
+            createdByAdmin,
+            createdAt,
+          ]
+        );
+        return jsonRes({ ok: true, item: mapAziendaRow(inserted.rows[0], false) }, 201);
       }
 
       const adminAzMatch = path.match(/^\/admin\/aziende\/([^/]+)$/);
@@ -437,6 +624,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!isNeonConfiguredCore()) {
           return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
         }
+        const schemaMeta = await getEdgeSchemaMeta();
         const aziendaId = decodeURIComponent(adminAzMatch[1]).trim();
         const b = await readJsonBody(req);
         const parseArrayField = (val: unknown, fallback: string[]) => {
@@ -445,7 +633,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return fallback;
         };
 
-        const existing = await edgeQuery(`SELECT * FROM aziende WHERE id = $1 LIMIT 1`, [aziendaId]);
+        const existing = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
         if (!existing.rows[0]) {
           return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         }
@@ -454,12 +642,27 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!nextNome) {
           return jsonRes({ detail: "Il nome dell'azienda è obbligatorio." }, 400);
         }
+        const nextCats = parseArrayField(b.categorie, normalizeTextArray(cur.categorie));
+        const nextZones = parseArrayField(b.zone, normalizeTextArray(cur.zone));
+        const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
+        const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
         const nextVerified =
           b.verified !== undefined
             ? Boolean(b.verified)
             : b.verificata !== undefined
               ? Boolean(b.verificata)
               : Boolean(cur.is_verified ?? cur.verificata ?? cur.verified);
+        const nextSuspended = b.suspended !== undefined ? Boolean(b.suspended) : Boolean(cur.suspended);
+        const nextLogoUrl =
+          b.logo_url !== undefined
+            ? b.logo_url
+              ? String(b.logo_url).trim()
+              : null
+            : b.logo !== undefined
+              ? b.logo
+                ? String(b.logo).trim()
+                : null
+              : cur.logo_url || null;
         const nextPlan =
           b.plan !== undefined || b.piano !== undefined
             ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
@@ -471,8 +674,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const updated = await edgeQuery(
           `UPDATE aziende SET
              nome = $1,
-             categorie = $2::text[],
-             zone = $3::text[],
+             categorie = $2${catParam.cast},
+             zone = $3${zoneParam.cast},
              piva = $4,
              descrizione = $5,
              telefono = $6,
@@ -481,24 +684,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              indirizzo = $9,
              sito = $10,
              whatsapp = $11,
-             emergenze = $12,
-             emergenze_weekend = $13,
-             emergenze_notturno = $14,
-             emergenze_telefono = $15,
-             verified = $16,
-             verificata = $16,
-             is_verified = $16,
-             verification_status = $17,
-             plan = $18,
-             piano = $18,
-             is_premium = $19,
-             subscription_status = $20
-           WHERE id = $21
+             logo_url = $12,
+             emergenze = $13,
+             emergenze_weekend = $14,
+             emergenze_notturno = $15,
+             emergenze_telefono = $16,
+             verified = $17,
+             verificata = $17,
+             is_verified = $17,
+             verification_status = $18,
+             plan = $19,
+             piano = $19,
+             is_premium = $20,
+             subscription_status = $21,
+             suspended = $22
+           WHERE id::text = $23
            RETURNING *`,
           [
             nextNome,
-            parseArrayField(b.categorie, cur.categorie || []),
-            parseArrayField(b.zone, cur.zone || []),
+            catParam.value,
+            zoneParam.value,
             b.piva !== undefined ? String(b.piva).trim() : cur.piva || "",
             b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
             b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
@@ -507,6 +712,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "",
             b.sito !== undefined ? String(b.sito).trim() : cur.sito || "",
             b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "",
+            nextLogoUrl,
             b.emergenze !== undefined ? Boolean(b.emergenze) : Boolean(cur.emergenze),
             b.emergenze_weekend !== undefined ? Boolean(b.emergenze_weekend) : Boolean(cur.emergenze_weekend),
             b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
@@ -516,6 +722,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextPlan,
             nextPremium,
             nextPremium ? "active" : "none",
+            nextSuspended,
             aziendaId,
           ]
         );
@@ -527,11 +734,324 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
         }
         const aziendaId = decodeURIComponent(adminAzMatch[1]).trim();
-        const delRes = await edgeQuery(`DELETE FROM aziende WHERE id = $1 RETURNING id`, [aziendaId]);
+        const delRes = await edgeQuery(`DELETE FROM aziende WHERE id::text = $1 RETURNING id`, [aziendaId]);
         if (!delRes.rows[0]) {
           return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         }
         return jsonRes({ ok: true, id: aziendaId });
+      }
+
+      if (method === "GET" && path === "/admin/mercatino") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ items: [], total: 0, all_total: 0, active_total: 0, suspended_total: 0, sold_total: 0 });
+        }
+        const q = String(url.searchParams.get("q") || "").trim();
+        const tipoRaw = String(url.searchParams.get("tipo") || "all").trim().toLowerCase();
+        const tipo = ["noleggio", "usato"].includes(tipoRaw) ? tipoRaw : "all";
+        const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+        const statusFilter = ["active", "suspended", "sold"].includes(statusRaw) ? statusRaw : "all";
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+        const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+
+        const conditions: string[] = [];
+        const params: any[] = [];
+        let pIdx = 1;
+
+        if (tipo === "usato") {
+          conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+        } else if (tipo === "noleggio") {
+          conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
+        }
+        if (statusFilter === "active") {
+          conditions.push(`COALESCE(attivo, TRUE) = TRUE AND COALESCE(disponibile, TRUE) = TRUE AND COALESCE(venduto, FALSE) = FALSE`);
+        } else if (statusFilter === "suspended") {
+          conditions.push(`(COALESCE(attivo, TRUE) = FALSE OR COALESCE(disponibile, TRUE) = FALSE) AND COALESCE(venduto, FALSE) = FALSE`);
+        } else if (statusFilter === "sold") {
+          conditions.push(`COALESCE(venduto, FALSE) = TRUE`);
+        }
+        if (q) {
+          conditions.push(
+            `(id::text ILIKE $${pIdx} OR COALESCE(titolo, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(categoria, '') ILIKE $${pIdx} OR COALESCE(comune, '') ILIKE $${pIdx} OR COALESCE(zona, '') ILIKE $${pIdx} OR COALESCE(azienda_nome, '') ILIKE $${pIdx})`
+          );
+          params.push(`%${q}%`);
+          pIdx++;
+        }
+
+        const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+        const [listRes, totalRes, countsRes] = await Promise.all([
+          edgeQuery(
+            `SELECT * FROM mercatino ${whereSql} ORDER BY created_at DESC, titolo ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+            [...params, limit, offset]
+          ),
+          edgeQuery(`SELECT COUNT(*)::int AS total FROM mercatino ${whereSql}`, params),
+          edgeQuery(
+            `SELECT
+               COUNT(*)::int AS all_total,
+               COUNT(*) FILTER (WHERE COALESCE(attivo, TRUE) = TRUE AND COALESCE(disponibile, TRUE) = TRUE AND COALESCE(venduto, FALSE) = FALSE)::int AS active_total,
+               COUNT(*) FILTER (WHERE (COALESCE(attivo, TRUE) = FALSE OR COALESCE(disponibile, TRUE) = FALSE) AND COALESCE(venduto, FALSE) = FALSE)::int AS suspended_total,
+               COUNT(*) FILTER (WHERE COALESCE(venduto, FALSE) = TRUE)::int AS sold_total
+             FROM mercatino`
+          ),
+        ]);
+        const c = countsRes.rows[0] || {};
+        return jsonRes({
+          items: listRes.rows.map((r: any) => mapMercatinoRow(r, false)),
+          total: Number(totalRes.rows[0]?.total ?? 0),
+          all_total: Number(c.all_total ?? 0),
+          active_total: Number(c.active_total ?? 0),
+          suspended_total: Number(c.suspended_total ?? 0),
+          sold_total: Number(c.sold_total ?? 0),
+        });
+      }
+
+      if (method === "POST" && path === "/admin/mercatino") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const b = await readJsonBody(req);
+        const titolo = String(b.titolo || "").trim();
+        if (!titolo) {
+          return jsonRes({ detail: "Il titolo del prodotto è obbligatorio." }, 400);
+        }
+        const tipoRaw = String(b.tipo || "usato").trim().toLowerCase();
+        const tipo = ["usato", "vendita", "marketplace"].includes(tipoRaw) ? "usato" : "noleggio";
+        const prezzo = Number(b.prezzo);
+        if (!Number.isFinite(prezzo) || prezzo < 0) {
+          return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+        }
+
+        const categoria = String(b.categoria || "Altro").trim() || "Altro";
+        const sottocategoria = b.sottocategoria ? String(b.sottocategoria).trim() : null;
+        const comune = String(b.comune || b.zona || "").trim();
+        const zona = String(b.zona || b.comune || "").trim();
+        const descrizione = String(b.descrizione || "").trim();
+        const unita = String(b.unita_misura || b.unita || (tipo === "noleggio" ? "giorno" : "fisso")).trim();
+        const stato = tipo === "usato" ? String(b.stato || "Buono").trim() : b.stato ? String(b.stato).trim() : null;
+        const cauzioneRaw = b.cauzione !== undefined && b.cauzione !== null && b.cauzione !== "" ? Number(b.cauzione) : null;
+        const cauzione = cauzioneRaw !== null && Number.isFinite(cauzioneRaw) ? cauzioneRaw : null;
+        const attivo = b.attivo !== undefined ? Boolean(b.attivo) : true;
+        const disponibile = b.disponibile !== undefined ? Boolean(b.disponibile) : attivo;
+        const venduto = Boolean(b.venduto);
+        const venditorePrivato = Boolean(b.venditore_privato);
+        const rawAziendaId = venditorePrivato ? null : normalizeNullableId(b.azienda_id);
+        let aziendaNome = String(b.azienda_nome || "").trim();
+        let aziendaVerified = Boolean(b.azienda_verified);
+        let aziendaTelefono = String(b.azienda_telefono || b.contatto_telefono || "").trim();
+        let contattoTelefono = String(b.contatto_telefono || b.azienda_telefono || "").trim();
+        let rawOwnerId = normalizeNullableId(b.owner_id);
+
+        if (rawAziendaId && !venditorePrivato) {
+          const azRes = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [rawAziendaId]);
+          if (azRes.rows[0]) {
+            const azRow = azRes.rows[0];
+            if (!aziendaNome) aziendaNome = String(azRow.nome || "");
+            aziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
+            if (!aziendaTelefono) aziendaTelefono = String(azRow.telefono || "");
+            if (!contattoTelefono) contattoTelefono = String(azRow.telefono || "");
+            if (!rawOwnerId) rawOwnerId = normalizeNullableId(azRow.owner_id);
+          }
+        }
+
+        const foto = normalizeJsonb(b.foto, [], "foto");
+        const immagineUrl = b.immagine_url ? String(b.immagine_url).trim() : foto[0]?.path || null;
+        const id = adaptIdForColumn(schemaMeta, "mercatino", "id", b.id, { allowNull: false, generateIfEmpty: true })!;
+        const aziendaIdParam = venditorePrivato
+          ? null
+          : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", rawAziendaId, { allowNull: true });
+        const ownerIdParam = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", rawOwnerId, { allowNull: true });
+        const createdAt = nowIsoCore();
+
+        const inserted = await edgeQuery(
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+             prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+             venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10, $11, $12, $13, $14, $15, $16,
+             $17, $18, $19, $20, $21,
+             $22, $23, $24, $25::jsonb, TRUE, $26::timestamptz
+           )
+           RETURNING *`,
+          [
+            id,
+            tipo,
+            titolo,
+            descrizione,
+            categoria,
+            sottocategoria,
+            comune,
+            zona,
+            prezzo,
+            unita,
+            unita,
+            stato,
+            cauzione,
+            disponibile,
+            attivo,
+            venduto,
+            aziendaIdParam,
+            aziendaNome,
+            venditorePrivato ? false : aziendaVerified,
+            aziendaTelefono,
+            contattoTelefono,
+            venditorePrivato,
+            ownerIdParam,
+            immagineUrl,
+            JSON.stringify(foto),
+            createdAt,
+          ]
+        );
+        return jsonRes({ ok: true, item: mapMercatinoRow(inserted.rows[0], false) }, 201);
+      }
+
+      const adminMercMatch = path.match(/^\/admin\/mercatino\/([^/]+)$/);
+      if (adminMercMatch && method === "PUT") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const annuncioId = decodeURIComponent(adminMercMatch[1]).trim();
+        const b = await readJsonBody(req);
+        const existing = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
+        if (!existing.rows[0]) {
+          return jsonRes({ detail: "Prodotto non trovato." }, 404);
+        }
+        const cur = existing.rows[0];
+        const nextTitolo = b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo;
+        if (!nextTitolo) {
+          return jsonRes({ detail: "Il titolo del prodotto è obbligatorio." }, 400);
+        }
+        const nextTipoRaw = b.tipo !== undefined ? String(b.tipo).trim().toLowerCase() : String(cur.tipo || "noleggio");
+        const nextTipo = ["usato", "vendita", "marketplace"].includes(nextTipoRaw) ? "usato" : "noleggio";
+        const nextPrezzo = b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo);
+        if (!Number.isFinite(nextPrezzo) || nextPrezzo < 0) {
+          return jsonRes({ detail: "Prezzo non valido." }, 400);
+        }
+        const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
+        const nextDisponibile =
+          b.disponibile !== undefined
+            ? Boolean(b.disponibile)
+            : b.attivo !== undefined
+              ? Boolean(b.attivo)
+              : Boolean(cur.disponibile ?? true);
+        const nextVenduto = b.venduto !== undefined ? Boolean(b.venduto) : Boolean(cur.venduto);
+        const nextVenditorePrivato =
+          b.venditore_privato !== undefined ? Boolean(b.venditore_privato) : Boolean(cur.venditore_privato);
+        let nextAziendaId =
+          b.azienda_id !== undefined ? normalizeNullableId(b.azienda_id) : normalizeNullableId(cur.azienda_id);
+        let nextAziendaNome = b.azienda_nome !== undefined ? String(b.azienda_nome || "").trim() : String(cur.azienda_nome || "");
+        let nextAziendaVerified =
+          b.azienda_verified !== undefined ? Boolean(b.azienda_verified) : Boolean(cur.azienda_verified);
+        let nextContattoTel =
+          b.contatto_telefono !== undefined ? String(b.contatto_telefono || "").trim() : String(cur.contatto_telefono || "");
+        let nextAzTel =
+          b.azienda_telefono !== undefined ? String(b.azienda_telefono || "").trim() : String(cur.azienda_telefono || "");
+
+        if (b.azienda_id !== undefined && nextAziendaId && !nextVenditorePrivato) {
+          const azRes = await edgeQuery(`SELECT nome, is_verified, verificata, verified, telefono FROM aziende WHERE id::text = $1 LIMIT 1`, [
+            nextAziendaId,
+          ]);
+          if (azRes.rows[0]) {
+            const azRow = azRes.rows[0];
+            if (b.azienda_nome === undefined || !nextAziendaNome) nextAziendaNome = String(azRow.nome || "");
+            nextAziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
+            if (!nextAzTel) nextAzTel = String(azRow.telefono || "");
+            if (!nextContattoTel) nextContattoTel = String(azRow.telefono || "");
+          }
+        }
+        if (nextVenditorePrivato) {
+          nextAziendaId = null;
+          nextAziendaVerified = false;
+        }
+        const nextAziendaIdParam = nextVenditorePrivato
+          ? null
+          : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", nextAziendaId, { allowNull: true });
+
+        const nextUnita =
+          b.unita_misura !== undefined || b.unita !== undefined
+            ? String(b.unita_misura ?? b.unita).trim()
+            : String(cur.unita_misura || cur.unita || (nextTipo === "noleggio" ? "giorno" : "fisso"));
+        const nextFoto = b.foto !== undefined ? normalizeJsonb(b.foto, [], "foto") : cur.foto || [];
+        const nextImmagineUrl =
+          b.immagine_url !== undefined ? (b.immagine_url ? String(b.immagine_url).trim() : null) : cur.immagine_url || null;
+        const nextComune = b.comune !== undefined ? String(b.comune).trim() : b.zona !== undefined ? String(b.zona).trim() : cur.comune || "";
+        const nextZona = b.zona !== undefined ? String(b.zona).trim() : b.comune !== undefined ? String(b.comune).trim() : cur.zona || nextComune;
+        const nextCauzione =
+          b.cauzione !== undefined
+            ? b.cauzione === null || b.cauzione === ""
+              ? null
+              : Number(b.cauzione)
+            : cur.cauzione;
+
+        const updated = await edgeQuery(
+          `UPDATE mercatino SET
+             tipo = $1,
+             titolo = $2,
+             descrizione = $3,
+             categoria = $4,
+             sottocategoria = $5,
+             comune = $6,
+             zona = $7,
+             prezzo = $8,
+             unita = $9,
+             unita_misura = $9,
+             stato = $10,
+             cauzione = $11,
+             disponibile = $12,
+             attivo = $13,
+             venduto = $14,
+             azienda_id = $15,
+             azienda_nome = $16,
+             azienda_verified = $17,
+             azienda_telefono = $18,
+             contatto_telefono = $19,
+             venditore_privato = $20,
+             immagine_url = $21,
+             foto = $22::jsonb
+           WHERE id::text = $23
+           RETURNING *`,
+          [
+            nextTipo,
+            nextTitolo,
+            b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
+            b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Altro",
+            b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria,
+            nextComune,
+            nextZona,
+            nextPrezzo,
+            nextUnita,
+            b.stato !== undefined ? (b.stato ? String(b.stato).trim() : null) : cur.stato,
+            nextCauzione,
+            nextDisponibile,
+            nextAttivo,
+            nextVenduto,
+            nextAziendaIdParam,
+            nextAziendaNome,
+            nextAziendaVerified,
+            nextAzTel,
+            nextContattoTel,
+            nextVenditorePrivato,
+            nextImmagineUrl,
+            JSON.stringify(nextFoto),
+            annuncioId,
+          ]
+        );
+        return jsonRes({ ok: true, item: mapMercatinoRow(updated.rows[0], false) });
+      }
+
+      if (adminMercMatch && method === "DELETE") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const annuncioId = decodeURIComponent(adminMercMatch[1]).trim();
+        const delRes = await edgeQuery(`DELETE FROM mercatino WHERE id::text = $1 RETURNING id`, [annuncioId]);
+        if (!delRes.rows[0]) {
+          return jsonRes({ detail: "Prodotto non trovato." }, 404);
+        }
+        return jsonRes({ ok: true, id: annuncioId });
       }
 
       if (method === "POST" && path === "/admin/init-schema") {
@@ -543,6 +1063,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         try {
           schemaInitializedForConn = null;
+          cachedSchemaMetaEdge = null;
           await ensureNeonSchemaEdge(true);
           return jsonRes({ ok: true, message: "Schema Neon verificato e tabelle pronte." });
         } catch (err: any) {
@@ -616,7 +1137,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           });
 
           const sql = await ensureNeonSchemaEdge();
-          const statements = normalized.map((row) => buildImportStatement(table, row, mode));
+          const schemaMeta = await getEdgeSchemaMeta();
+          const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
           const txResults = await sql.transaction((txn) =>
             statements.map((stmt) => txn.query(stmt.text, stmt.params))
           );
@@ -654,36 +1176,60 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ avatars: [], verified_count: 0, total_count: 0, avg_rating: 4.8, total_recensioni: 0 });
       }
-      const [avatarsRes, aggRes] = await Promise.all([
+      const publicAziendaAlias = PUBLIC_AZIENDA_SQL.replace(
+        /\b(created_by_admin|owner_id|is_claimed|suspended)\b/g,
+        "a.$1"
+      );
+      const [avatarsRes, aggRes, revRes] = await Promise.all([
         edgeQuery(
-          `SELECT id, nome, logo_url, foto
+          `SELECT id, nome, logo_url, foto, verified, verificata, is_verified
            FROM aziende
-           WHERE ${PUBLIC_AZIENDA_SQL} AND COALESCE(is_verified, verificata, verified, false) = true
-           ORDER BY created_at DESC
+           WHERE ${PUBLIC_AZIENDA_SQL}
+           ORDER BY (logo_url IS NOT NULL AND BTRIM(logo_url) <> '') DESC,
+                    COALESCE(is_verified, verificata, verified, false) DESC,
+                    created_at DESC
            LIMIT 5`
         ),
         edgeQuery(
           `SELECT
              COUNT(*)::int AS total_count,
              COUNT(*) FILTER (WHERE COALESCE(is_verified, verificata, verified, false) = true)::int AS verified_count,
-             COALESCE(ROUND(AVG(NULLIF(rating, 0))::numeric, 1), 4.8) AS avg_rating,
+             COALESCE(ROUND(AVG(NULLIF(rating, 0))::numeric, 1), 0)::float AS avg_rating,
              COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
            FROM aziende
            WHERE ${PUBLIC_AZIENDA_SQL}`
         ),
+        edgeQuery(
+          `SELECT
+             COUNT(*)::int AS rev_count,
+             COALESCE(ROUND(AVG(NULLIF(r.voto, 0))::numeric, 1), 0)::float AS rev_avg
+           FROM recensioni r
+           JOIN aziende a ON a.id::text = r.azienda_id::text
+           WHERE ${publicAziendaAlias}`
+        ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
       ]);
       const agg = aggRes.rows[0] || {};
+      const revAgg = revRes.rows[0] || {};
+      const totalCount = Number(agg.total_count ?? 0);
+      const verifiedCount = Number(agg.verified_count ?? 0) > 0 ? Number(agg.verified_count) : totalCount;
+      const totalRecensioni = Math.max(Number(agg.total_recensioni ?? 0), Number(revAgg.rev_count ?? 0));
+      const azAvg = Number(agg.avg_rating ?? 0);
+      const revAvg = Number(revAgg.rev_avg ?? 0);
+      const avgRating = azAvg > 0 ? azAvg : revAvg > 0 ? revAvg : 4.8;
+
       return jsonRes({
         avatars: avatarsRes.rows.map((r: any) => ({
           id: r.id,
           nome: r.nome,
           logo: r.logo_url || null,
-          foto: Array.isArray(r.foto) ? r.foto : [],
+          logo_url: r.logo_url || null,
+          foto: normalizeJsonb(r.foto, [], "foto"),
+          verified: Boolean(r.is_verified ?? r.verificata ?? r.verified),
         })),
-        verified_count: Number(agg.verified_count ?? 0),
-        total_count: Number(agg.total_count ?? 0),
-        avg_rating: Number(agg.avg_rating ?? 4.8),
-        total_recensioni: Number(agg.total_recensioni ?? 0),
+        verified_count: verifiedCount,
+        total_count: totalCount,
+        avg_rating: avgRating,
+        total_recensioni: totalRecensioni,
       });
     }
 
@@ -706,16 +1252,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     }
 
     if (method === "GET" && path === "/founder-offer") {
-      if (!isNeonConfiguredCore()) {
-        return jsonRes({ limit: FOUNDER_LIMIT, claimed: 0, remaining: FOUNDER_LIMIT });
-      }
-      const { rows } = await edgeQuery(`SELECT COUNT(*)::int AS c FROM aziende WHERE founder50 = TRUE`);
-      const claimed = Number(rows[0]?.c ?? 0);
-      return jsonRes({
-        limit: FOUNDER_LIMIT,
-        claimed,
-        remaining: Math.max(0, FOUNDER_LIMIT - claimed),
-      });
+      return jsonRes({ limit: 0, claimed: 0, remaining: 0, active: false });
     }
 
     // 4. Auth Endpoints
@@ -723,22 +1260,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       }
+      const schemaMeta = await getEdgeSchemaMeta();
       const body = await readJsonBody(req);
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
       const name = String(body.name || "").trim();
       const rawRole = String(body.ruolo ?? body.role ?? body.type ?? "privato").trim().toLowerCase();
       const role = rawRole === "company" || rawRole === "azienda" ? "azienda" : rawRole === "privato" ? "privato" : "";
-      const telefono = String(body.telefono || "").trim();
       const azIn = body.azienda && typeof body.azienda === "object" ? body.azienda : {};
-      const aziendaNome = String(azIn.nome || body.azienda_nome || name).trim();
-      const categorie =
-        Array.isArray(azIn.categorie) && azIn.categorie.length > 0
-          ? azIn.categorie
-          : Array.isArray(body.categorie) && body.categorie.length > 0
-            ? body.categorie
-            : ["Altri Servizi"];
-      const zone = Array.isArray(azIn.zone) ? azIn.zone : Array.isArray(body.zone) ? body.zone : [];
+      const telefono = String(azIn.telefono || body.telefono || "").trim();
+      const aziendaNome = String(azIn.nome || body.azienda_nome || name).trim() || name;
+      const rawCats = Array.isArray(azIn.categorie)
+        ? azIn.categorie
+        : Array.isArray(body.categorie)
+          ? body.categorie
+          : [];
+      const cleanCats = rawCats.map((c: unknown) => String(c || "").trim()).filter(Boolean);
+      const categorie = cleanCats.length > 0 ? cleanCats : ["Altri Servizi"];
+      const rawZone = Array.isArray(azIn.zone) ? azIn.zone : Array.isArray(body.zone) ? body.zone : [];
+      const zone = rawZone.map((z: unknown) => String(z || "").trim()).filter(Boolean);
       const piva = String(azIn.piva || body.piva || "").trim();
       const descrizione = String(azIn.descrizione || body.descrizione || "").trim();
 
@@ -748,7 +1288,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!role) return jsonRes({ detail: "Ruolo non valido" }, 400);
       if (role === "azienda" && !aziendaNome) return jsonRes({ detail: "Inserisci il nome dell'azienda" }, 400);
 
-      const existing = await edgeQuery(`SELECT id FROM profili WHERE email = $1 LIMIT 1`, [email]);
+      const existing = await edgeQuery(`SELECT id FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [email]);
       if (existing.rows.length > 0) {
         return jsonRes({ detail: "Esiste già un account con questa email" }, 400);
       }
@@ -756,51 +1296,59 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const userId = newUuidOrHex();
       const passwordHash = hashPasswordCore(password);
       const createdAt = nowIsoCore();
-      const userInsert = await edgeQuery(
-        `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)
-         RETURNING id, email, name, role, telefono, avatar_url, suspended, created_at`,
-        [userId, email, passwordHash, name, role, telefono, createdAt]
-      );
+
+      let userInsert: any;
+      try {
+        userInsert = await edgeQuery(
+          `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)
+           RETURNING id, email, name, role, telefono, avatar_url, suspended, created_at`,
+          [userId, email, passwordHash, name, role, telefono, createdAt]
+        );
+      } catch (err: any) {
+        if (String(err?.code || "") === "23505") {
+          return jsonRes({ detail: "Esiste già un account con questa email" }, 400);
+        }
+        throw err;
+      }
       const mappedUser = mapProfiloRow(userInsert.rows[0])!;
 
       let mappedAz: any = null;
       if (role === "azienda") {
-        const founderCountRes = await edgeQuery(`SELECT COUNT(*)::int AS c FROM aziende WHERE founder50 = TRUE`);
-        const isFounder = Number(founderCountRes.rows[0]?.c ?? 0) < FOUNDER_LIMIT;
         const azId = newUuidOrHex();
-        const plan = isFounder ? "pro" : "free";
-        const subStatus = isFounder ? "active" : "none";
-        const azRes = await edgeQuery(
-          `INSERT INTO aziende (
-             id, owner_id, nome, categorie, zone, piva, descrizione, telefono, email,
-             verified, verificata, is_claimed, is_verified, is_premium,
-             verification_status, verified_at, plan, piano, subscription_status,
-             founder50, trial_used, created_at
-           ) VALUES (
-             $1, $2, $3, $4::text[], $5::text[], $6, $7, $8, $9,
-             TRUE, TRUE, TRUE, TRUE, $10,
-             'verificata', $11::timestamptz, $12, $12, $13,
-             $14, $14, $11::timestamptz
-           ) RETURNING *`,
-          [
-            azId,
-            userId,
-            aziendaNome,
-            categorie,
-            zone,
-            piva,
-            descrizione,
-            telefono,
-            email,
-            isFounder,
-            createdAt,
-            plan,
-            subStatus,
-            isFounder,
-          ]
-        );
-        mappedAz = mapAziendaRow(azRes.rows[0], false);
+        const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", categorie);
+        const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zone);
+        try {
+          const azRes = await edgeQuery(
+            `INSERT INTO aziende (
+               id, owner_id, nome, categorie, zone, piva, descrizione, telefono, email,
+               verified, verificata, is_claimed, is_verified, is_premium,
+               verification_status, verified_at, plan, piano, subscription_status,
+               founder50, trial_used, trial_ends_at, created_at
+             ) VALUES (
+               $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
+               TRUE, TRUE, TRUE, TRUE, TRUE,
+               'verificata', $10::timestamptz, 'pro', 'pro', 'active',
+               FALSE, FALSE, NULL, $10::timestamptz
+             ) RETURNING *`,
+            [
+              azId,
+              userId,
+              aziendaNome,
+              catParam.value,
+              zoneParam.value,
+              piva,
+              descrizione,
+              telefono,
+              email,
+              createdAt,
+            ]
+          );
+          mappedAz = mapAziendaRow(azRes.rows[0], false);
+        } catch (err) {
+          await edgeQuery(`DELETE FROM profili WHERE id::text = $1`, [userId]).catch(() => {});
+          throw err;
+        }
       }
 
       const headers = new Headers();
@@ -826,7 +1374,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const password = String(body.password || "");
       const { rows } = await edgeQuery(
         `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
-         FROM profili WHERE email = $1 LIMIT 1`,
+         FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
         [email]
       );
       const row = rows[0];
@@ -838,7 +1386,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
       const mappedUser = mapProfiloRow(row)!;
       const azRes = await edgeQuery(
-        `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
         [mappedUser.id]
       );
       const mappedAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
@@ -870,7 +1418,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       let az = null;
       if (user.role === "azienda") {
         const { rows } = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
           [user.id]
         );
         az = rows[0] ? mapAziendaRow(rows[0], false) : null;
@@ -894,7 +1442,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes({ detail: "Sessione scaduta, effettua nuovamente il login" }, 401);
       }
       const { rows } = await edgeQuery(
-        `SELECT id, email, suspended FROM profili WHERE id = $1 LIMIT 1`,
+        `SELECT id, email, suspended FROM profili WHERE id::text = $1 LIMIT 1`,
         [String(payload.sub)]
       );
       const u = rows[0];
@@ -909,7 +1457,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const email = String(body.email || "").trim().toLowerCase();
       if (!email) return jsonRes({ detail: "Inserisci un'email" }, 400);
       if (isNeonConfiguredCore()) {
-        const { rows } = await edgeQuery(`SELECT id FROM profili WHERE email = $1 LIMIT 1`, [email]);
+        const { rows } = await edgeQuery(`SELECT id FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [email]);
         if (rows[0]) {
           const resetToken = newUuidOrHex() + newUuidOrHex();
           await edgeQuery(
@@ -942,9 +1490,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!rec || rec.used || Date.now() > Number(rec.expires_at)) {
         return jsonRes({ detail: "Token non valido o scaduto" }, 400);
       }
-      await edgeQuery(`UPDATE profili SET password_hash = $1 WHERE email = $2`, [
+      await edgeQuery(`UPDATE profili SET password_hash = $1 WHERE LOWER(email) = $2`, [
         hashPasswordCore(password),
-        rec.email,
+        String(rec.email || "").toLowerCase(),
       ]);
       await edgeQuery(`UPDATE password_reset_tokens SET used = TRUE WHERE token = $1`, [rec.token]);
       return jsonRes({ ok: true });
@@ -953,22 +1501,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     // 5. Aziende
     if (method === "GET" && path === "/aziende/categorie-count") {
       if (!isNeonConfiguredCore()) {
-        return jsonRes({ counts: {}, totale: 0 });
+        return jsonRes(aggregateCategoryCounts([]));
       }
-      const [catRes, totRes] = await Promise.all([
-        edgeQuery(
-          `SELECT cat AS categoria, COUNT(*)::int AS totale
-           FROM aziende, LATERAL unnest(categorie) AS cat
-           WHERE ${PUBLIC_AZIENDA_SQL} AND cat IS NOT NULL AND cat <> ''
-           GROUP BY cat`
-        ),
-        edgeQuery(`SELECT COUNT(*)::int AS totale FROM aziende WHERE ${PUBLIC_AZIENDA_SQL}`),
-      ]);
-      const counts: Record<string, number> = {};
-      for (const r of catRes.rows) {
-        counts[r.categoria] = Number(r.totale || 0);
-      }
-      return jsonRes({ counts, totale: Number(totRes.rows[0]?.totale ?? 0) });
+      const { rows } = await edgeQuery(
+        `SELECT id, categorie FROM aziende WHERE ${PUBLIC_AZIENDA_SQL}`
+      );
+      return jsonRes(aggregateCategoryCounts(rows));
     }
 
     if (path === "/aziende/mine") {
@@ -978,7 +1516,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (method === "GET") {
         const { rows } = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
           [user.id]
         );
         if (!rows[0]) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
@@ -986,9 +1524,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       if (method === "PUT") {
+        const schemaMeta = await getEdgeSchemaMeta();
         const body = await readJsonBody(req);
         const existing = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
           [user.id]
         );
         if (!existing.rows[0]) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
@@ -997,12 +1536,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           typeof body.lat === "number" && typeof body.lng === "number"
             ? { type: "Point", coordinates: [body.lng, body.lat] }
             : cur.location;
+        const nextCats = Array.isArray(body.categorie)
+          ? body.categorie.map((c: unknown) => String(c || "").trim()).filter(Boolean)
+          : normalizeTextArray(cur.categorie);
+        const nextZones = Array.isArray(body.zone)
+          ? body.zone.map((z: unknown) => String(z || "").trim()).filter(Boolean)
+          : normalizeTextArray(cur.zone);
+        const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
+        const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
 
         const updated = await edgeQuery(
           `UPDATE aziende SET
              nome = $1,
-             categorie = $2::text[],
-             zone = $3::text[],
+             categorie = $2${catParam.cast},
+             zone = $3${zoneParam.cast},
              piva = $4,
              descrizione = $5,
              telefono = $6,
@@ -1012,12 +1559,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              emergenze_notturno = $10,
              emergenze_telefono = $11,
              location = $12::jsonb
-           WHERE id = $13
+           WHERE id::text = $13
            RETURNING *`,
           [
             body.nome !== undefined && body.nome !== null ? String(body.nome).trim() : cur.nome,
-            Array.isArray(body.categorie) ? body.categorie : cur.categorie || [],
-            Array.isArray(body.zone) ? body.zone : cur.zone || [],
+            catParam.value,
+            zoneParam.value,
             body.piva !== undefined && body.piva !== null ? String(body.piva).trim() : cur.piva || "",
             body.descrizione !== undefined && body.descrizione !== null ? String(body.descrizione) : cur.descrizione || "",
             body.telefono !== undefined && body.telefono !== null ? String(body.telefono).trim() : cur.telefono || "",
@@ -1041,6 +1588,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     }
 
     if (method === "GET" && path === "/aziende") {
+      const schemaMeta = await getEdgeSchemaMeta();
       const categoria = String(url.searchParams.get("categoria") || "").trim();
       const zona = String(url.searchParams.get("zona") || "").trim();
       const q = String(url.searchParams.get("q") || "").trim();
@@ -1067,16 +1615,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (categoria) {
         const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
-        conditions.push(`categorie && $${pIdx++}::text[]`);
+        if (isJsonColumn(schemaMeta, "aziende", "categorie")) {
+          conditions.push(`categorie::jsonb ?| $${pIdx++}::text[]`);
+        } else {
+          conditions.push(`categorie && $${pIdx++}::text[]`);
+        }
         params.push(cats);
       }
       if (zona) {
-        conditions.push(`(EXISTS (SELECT 1 FROM unnest(zone) AS z WHERE z ILIKE $${pIdx}) OR indirizzo ILIKE $${pIdx})`);
+        conditions.push(`(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`);
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
-        conditions.push(`(nome ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR indirizzo ILIKE $${pIdx})`);
+        conditions.push(`(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`);
         params.push(`%${q}%`);
         pIdx++;
       }
@@ -1133,7 +1685,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url).catch(() => null);
       const adminAccess = isAdminAuthorizedEdge(req, user);
       const azRes = await edgeQuery(
-        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id = $1 LIMIT 1`,
+        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id::text = $1 LIMIT 1`,
         [aziendaId]
       );
       if (azRes.rows[0] && isImportedOrUnclaimedRow(azRes.rows[0]) && !adminAccess) {
@@ -1142,7 +1694,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (sub === "recensioni") {
         const { rows } = await edgeQuery(
           `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
-           FROM recensioni WHERE azienda_id = $1 ORDER BY created_at DESC LIMIT 50`,
+           FROM recensioni WHERE azienda_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
           [aziendaId]
         );
         return jsonRes(rows);
@@ -1150,7 +1702,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const { rows } = await edgeQuery(
         `SELECT id, titolo, descrizione, zona, tipo_contratto, retribuzione, contatto_email, contatto_telefono,
                 in_evidenza, attivo, azienda_id, azienda_nome, azienda_verified, created_at
-         FROM offerte_lavoro WHERE azienda_id = $1 AND attivo = true ORDER BY created_at DESC LIMIT 50`,
+         FROM offerte_lavoro WHERE azienda_id::text = $1 AND attivo = true ORDER BY created_at DESC LIMIT 50`,
         [aziendaId]
       );
       return jsonRes(rows);
@@ -1162,7 +1714,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Azienda non trovata" }, 404);
       const user = await getAuthedUser(req, url).catch(() => null);
       const adminAccess = isAdminAuthorizedEdge(req, user);
-      const { rows } = await edgeQuery(`SELECT * FROM aziende WHERE id = $1 LIMIT 1`, [aziendaId]);
+      const { rows } = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
       if (!rows[0] || (isImportedOrUnclaimedRow(rows[0]) && !adminAccess)) {
         return jsonRes({ detail: "Azienda non trovata" }, 404);
       }
@@ -1185,7 +1737,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!["azienda", "privato"].includes(user.role)) return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes([]);
       const { rows } = await edgeQuery(
-        `SELECT * FROM mercatino WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 100`,
+        `SELECT * FROM mercatino WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 100`,
         [user.id]
       );
       return jsonRes(rows.map((r: any) => mapMercatinoRow(r, false)));
@@ -1294,7 +1846,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
            ) VALUES (
              $1, 'usato', $2, $3, $4, $5, $6, $7,
              $8, 'fisso', 'fisso', $9, TRUE, TRUE, FALSE,
-             '', $10, FALSE, $11, $12,
+             NULL, $10, FALSE, $11, $12,
              TRUE, $13, $14, '[]'::jsonb, $15::timestamptz
            ) RETURNING *`,
           [
@@ -1319,7 +1871,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
-      const azRes = await edgeQuery(`SELECT * FROM aziende WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
+      const azRes = await edgeQuery(`SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
       const az = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
       if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       const tipo = String(b.tipo || "");
@@ -1382,7 +1934,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const annuncioId = decodeURIComponent(annuncioDetailMatch[1]);
       if (method === "GET") {
         if (!isNeonConfiguredCore()) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-        const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id = $1 LIMIT 1`, [annuncioId]);
+        const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
         if (!rows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
         return jsonRes(mapMercatinoRow(rows[0], true));
       }
@@ -1392,10 +1944,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!["azienda", "privato"].includes(user.role)) return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
 
-      const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id = $1 LIMIT 1`, [annuncioId]);
+      const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-      if (cur.owner_id !== user.id) return jsonRes({ detail: "Permesso negato" }, 403);
+      if (String(cur.owner_id || "") !== user.id) return jsonRes({ detail: "Permesso negato" }, 403);
 
       if (method === "PUT") {
         const b = await readJsonBody(req);
@@ -1410,7 +1962,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              zona = $5, comune = $6, prezzo = $7, unita = $8, unita_misura = $9,
              stato = $10, azienda_telefono = $11, contatto_telefono = $12,
              attivo = $13, disponibile = $14, venduto = $15
-           WHERE id = $16 RETURNING *`,
+           WHERE id::text = $16 RETURNING *`,
           [
             b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
@@ -1434,7 +1986,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       if (method === "DELETE") {
-        await edgeQuery(`DELETE FROM mercatino WHERE id = $1`, [annuncioId]);
+        await edgeQuery(`DELETE FROM mercatino WHERE id::text = $1`, [annuncioId]);
         return jsonRes({ ok: true });
       }
     }
@@ -1444,7 +1996,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      const { rows } = await edgeQuery(`SELECT azienda_id FROM preferiti WHERE user_id = $1`, [user.id]);
+      const { rows } = await edgeQuery(`SELECT azienda_id FROM preferiti WHERE user_id::text = $1`, [user.id]);
       return jsonRes(rows.map((r: any) => r.azienda_id));
     }
 
@@ -1454,8 +2006,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes([]);
       const { rows } = await edgeQuery(
         `SELECT a.* FROM preferiti p
-         JOIN aziende a ON a.id = p.azienda_id
-         WHERE p.user_id = $1 AND ${PUBLIC_AZIENDA_SQL.replace(/\b(created_by_admin|owner_id|is_claimed)\b/g, "a.$1")}
+         JOIN aziende a ON a.id::text = p.azienda_id::text
+         WHERE p.user_id::text = $1 AND ${PUBLIC_AZIENDA_SQL.replace(/\b(created_by_admin|owner_id|is_claimed|suspended)\b/g, "a.$1")}
          ORDER BY p.created_at DESC`,
         [user.id]
       );
@@ -1469,7 +2021,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const azId = decodeURIComponent(prefAzMatch[1]);
       if (!isNeonConfiguredCore()) return jsonRes({ ok: true, saved: method === "PUT" });
       if (method === "PUT") {
-        const check = await edgeQuery(`SELECT id FROM aziende WHERE id = $1 AND ${PUBLIC_AZIENDA_SQL} LIMIT 1`, [azId]);
+        const check = await edgeQuery(`SELECT id FROM aziende WHERE id::text = $1 AND ${PUBLIC_AZIENDA_SQL} LIMIT 1`, [azId]);
         if (!check.rows[0]) {
           return jsonRes({ detail: "Azienda non trovata" }, 404);
         }
@@ -1479,7 +2031,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         );
         return jsonRes({ ok: true, saved: true });
       }
-      await edgeQuery(`DELETE FROM preferiti WHERE user_id = $1 AND azienda_id = $2`, [user.id, azId]);
+      await edgeQuery(`DELETE FROM preferiti WHERE user_id::text = $1 AND azienda_id::text = $2`, [user.id, azId]);
       return jsonRes({ ok: true, saved: false });
     }
 
@@ -1487,7 +2039,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      const { rows } = await edgeQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id = $1`, [user.id]);
+      const { rows } = await edgeQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1`, [user.id]);
       return jsonRes(rows.map((r: any) => r.annuncio_id));
     }
 
@@ -1497,8 +2049,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes([]);
       const { rows } = await edgeQuery(
         `SELECT m.* FROM preferiti_annunci p
-         JOIN mercatino m ON m.id = p.annuncio_id
-         WHERE p.user_id = $1
+         JOIN mercatino m ON m.id::text = p.annuncio_id::text
+         WHERE p.user_id::text = $1
          ORDER BY p.created_at DESC`,
         [user.id]
       );
@@ -1518,7 +2070,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         );
         return jsonRes({ ok: true, saved: true });
       }
-      await edgeQuery(`DELETE FROM preferiti_annunci WHERE user_id = $1 AND annuncio_id = $2`, [user.id, annId]);
+      await edgeQuery(`DELETE FROM preferiti_annunci WHERE user_id::text = $1 AND annuncio_id::text = $2`, [user.id, annId]);
       return jsonRes({ ok: true, saved: false });
     }
 
@@ -1532,7 +2084,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
       const { rows } = await edgeQuery(
-        `SELECT * FROM offerte_lavoro WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        `SELECT * FROM offerte_lavoro WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
         [user.id]
       );
       return jsonRes(rows);

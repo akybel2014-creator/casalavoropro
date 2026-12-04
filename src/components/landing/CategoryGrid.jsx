@@ -92,11 +92,17 @@ export default function CategoryGrid() {
             for (const cat of CATEGORIES) {
                 lookup[norm(cat.name)] = 0;
             }
-            Object.entries(data?.counts || {}).forEach(([k, v]) => {
-                const n = norm(k);
-                const target = CATEGORY_MAP[n] || n;
-                lookup[target] = (lookup[target] || 0) + Number(v || 0);
-            });
+            if (data?.card_counts && typeof data.card_counts === "object") {
+                Object.entries(data.card_counts).forEach(([k, v]) => {
+                    lookup[norm(k)] = Number(v || 0);
+                });
+            } else {
+                Object.entries(data?.counts || {}).forEach(([k, v]) => {
+                    const n = norm(k);
+                    const target = CATEGORY_MAP[n] || n;
+                    lookup[target] = (lookup[target] || 0) + Number(v || 0);
+                });
+            }
             setCounts(lookup);
         } catch {
             /* silenzioso */
@@ -109,13 +115,14 @@ export default function CategoryGrid() {
         // Eventi locali finestra (stesso tab al submit registrazione azienda con reattività ottimistica immediata)
         const handleNewAziendaEvent = (e) => {
             const az = e?.detail;
-            if (az && Array.isArray(az.categorie) && az.categorie.length > 0) {
+            if (az) {
+                const cats = Array.isArray(az.categorie) && az.categorie.length > 0 ? az.categorie : ["Altri Servizi"];
                 setCounts((prev) => {
                     const next = { ...prev };
                     const matched = new Set();
-                    for (const rawCat of az.categorie) {
+                    for (const rawCat of cats) {
                         const n = norm(rawCat);
-                        const target = CATEGORY_MAP[n] || n;
+                        const target = CATEGORY_MAP[n] || "altri servizi";
                         matched.add(target);
                     }
                     for (const target of matched) {

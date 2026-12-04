@@ -8,14 +8,22 @@ import { optimizeRemoteImg } from "@/lib/img";
 export const FILES_BASE = "/api/files/";
 const PLACEHOLDER = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?crop=entropy&cs=srgb&auto=format&q=70&w=700";
 
+export function resolveFotoPath(path) {
+    if (!path || typeof path !== "string") return null;
+    if (path.startsWith("http") || path.startsWith("/") || path.startsWith("data:")) {
+        return optimizeRemoteImg(path, 700);
+    }
+    return `${FILES_BASE}${path}`;
+}
+
 export function annuncioImg(a) {
     if (!a) return PLACEHOLDER;
     if (a.immagine_url) {
-        return optimizeRemoteImg(a.immagine_url, 700);
+        return resolveFotoPath(a.immagine_url) || PLACEHOLDER;
     }
     const fotoLista = Array.isArray(a.foto) ? a.foto : [];
     if (fotoLista.length && fotoLista[0]?.path) {
-        return `${FILES_BASE}${fotoLista[0].path}`;
+        return resolveFotoPath(fotoLista[0].path) || PLACEHOLDER;
     }
     return PLACEHOLDER;
 }

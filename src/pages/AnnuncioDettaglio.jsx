@@ -5,7 +5,7 @@ import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
-import { annuncioImg, prezzoLabel, ContattoAzienda, FILES_BASE, waLink } from "@/components/AnnuncioCard";
+import { annuncioImg, prezzoLabel, ContattoAzienda, resolveFotoPath, waLink } from "@/components/AnnuncioCard";
 import { BlurImage } from "@/components/BlurImage";
 import { NoleggioCalendar } from "@/components/NoleggioCalendar";
 
@@ -35,7 +35,7 @@ export default function AnnuncioDettaglio() {
         return () => { alive = false; };
     }, [id]);
 
-    const images = a ? (a.foto?.length ? a.foto.map((f) => `${FILES_BASE}${f.path}`) : [annuncioImg(a)]) : [];
+    const images = a ? (a.foto?.length ? a.foto.map((f) => resolveFotoPath(f.path)).filter(Boolean) : [annuncioImg(a)]) : [];
     const noleggio = a?.tipo === "noleggio" || a?.tipo !== "vendita" && a?.tipo !== "usato";
     const telefono = a ? (a.contatto_telefono || a.azienda_telefono || a.telefono) : null;
     const comuneRitiro = a ? (a.comune || a.zona) : null;

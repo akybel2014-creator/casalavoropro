@@ -307,7 +307,7 @@ export default function DashboardAzienda() {
     };
 
     const foto = mine?.foto || [];
-    const isPro = mine?.plan === "pro" && ["active", "trialing", "active_trial"].includes(mine?.subscription_status);
+    const isPro = !mine?.suspended;
     const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
     if (section === "analisi-energetica") return <Navigate to="/analisi-energetica" replace />;
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;

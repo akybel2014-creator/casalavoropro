@@ -30,16 +30,15 @@ export function ProUpsell({ title, desc, bullets = [], onGoToAbbonamento, testid
 
             <div className="mt-7 flex flex-col items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1 text-xs font-bold text-white uppercase tracking-wide">
-                    <Sparkles className="h-3.5 w-3.5" /> 14 giorni di prova gratis
+                    <Sparkles className="h-3.5 w-3.5" /> Tutte le funzioni incluse
                 </span>
                 <Button
                     onClick={onGoToAbbonamento}
                     data-testid={`${testid}-button`}
                     className="rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold px-7 shadow-lg shadow-orange-500/25"
                 >
-                    Passa a PRO · inizia la prova gratuita
+                    Vai al profilo azienda
                 </Button>
-                <p className="text-xs text-slate-500">€4,99/mese o €49,99/anno dopo la prova. Annulli quando vuoi.</p>
             </div>
         </div>
     );

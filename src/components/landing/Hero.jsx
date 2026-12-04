@@ -22,12 +22,19 @@ const ALLOWED_MIMES = ["image/jpeg", "image/png", "image/webp"];
 
 // URL del vero logo/foto dell'artigiano (se disponibile), altrimenti null -> iniziali.
 function avatarUrl(a) {
-    if (a?.logo) {
-        if (a.logo.startsWith("http") || a.logo.startsWith("/")) return a.logo;
-        return `${FILES_BASE}${a.logo}`;
+    const logo = a?.logo || a?.logo_url;
+    if (typeof logo === "string" && logo.trim()) {
+        const clean = logo.trim();
+        if (clean.startsWith("http") || clean.startsWith("/") || clean.startsWith("data:")) return clean;
+        return `${FILES_BASE}${clean}`;
     }
     const f = a?.foto?.[0];
-    if (f?.path) return `${FILES_BASE}${f.path}`;
+    const fotoPath = typeof f === "string" ? f : f?.path || f?.url;
+    if (typeof fotoPath === "string" && fotoPath.trim()) {
+        const clean = fotoPath.trim();
+        if (clean.startsWith("http") || clean.startsWith("/") || clean.startsWith("data:")) return clean;
+        return `${FILES_BASE}${clean}`;
+    }
     return null;
 }
 
@@ -108,7 +115,7 @@ export default function Hero() {
             if (heroData && typeof heroData === "object") {
                 const avatarRows = Array.isArray(heroData.avatars) ? heroData.avatars.map(normalizeAzienda) : [];
                 setHeroStats({
-                    verifiedCount: Number(heroData.verified_count ?? heroData.total_count ?? avatarRows.length),
+                    verifiedCount: Number(heroData.total_count ?? heroData.verified_count ?? avatarRows.length),
                     avgRating: Number(heroData.avg_rating || 4.8),
                     totalRecensioni: Number(heroData.total_recensioni || 0),
                 });
@@ -120,7 +127,7 @@ export default function Hero() {
         }
 
         try {
-            const { data } = await api.get("/aziende?verificate=true&limit=5");
+            const { data } = await api.get("/aziende?limit=5");
             if (Array.isArray(data) && data.length > 0) {
                 setHeroStats(null);
                 setAziende(data.map(normalizeAzienda));
@@ -175,11 +182,11 @@ export default function Hero() {
     }, [loadAziende, normalizeAzienda]);
 
     const verifiedAziende = aziende.filter((a) => a.verified !== false);
-    const verifiedCount = heroStats ? heroStats.verifiedCount : (verifiedAziende.length > 0 ? verifiedAziende.length : aziende.length);
+    const verifiedCount = heroStats ? heroStats.verifiedCount : aziende.length;
     const rated = aziende.filter((a) => (a.rating || 0) > 0);
     const avgRating = heroStats ? heroStats.avgRating : (rated.length ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length : 4.8);
     const totalRecensioni = heroStats ? heroStats.totalRecensioni : aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
-    const avatars = (verifiedAziende.length > 0 ? verifiedAziende : aziende).slice(0, 5);
+    const avatars = (aziende.length > 0 ? aziende : verifiedAziende).slice(0, 5);
 
     const handleFileChange = (e) => {
         const files = Array.from(e.target.files || []);
@@ -589,7 +596,7 @@ export default function Hero() {
                                     <span className="ml-1.5 text-sm font-bold text-white">{(avgRating || 5.0).toFixed(1)}</span>
                                 </div>
                                 <p className="text-xs text-slate-400">
-                                    {verifiedCount === 1 ? "1 artigiano verificato" : `${verifiedCount} artigiani verificati`}{totalRecensioni > 0 ? ` · ${totalRecensioni}+ recensioni` : " · 0 recensioni"}
+                                    {verifiedCount === 1 ? "1 artigiano verificato" : `${verifiedCount} artigiani verificati`}{totalRecensioni > 0 ? ` · ${totalRecensioni} ${totalRecensioni === 1 ? "recensione" : "recensioni"}` : " · 0 recensioni"}
                                 </p>
                             </div>
                         </motion.div>

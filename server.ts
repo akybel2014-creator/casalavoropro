@@ -3,7 +3,6 @@ import { fileURLToPath } from "url";
 import express from "express";
 import cookieParser from "cookie-parser";
 import { createServer as createViteServer } from "vite";
-import { seedDemoData } from "./server/store.ts";
 import { apiRouter } from "./server/routes.ts";
 import { serverEnv } from "./server/env.ts";
 
@@ -11,8 +10,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
-  seedDemoData();
-
   const app = express();
   app.set("trust proxy", 1);
 

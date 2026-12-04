@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Logo } from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
-import { api, formatApiError } from "@/lib/api";
+import { formatApiError } from "@/lib/api";
 import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
 
 export default function Registrati() {
@@ -31,7 +31,6 @@ export default function Registrati() {
     }, [isCompanyPrefill]);
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
-    const [plan] = useState("base");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
@@ -89,24 +88,11 @@ export default function Registrati() {
                 navigate(dashboardPathFor(user.role));
                 return;
             }
-            // Offerta Fondatori: le prime 50 aziende hanno gia il PRO gratis -> nessun pagamento.
-            if (ruolo === "azienda" && azienda?.founder50) {
-                toast.success("Sei tra le prime 50 aziende: PRO attivato GRATIS per sempre!");
-                navigate(dashboardPathFor(user.role));
-                return;
-            }
-            if (ruolo === "azienda" && plan !== "base") {
-                try {
-                    const { data } = await api.post("/payments/checkout", { lookup_key: plan, origin_url: window.location.origin });
-                    window.location.href = data.checkout_url;
-                    return;
-                } catch (err) {
-                    toast.error("Account creato! Puoi attivare il piano PRO dalla tua dashboard (Profilo → Abbonamento).");
-                }
-            }
             navigate(dashboardPathFor(user.role));
         } catch (err) {
-            setError(err?.message || formatApiError(err));
+            const msg = err?.message || formatApiError(err);
+            setError(msg);
+            toast.error(msg);
         } finally {
             setBusy(false);
         }

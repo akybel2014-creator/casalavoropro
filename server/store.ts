@@ -5,11 +5,9 @@ import type { Request, Response, NextFunction } from "express";
 import { serverEnv } from "./env.ts";
 
 export const JWT_SECRET = serverEnv.jwtSecret;
-export const FOUNDER_LIMIT = 50;
 export const PRO_UPSELL =
-  "Funzione riservata al piano PRO. Attiva CasaLavoroPRO con 14 giorni di prova gratuita per sbloccare cantieri, annunci e offerte di lavoro.";
-export const PRO_ACTIVE_STATES = ["active", "trialing", "active_trial"] as const;
-export const TRIAL_STATES = ["trialing", "active_trial"] as const;
+  "Funzione riservata alle aziende con profilo attivo.";
+export const PRO_ACTIVE_STATES = ["active"] as const;
 
 export const CATEGORIE_ANNUNCI: Record<string, string[]> = {
   "Movimento terra": ["Escavatori", "Miniescavatori", "Pale e terne", "Rulli compattatori", "Dumper"],
@@ -119,6 +117,7 @@ export interface AziendaDoc {
   location?: { type: "Point"; coordinates: [number, number] };
   rating: number;
   recensioni: number;
+  suspended?: boolean;
   created_by_admin?: boolean;
   created_at: string;
 }
@@ -347,10 +346,15 @@ export function cleanUser(u: UserDoc) {
   return rest;
 }
 
-export function isPublicAziendaDoc(a: any): boolean {
+export function isRegisteredAziendaDoc(a: any): boolean {
   if (!a) return false;
   if (Boolean(a.created_by_admin)) return false;
   return Boolean(a.owner_id && String(a.owner_id).trim() !== "") || Boolean(a.is_claimed);
+}
+
+export function isPublicAziendaDoc(a: any): boolean {
+  if (!isRegisteredAziendaDoc(a)) return false;
+  return !Boolean(a.suspended);
 }
 
 export function cleanAzienda(a: AziendaDoc, dropOwner = false) {
@@ -367,12 +371,7 @@ export function aziendaForUser(userId: string): AziendaDoc | undefined {
 }
 
 export function aziendaProActive(az?: AziendaDoc | null): boolean {
-  if (!az || az.plan !== "pro") return false;
-  if (!(PRO_ACTIVE_STATES as readonly string[]).includes(az.subscription_status)) return false;
-  if ((TRIAL_STATES as readonly string[]).includes(az.subscription_status) && az.trial_ends_at) {
-    if (Date.now() > new Date(az.trial_ends_at).getTime()) return false;
-  }
-  return true;
+  return Boolean(az && !az.suspended);
 }
 
 export function proStatus(user: { id: string; role: string }) {
@@ -387,20 +386,14 @@ export function proStatus(user: { id: string; role: string }) {
     };
   }
   const az = aziendaForUser(user.id);
-  const sub = az?.subscription_status || null;
   const active = aziendaProActive(az);
-  let trial_days_left = 0;
-  if (az?.trial_ends_at && sub && (TRIAL_STATES as readonly string[]).includes(sub)) {
-    const diffMs = new Date(az.trial_ends_at).getTime() - Date.now();
-    trial_days_left = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-  }
   return {
-    plan: az?.plan || "free",
+    plan: active ? "pro" : az?.plan || "free",
     pro_active: active,
-    subscription_status: sub,
-    trial: active && !!sub && (TRIAL_STATES as readonly string[]).includes(sub),
-    trial_days_left,
-    trial_ends_at: az?.trial_ends_at || null,
+    subscription_status: active ? "active" : az?.subscription_status || "none",
+    trial: false,
+    trial_days_left: 0,
+    trial_ends_at: null,
   };
 }
 
@@ -493,289 +486,4 @@ export function requireRoles(...roles: Array<"privato" | "azienda" | "admin">) {
   };
 }
 
-// ---------- SEED DATA ----------
-
-const CITY_COORDS: Record<string, [number, number]> = {
-  torino: [45.0703, 7.6869],
-  "provincia di torino": [45.0703, 7.6869],
-  milano: [45.4642, 9.19],
-  "provincia di milano": [45.4642, 9.19],
-  monza: [45.5844, 9.2746],
-  roma: [41.9028, 12.4964],
-  "provincia di roma": [41.9028, 12.4964],
-  firenze: [43.7696, 11.2558],
-  prato: [43.8807, 11.0964],
-  bologna: [44.4949, 11.3426],
-  "provincia di bologna": [44.4949, 11.3426],
-  napoli: [40.8518, 14.2681],
-  "provincia di napoli": [40.8518, 14.2681],
-  siena: [43.3188, 11.3308],
-};
-
-const EMERGENZE_BACKFILL: Record<string, [boolean, boolean, boolean, string]> = {
-  "Lampioni Idraulica": [true, true, true, "+39 335 111 2233"],
-  "Calore & Clima Srl": [true, true, false, "+39 335 222 3344"],
-  "Volt Infrastructure": [true, false, true, "+39 335 333 4455"],
-  "EdilNuova Costruzioni": [true, true, true, "+39 335 444 5566"],
-  "ColorArt Imbiancatura": [false, false, false, ""],
-  "VerdeMano Giardini": [false, true, false, ""],
-  "Broker Energia Toscana": [false, false, false, ""],
-  "MultiService Italia": [true, true, false, "+39 335 777 8899"],
-};
-
-const DEMO_AZIENDE: Array<{
-  email: string;
-  nome: string;
-  categorie: string[];
-  zone: string[];
-  piva: string;
-  descrizione: string;
-  telefono: string;
-  verified: boolean;
-  plan: "free" | "pro";
-  rating: number;
-  recensioni: number;
-  logo: string;
-}> = [];
-
-const DEMO_ANNUNCI: Array<[string, "noleggio" | "usato", string, string, string, number, string, string | null, string, string]> = [
-  [
-    "Lampioni Idraulica",
-    "noleggio",
-    "Miniescavatore 1,8 t cingolato",
-    "Movimento terra",
-    "Torino",
-    140,
-    "giorno",
-    null,
-    "Miniescavatore con benna da 40 cm, ideale per scavi in giardino e allacci. Guidabile con patente B, consegna in cantiere inclusa in provincia.",
-    "https://images.unsplash.com/photo-1759950345011-ee5a96640e00?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "EdilNuova Costruzioni",
-    "noleggio",
-    "Betoniera 350 L elettrica",
-    "Edilizia e betoniere",
-    "Roma",
-    35,
-    "giorno",
-    null,
-    "Betoniera professionale 230V da 350 litri, revisionata. Trasporto incluso nel comune di Roma.",
-    "https://images.unsplash.com/photo-1770822662967-7f66605f9103?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "EdilNuova Costruzioni",
-    "noleggio",
-    "Ponteggio modulare fino a 12 m",
-    "Ponteggi e facciate",
-    "Roma",
-    9,
-    "mese",
-    null,
-    "Ponteggio multidirezionale certificato, montaggio e smontaggio a cura dei nostri operai abilitati. Prezzo al m² per mese.",
-    "https://images.unsplash.com/photo-1616320999187-3c004dad4f0b?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "Calore & Clima Srl",
-    "noleggio",
-    "Piattaforma aerea semovente 14 m",
-    "Lavori in quota",
-    "Milano",
-    190,
-    "giorno",
-    null,
-    "Piattaforma a forbice elettrica, altezza di lavoro 14 m. Disponibile anche con operatore qualificato PLE.",
-    "https://images.pexels.com/photos/34297398/pexels-photo-34297398.jpeg?auto=compress&cs=tinysrgb&w=800",
-  ],
-  [
-    "Lampioni Idraulica",
-    "usato",
-    "Kit trapani a batteria 18V",
-    "Elettroutensili",
-    "Torino",
-    180,
-    "fisso",
-    "Ottimo",
-    "Due trapani avvitatori 18V con 2 batterie 4Ah, caricatore rapido e valigetta. Usati in cantiere per una stagione.",
-    "https://images.unsplash.com/photo-1546827209-a218e99fdbe9?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "Calore & Clima Srl",
-    "usato",
-    "Smerigliatrice angolare 125 mm",
-    "Elettroutensili",
-    "Milano",
-    55,
-    "fisso",
-    "Buono",
-    "Smerigliatrice 1.200 W con impugnatura antivibrazione, 10 dischi da taglio inclusi.",
-    "https://images.unsplash.com/photo-1518709414768-a88981a4515d?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "EdilNuova Costruzioni",
-    "usato",
-    "Martello demolitore 11 kg SDS-Max",
-    "Elettroutensili",
-    "Roma",
-    320,
-    "fisso",
-    "Revisionato",
-    "Demolitore 25 J revisionato dal centro assistenza, con punte e scalpelli. Garanzia 3 mesi.",
-    "https://images.unsplash.com/photo-1689935421853-cb23a0bc92e4?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-  [
-    "Calore & Clima Srl",
-    "usato",
-    "Banco da lavoro in acciaio con morsa",
-    "Altro",
-    "Milano",
-    240,
-    "fisso",
-    "Ottimo",
-    "Banco 150 cm con piano in acciaio, morsa da 125 mm e due cassetti. Ritiro in sede.",
-    "https://images.unsplash.com/photo-1530191601183-4de2969575ad?crop=entropy&cs=srgb&fm=jpg&q=85&w=800",
-  ],
-];
-
-export function seedDemoData() {
-  if (db.aziende.length > 0) return;
-
-  const demoHash = hashPassword("Demo2026!");
-
-  // Demo companies
-  for (const a of DEMO_AZIENDE) {
-    const uid = newId();
-    db.users.push({
-      id: uid,
-      email: a.email,
-      password_hash: demoHash,
-      name: a.nome,
-      role: "azienda",
-      created_at: nowIso(),
-    });
-
-    let location: AziendaDoc["location"] | undefined;
-    for (const z of a.zone) {
-      const coords = CITY_COORDS[z.trim().toLowerCase()];
-      if (coords) {
-        location = { type: "Point", coordinates: [coords[1], coords[0]] };
-        break;
-      }
-    }
-
-    const em = EMERGENZE_BACKFILL[a.nome] || [false, false, false, ""];
-
-    db.aziende.push({
-      id: newId(),
-      owner_id: uid,
-      nome: a.nome,
-      categorie: [...a.categorie],
-      zone: [...a.zone],
-      piva: a.piva,
-      descrizione: a.descrizione,
-      telefono: a.telefono,
-      sito: "",
-      logo: a.logo,
-      foto: [],
-      docs: [],
-      verified: a.verified,
-      verification_status: a.verified ? "verificata" : "in_attesa",
-      plan: a.plan,
-      subscription_status: a.plan === "pro" ? "active" : "none",
-      founder50: false,
-      emergenze: em[0],
-      emergenze_weekend: em[1],
-      emergenze_notturno: em[2],
-      emergenze_telefono: em[3],
-      location,
-      rating: a.rating,
-      recensioni: a.recensioni,
-      created_at: nowIso(),
-    });
-  }
-
-  // Demo private client + requests + quote
-  const clientId = newId();
-  db.users.push({
-    id: clientId,
-    email: "mario.rossi@example.com",
-    password_hash: demoHash,
-    name: "Mario Rossi",
-    role: "privato",
-    created_at: nowIso(),
-  });
-
-  const r1Id = newId();
-  db.richieste.push({
-    id: r1Id,
-    client_id: clientId,
-    client_name: "Mario Rossi",
-    titolo: "Sostituzione caldaia in appartamento",
-    categoria: "Termoidraulica",
-    zona: "Milano",
-    budget: "2.000 - 3.000 EUR",
-    descrizione:
-      "Caldaia da 24 kW da sostituire in appartamento di 90 mq, con manutenzione straordinaria dei radiatori inclusa nel lavoro.",
-    stato: "in_lavorazione",
-    risposte_count: 1,
-    created_at: nowIso(),
-  });
-
-  const calore = db.aziende.find((x) => x.nome === "Calore & Clima Srl");
-  if (calore) {
-    db.risposte.push({
-      id: newId(),
-      richiesta_id: r1Id,
-      azienda_id: calore.id,
-      azienda_nome: calore.nome,
-      azienda_verified: true,
-      prezzo: 2450.0,
-      durata_giorni: 3,
-      messaggio:
-        "Buongiorno Mario, includiamo caldaia a condensazione 24 kW, smaltimento della vecchia unita e collaudo. Intervento in 3 giorni.",
-      stato: "inviata",
-      created_at: nowIso(),
-    });
-  }
-
-  db.richieste.push({
-    id: newId(),
-    client_id: clientId,
-    client_name: "Mario Rossi",
-    titolo: "Allaccio idrico per lavanderia",
-    categoria: "Idraulica",
-    zona: "Torino",
-    budget: "300 - 600 EUR",
-    descrizione:
-      "Serve un nuovo allaccio idraulico con scarico per una lavanderia sotto scala, percorrenza tubi circa 6 metri.",
-    stato: "aperta",
-    risposte_count: 0,
-    created_at: nowIso(),
-  });
-
-  // Demo rental & used marketplace listings
-  for (const [nome, tipo, titolo, cat, zona, prezzo, unita, stato, descr, img] of DEMO_ANNUNCI) {
-    const az = db.aziende.find((x) => x.nome === nome);
-    if (!az) continue;
-    db.annunci.push({
-      id: newId(),
-      tipo,
-      titolo,
-      descrizione: descr,
-      categoria: cat,
-      zona,
-      prezzo,
-      unita,
-      stato,
-      attivo: true,
-      azienda_id: az.id,
-      azienda_nome: az.nome,
-      azienda_verified: az.verified,
-      azienda_telefono: az.telefono,
-      owner_id: az.owner_id,
-      foto: [],
-      immagine_url: img,
-      created_at: nowIso(),
-    });
-  }
-}
+// Runtime uses real Neon PostgreSQL or fresh in-memory storage without demo seed data.

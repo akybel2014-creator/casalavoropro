@@ -16,15 +16,7 @@ import {
     Wrench,
     FileUp,
     Building2,
-    Search,
-    Pencil,
-    Trash2,
-    ShieldCheck,
-    MapPin,
-    Phone,
-    Mail,
-    X,
-    Siren,
+    ShoppingBag,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
@@ -33,6 +25,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import AdminAziendePanel from "@/components/admin/AdminAziendePanel";
+import AdminMercatinoPanel from "@/components/admin/AdminMercatinoPanel";
 
 const ADMIN_SESSION_STORAGE_KEY = "clpro_admin_session_token";
 
@@ -107,7 +101,7 @@ const JSON_SAMPLES = {
                 tipo: "noleggio",
                 titolo: "Martello Demolitore Bosch GSH 11 E",
                 descrizione: "Potente demolitore SDS-max per lavori gravosi su muratura e cemento.",
-                categoria: "Demolizione & Carotaggio",
+                categoria: "Elettroutensili",
                 comune: "Milano",
                 prezzo: 35,
                 unita_misura: "giorno",
@@ -180,7 +174,7 @@ const CSV_SAMPLES = {
     aziende: `id,nome,categorie,zone,telefono,indirizzo,emergenze,verificata,foto
 az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,true,"[]"`,
     mercatino: `id,tipo,titolo,categoria,comune,prezzo,unita_misura,disponibile,foto
-merc-csv-1,usato,"Scala telescopica in alluminio 5m","Lavori in Quota & Ponteggi",Bologna,140,fisso,true,"[]"`,
+merc-csv-1,usato,"Scala telescopica in alluminio 5m","Lavori in quota",Bologna,140,fisso,true,"[]"`,
     profili: `id,email,name,role,telefono
 prof-csv-1,mario.verdi@example.it,Mario Verdi,privato,+39 340 0001112`,
     statistiche_sito: `id,count,metadata
@@ -245,7 +239,7 @@ export default function AdminImport() {
     const [loadingStatus, setLoadingStatus] = useState(true);
     const [adminKey, setAdminKey] = useState("");
     const [authBusy, setAuthBusy] = useState(false);
-    const [activeTab, setActiveTab] = useState("import");
+    const [activeTab, setActiveTab] = useState("aziende");
 
     const [table, setTable] = useState("aziende");
     const [format, setFormat] = useState("auto");
@@ -259,38 +253,6 @@ export default function AdminImport() {
     const [lastResult, setLastResult] = useState(null);
     const [uploadedFileName, setUploadedFileName] = useState("");
     const fileInputRef = useRef(null);
-
-    // Gestione profili aziende importati (esclusiva area Admin)
-    const [aziendeList, setAziendeList] = useState([]);
-    const [aziendeTotal, setAziendeTotal] = useState(0);
-    const [importedTotal, setImportedTotal] = useState(0);
-    const [aziendeLoading, setAziendeLoading] = useState(false);
-    const [aziendeSearch, setAziendeSearch] = useState("");
-    const [aziendeScope, setAziendeScope] = useState("imported");
-    const [editingCompany, setEditingCompany] = useState(null);
-    const [editSaving, setEditSaving] = useState(false);
-    const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-    const [deletingId, setDeletingId] = useState(null);
-
-    const loadAdminAziende = useCallback(async (searchValue = aziendeSearch, scopeValue = aziendeScope) => {
-        setAziendeLoading(true);
-        try {
-            const params = new URLSearchParams();
-            if (searchValue.trim()) params.set("q", searchValue.trim());
-            params.set("scope", scopeValue);
-            params.set("limit", "100");
-            const { data } = await api.get(`/admin/aziende?${params.toString()}`, { headers: adminHeaders() });
-            setAziendeList(Array.isArray(data?.items) ? data.items : []);
-            setAziendeTotal(Number(data?.total ?? 0));
-            setImportedTotal(Number(data?.imported_total ?? 0));
-        } catch (err) {
-            if (err?.response?.status !== 401 && err?.response?.status !== 403) {
-                toast.error(formatApiError(err));
-            }
-        } finally {
-            setAziendeLoading(false);
-        }
-    }, [aziendeSearch, aziendeScope]);
 
     const loadStatus = useCallback(async () => {
         setLoadingStatus(true);
@@ -310,12 +272,6 @@ export default function AdminImport() {
     useEffect(() => {
         loadStatus();
     }, [loadStatus]);
-
-    useEffect(() => {
-        if (status?.authorized) {
-            loadAdminAziende(aziendeSearch, aziendeScope);
-        }
-    }, [status?.authorized, aziendeScope, loadAdminAziende]);
 
     const handleAuth = async (e) => {
         e.preventDefault();
@@ -343,7 +299,6 @@ export default function AdminImport() {
             setPreview(null);
             setLastResult(null);
             setUploadedFileName("");
-            setAziendeList([]);
             await loadStatus();
             toast.success("Sessione amministratore chiusa.");
         } catch (err) {
@@ -351,12 +306,15 @@ export default function AdminImport() {
         }
     };
 
-    const handleUnauthorizedIfNeeded = async (err) => {
-        if (err?.response?.status === 401 || err?.response?.status === 403) {
-            setStoredAdminToken("");
-            await loadStatus();
-        }
-    };
+    const handleUnauthorizedIfNeeded = useCallback(
+        async (err) => {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                setStoredAdminToken("");
+                await loadStatus();
+            }
+        },
+        [loadStatus]
+    );
 
     const handleInitSchema = async () => {
         setInitBusy(true);
@@ -430,9 +388,6 @@ export default function AdminImport() {
                 `Importazione completata in "${data.table}": ${data.imported} record salvati (${data.skipped} saltati).`
             );
             await loadStatus();
-            if (table === "aziende") {
-                await loadAdminAziende(aziendeSearch, aziendeScope);
-            }
         } catch (err) {
             toast.error(formatApiError(err));
             await handleUnauthorizedIfNeeded(err);
@@ -479,80 +434,15 @@ export default function AdminImport() {
         }
     };
 
-    const openEditModal = (company) => {
-        setEditingCompany({
-            id: company.id,
-            nome: company.nome || "",
-            categorieText: Array.isArray(company.categorie) ? company.categorie.join(", ") : "",
-            zoneText: Array.isArray(company.zone) ? company.zone.join(", ") : "",
-            piva: company.piva || "",
-            telefono: company.telefono || "",
-            email: company.email || "",
-            indirizzo: company.indirizzo || "",
-            sito: company.sito || "",
-            descrizione: company.descrizione || "",
-            verified: Boolean(company.verified),
-            emergenze: Boolean(company.emergenze),
-            plan: company.plan === "pro" ? "pro" : "free",
-        });
-    };
-
-    const handleSaveEdit = async (e) => {
-        e.preventDefault();
-        if (!editingCompany) return;
-        setEditSaving(true);
-        try {
-            const payload = {
-                nome: editingCompany.nome.trim(),
-                categorie: editingCompany.categorieText.split(",").map((s) => s.trim()).filter(Boolean),
-                zone: editingCompany.zoneText.split(",").map((s) => s.trim()).filter(Boolean),
-                piva: editingCompany.piva.trim(),
-                telefono: editingCompany.telefono.trim(),
-                email: editingCompany.email.trim(),
-                indirizzo: editingCompany.indirizzo.trim(),
-                sito: editingCompany.sito.trim(),
-                descrizione: editingCompany.descrizione,
-                verified: Boolean(editingCompany.verified),
-                emergenze: Boolean(editingCompany.emergenze),
-                plan: editingCompany.plan,
-            };
-            await api.put(`/admin/aziende/${encodeURIComponent(editingCompany.id)}`, payload, {
-                headers: adminHeaders(),
-            });
-            toast.success("Profilo azienda aggiornato.");
-            setEditingCompany(null);
-            await loadAdminAziende(aziendeSearch, aziendeScope);
-        } catch (err) {
-            toast.error(formatApiError(err));
-            await handleUnauthorizedIfNeeded(err);
-        } finally {
-            setEditSaving(false);
-        }
-    };
-
-    const handleDeleteCompany = async (id) => {
-        setDeletingId(id);
-        try {
-            await api.delete(`/admin/aziende/${encodeURIComponent(id)}`, {
-                headers: adminHeaders(),
-            });
-            toast.success("Profilo azienda eliminato.");
-            setConfirmDeleteId(null);
-            await Promise.all([loadStatus(), loadAdminAziende(aziendeSearch, aziendeScope)]);
-        } catch (err) {
-            toast.error(formatApiError(err));
-            await handleUnauthorizedIfNeeded(err);
-        } finally {
-            setDeletingId(null);
-        }
-    };
-
     const previewKeys =
         preview?.preview && preview.preview.length > 0 ? Object.keys(preview.preview[0]) : [];
 
+    const aziendeTotalBadge = status?.counts?.aziende;
+    const mercatinoTotalBadge = status?.counts?.mercatino;
+
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 py-12 sm:py-16" data-testid="admin-import-page">
-            <div className="max-w-6xl mx-auto">
+            <div className="max-w-7xl mx-auto">
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
                     <div>
                         <Link
@@ -563,10 +453,10 @@ export default function AdminImport() {
                         </Link>
                         <h1 className="mt-2 font-display font-black text-2xl sm:text-3xl text-white flex items-center gap-2.5">
                             <Database className="h-7 w-7 text-brand" />
-                            Area Amministratore &amp; Importazione Neon
+                            Hub Amministratore &amp; Gestione Neon
                         </h1>
                         <p className="mt-1 text-sm text-slate-400">
-                            Area riservata per importazione dati su Neon PostgreSQL e gestione privata dei profili aziende importati.
+                            Gestisci aziende, modera prodotti del marketplace ed esegui importazioni CSV/JSON su Neon PostgreSQL.
                         </p>
                     </div>
                     {status?.authorized && (
@@ -602,7 +492,7 @@ export default function AdminImport() {
                         <AlertTriangle className="h-10 w-10 text-red-400 mx-auto mb-3" />
                         <h2 className="font-display font-bold text-lg text-white">Accesso negato</h2>
                         <p className="mt-2 text-sm text-slate-300">
-                            Quest'area e i profili aziende importati sono riservati esclusivamente all'account Amministratore.
+                            Quest'area e i controlli di gestione sono riservati esclusivamente all'account Amministratore.
                         </p>
                         <Link
                             to={dashboardPathFor(user?.role || "privato")}
@@ -665,19 +555,6 @@ export default function AdminImport() {
                         <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3" data-testid="admin-tabs">
                             <button
                                 type="button"
-                                data-testid="admin-tab-import"
-                                onClick={() => setActiveTab("import")}
-                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                                    activeTab === "import"
-                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
-                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
-                                }`}
-                            >
-                                <Upload className="h-4 w-4" />
-                                Importazione Dati Neon
-                            </button>
-                            <button
-                                type="button"
                                 data-testid="admin-tab-aziende"
                                 onClick={() => setActiveTab("aziende")}
                                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
@@ -687,9 +564,53 @@ export default function AdminImport() {
                                 }`}
                             >
                                 <Building2 className="h-4 w-4" />
-                                Profili Aziende Importati ({importedTotal})
+                                Aziende {aziendeTotalBadge !== undefined ? `(${aziendeTotalBadge})` : ""}
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="admin-tab-mercatino"
+                                onClick={() => setActiveTab("mercatino")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "mercatino"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <ShoppingBag className="h-4 w-4" />
+                                Prodotti Marketplace {mercatinoTotalBadge !== undefined ? `(${mercatinoTotalBadge})` : ""}
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="admin-tab-import"
+                                onClick={() => setActiveTab("import")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "import"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <Upload className="h-4 w-4" />
+                                Importazione CSV / JSON
                             </button>
                         </div>
+
+                        {activeTab === "aziende" && (
+                            <AdminAziendePanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCountsChanged={loadStatus}
+                            />
+                        )}
+
+                        {activeTab === "mercatino" && (
+                            <AdminMercatinoPanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCountsChanged={loadStatus}
+                            />
+                        )}
 
                         {activeTab === "import" && (
                             <>
@@ -926,7 +847,18 @@ export default function AdminImport() {
                                                 onClick={() => setActiveTab("aziende")}
                                                 className="rounded-xl border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20"
                                             >
-                                                Gestisci profili importati →
+                                                Gestisci aziende →
+                                            </Button>
+                                        )}
+                                        {lastResult.table === "mercatino" && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setActiveTab("mercatino")}
+                                                className="rounded-xl border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20"
+                                            >
+                                                Gestisci prodotti →
                                             </Button>
                                         )}
                                     </div>
@@ -975,359 +907,9 @@ export default function AdminImport() {
                                 )}
                             </>
                         )}
-
-                        {activeTab === "aziende" && (
-                            <div className="space-y-5" data-testid="admin-aziende-panel">
-                                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-5 sm:p-6">
-                                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                                        <div>
-                                            <h2 className="font-display font-bold text-lg text-white flex items-center gap-2">
-                                                <Building2 className="h-5 w-5 text-brand" />
-                                                Gestione Profili Aziende Importati
-                                            </h2>
-                                            <p className="text-xs text-slate-400 mt-0.5">
-                                                Questi profili sono nascosti dalle pagine pubbliche e consultabili esclusivamente dall'amministratore.
-                                            </p>
-                                        </div>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() => loadAdminAziende(aziendeSearch, aziendeScope)}
-                                            className="text-xs text-slate-300 hover:text-white gap-1.5"
-                                        >
-                                            <RefreshCw className={`h-3.5 w-3.5 ${aziendeLoading ? "animate-spin" : ""}`} /> Aggiorna elenco
-                                        </Button>
-                                    </div>
-
-                                    <form
-                                        onSubmit={(e) => {
-                                            e.preventDefault();
-                                            loadAdminAziende(aziendeSearch, aziendeScope);
-                                        }}
-                                        className="flex flex-col sm:flex-row gap-3"
-                                    >
-                                        <label className="flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-navy/80 border border-white/10">
-                                            <Search className="h-4 w-4 text-brand shrink-0" />
-                                            <Input
-                                                value={aziendeSearch}
-                                                onChange={(e) => setAziendeSearch(e.target.value)}
-                                                placeholder="Cerca per nome, email, P.IVA o indirizzo…"
-                                                data-testid="admin-aziende-search"
-                                                className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
-                                            />
-                                        </label>
-                                        <Select value={aziendeScope} onValueChange={setAziendeScope}>
-                                            <SelectTrigger data-testid="admin-aziende-scope" className="sm:w-56 bg-navy/80 border-white/10 text-white">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                                <SelectItem value="imported">Solo profili importati ({importedTotal})</SelectItem>
-                                                <SelectItem value="all">Tutte le aziende</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                        <Button type="submit" className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-5">
-                                            Cerca
-                                        </Button>
-                                    </form>
-                                </div>
-
-                                {aziendeLoading && aziendeList.length === 0 ? (
-                                    <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-8 text-center text-sm text-slate-400">
-                                        Caricamento profili aziendali in corso…
-                                    </div>
-                                ) : aziendeList.length === 0 ? (
-                                    <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="admin-aziende-empty">
-                                        <Building2 className="h-10 w-10 text-slate-500 mx-auto mb-3" />
-                                        <p className="font-display font-bold text-white">Nessun profilo importato trovato</p>
-                                        <p className="mt-1 text-xs text-slate-400">
-                                            Importa aziende dalla scheda "Importazione Dati Neon" per visualizzarle e gestirle qui.
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-3" data-testid="admin-aziende-list">
-                                        <p className="text-xs text-slate-400 px-1">
-                                            Mostrati {aziendeList.length} su {aziendeTotal} profili
-                                        </p>
-                                        {aziendeList.map((az) => (
-                                            <div
-                                                key={az.id}
-                                                data-testid={`admin-azienda-card-${az.id}`}
-                                                className="rounded-2xl border border-white/10 bg-navy-700/60 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                                            >
-                                                <div className="min-w-0 space-y-2">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <h3 className="font-display font-bold text-white text-base">{az.nome}</h3>
-                                                        {az.created_by_admin && (
-                                                            <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                                                                Importata (Privata Admin)
-                                                            </span>
-                                                        )}
-                                                        {az.verified && (
-                                                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
-                                                                <ShieldCheck className="h-3 w-3" /> Verificata
-                                                            </span>
-                                                        )}
-                                                        {az.plan === "pro" && (
-                                                            <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand uppercase">
-                                                                PRO
-                                                            </span>
-                                                        )}
-                                                        {az.emergenze && (
-                                                            <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white">
-                                                                <Siren className="h-3 w-3" /> Emergenze
-                                                            </span>
-                                                        )}
-                                                    </div>
-
-                                                    {az.descrizione && (
-                                                        <p className="text-xs text-slate-400 line-clamp-2">{az.descrizione}</p>
-                                                    )}
-
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        {(az.categorie || []).map((c) => (
-                                                            <span key={c} className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] text-slate-300">
-                                                                {c}
-                                                            </span>
-                                                        ))}
-                                                    </div>
-
-                                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-                                                        {(az.indirizzo || az.zone?.length > 0) && (
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <MapPin className="h-3.5 w-3.5 text-brand" />
-                                                                {az.indirizzo || az.zone.join(", ")}
-                                                            </span>
-                                                        )}
-                                                        {az.telefono && (
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <Phone className="h-3.5 w-3.5 text-brand" />
-                                                                {az.telefono}
-                                                            </span>
-                                                        )}
-                                                        {az.email && (
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <Mail className="h-3.5 w-3.5 text-brand" />
-                                                                {az.email}
-                                                            </span>
-                                                        )}
-                                                        {az.piva && <span>P.IVA: {az.piva}</span>}
-                                                        <span className="text-slate-500 font-mono">ID: {az.id}</span>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        onClick={() => openEditModal(az)}
-                                                        data-testid={`admin-azienda-edit-${az.id}`}
-                                                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 gap-1.5"
-                                                    >
-                                                        <Pencil className="h-3.5 w-3.5 text-brand" /> Modifica
-                                                    </Button>
-                                                    {confirmDeleteId === az.id ? (
-                                                        <div className="flex items-center gap-1.5">
-                                                            <Button
-                                                                type="button"
-                                                                size="sm"
-                                                                disabled={deletingId === az.id}
-                                                                onClick={() => handleDeleteCompany(az.id)}
-                                                                data-testid={`admin-azienda-confirm-delete-${az.id}`}
-                                                                className="rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs"
-                                                            >
-                                                                {deletingId === az.id ? "Elimino…" : "Conferma"}
-                                                            </Button>
-                                                            <Button
-                                                                type="button"
-                                                                size="sm"
-                                                                variant="ghost"
-                                                                onClick={() => setConfirmDeleteId(null)}
-                                                                className="rounded-xl text-slate-400 hover:text-white text-xs"
-                                                            >
-                                                                Annulla
-                                                            </Button>
-                                                        </div>
-                                                    ) : (
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            onClick={() => setConfirmDeleteId(az.id)}
-                                                            data-testid={`admin-azienda-delete-${az.id}`}
-                                                            className="rounded-xl text-red-400 hover:text-red-300 hover:bg-red-500/10 gap-1.5"
-                                                        >
-                                                            <Trash2 className="h-3.5 w-3.5" /> Elimina
-                                                        </Button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
                     </div>
                 )}
             </div>
-
-            {editingCompany && (
-                <div
-                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-                    data-testid="admin-azienda-edit-modal"
-                >
-                    <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-navy-800 p-6 sm:p-7 shadow-2xl">
-                        <div className="flex items-center justify-between gap-3 mb-5">
-                            <h2 className="font-display font-bold text-xl text-white">Modifica Profilo Azienda</h2>
-                            <button
-                                type="button"
-                                onClick={() => setEditingCompany(null)}
-                                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"
-                                aria-label="Chiudi"
-                            >
-                                <X className="h-5 w-5" />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleSaveEdit} className="space-y-4">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Nome azienda *</Label>
-                                    <Input
-                                        required
-                                        value={editingCompany.nome}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, nome: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Partita IVA</Label>
-                                    <Input
-                                        value={editingCompany.piva}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, piva: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Categorie (separate da virgola)</Label>
-                                    <Input
-                                        value={editingCompany.categorieText}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, categorieText: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Zone (separate da virgola)</Label>
-                                    <Input
-                                        value={editingCompany.zoneText}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, zoneText: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Telefono</Label>
-                                    <Input
-                                        value={editingCompany.telefono}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, telefono: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Email</Label>
-                                    <Input
-                                        type="email"
-                                        value={editingCompany.email}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, email: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Indirizzo</Label>
-                                    <Input
-                                        value={editingCompany.indirizzo}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, indirizzo: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Sito web</Label>
-                                    <Input
-                                        value={editingCompany.sito}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, sito: e.target.value }))}
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-slate-300">Descrizione</Label>
-                                <Textarea
-                                    rows={3}
-                                    value={editingCompany.descrizione}
-                                    onChange={(e) => setEditingCompany((p) => ({ ...p, descrizione: e.target.value }))}
-                                    className="bg-navy/80 border-white/10 text-white"
-                                />
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-5 pt-1">
-                                <label className="inline-flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={editingCompany.verified}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, verified: e.target.checked }))}
-                                        className="h-4 w-4 accent-[#FF5A1F]"
-                                    />
-                                    Verificata
-                                </label>
-                                <label className="inline-flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={editingCompany.emergenze}
-                                        onChange={(e) => setEditingCompany((p) => ({ ...p, emergenze: e.target.checked }))}
-                                        className="h-4 w-4 accent-[#FF5A1F]"
-                                    />
-                                    Emergenze 24/7
-                                </label>
-                                <div className="flex items-center gap-2">
-                                    <Label className="text-slate-300 text-xs">Piano:</Label>
-                                    <Select
-                                        value={editingCompany.plan}
-                                        onValueChange={(v) => setEditingCompany((p) => ({ ...p, plan: v }))}
-                                    >
-                                        <SelectTrigger className="w-28 h-8 bg-navy/80 border-white/10 text-white text-xs">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                            <SelectItem value="free">Free</SelectItem>
-                                            <SelectItem value="pro">PRO</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                            </div>
-
-                            <div className="flex justify-end gap-3 pt-3">
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={() => setEditingCompany(null)}
-                                    className="rounded-xl text-slate-300 hover:text-white"
-                                >
-                                    Annulla
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    disabled={editSaving}
-                                    data-testid="admin-azienda-save-button"
-                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6"
-                                >
-                                    {editSaving ? "Salvataggio…" : "Salva modifiche"}
-                                </Button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

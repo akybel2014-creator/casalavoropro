@@ -97,14 +97,22 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS profili (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'privato',
     telefono TEXT DEFAULT '',
     avatar_url TEXT,
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS email TEXT`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'privato'`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT ''`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS aziende (
     id TEXT PRIMARY KEY,
     owner_id TEXT,
@@ -143,12 +151,50 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     location JSONB,
     rating NUMERIC(3,2) NOT NULL DEFAULT 0,
     recensioni_count INTEGER NOT NULL DEFAULT 0,
+    suspended BOOLEAN NOT NULL DEFAULT FALSE,
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS nome TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS owner_id TEXT`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS categorie TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS zone TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS piva TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS tipo_telefono TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS email TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS sito TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS whatsapp TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS logo_url TEXT`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS docs JSONB NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS docs_uploaded_at TIMESTAMPTZ`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verificata BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_claimed BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'verificata'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS piano TEXT NOT NULL DEFAULT 'free'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS founder50 BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS trial_used BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_weekend BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_notturno BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_telefono TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS location JSONB`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS recensioni_count INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_created_at ON aziende (created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_aziende_categorie ON aziende USING GIN (categorie)`,
-  `CREATE INDEX IF NOT EXISTS idx_aziende_zone ON aziende USING GIN (zone)`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_owner_id ON aziende (owner_id)`,
   `CREATE TABLE IF NOT EXISTS mercatino (
     id TEXT PRIMARY KEY,
@@ -167,13 +213,13 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     disponibile BOOLEAN NOT NULL DEFAULT TRUE,
     attivo BOOLEAN NOT NULL DEFAULT TRUE,
     venduto BOOLEAN NOT NULL DEFAULT FALSE,
-    azienda_id TEXT DEFAULT '',
+    azienda_id TEXT,
     azienda_nome TEXT DEFAULT '',
     azienda_verified BOOLEAN NOT NULL DEFAULT FALSE,
     azienda_telefono TEXT DEFAULT '',
     contatto_telefono TEXT DEFAULT '',
     venditore_privato BOOLEAN NOT NULL DEFAULT FALSE,
-    owner_id TEXT DEFAULT '',
+    owner_id TEXT,
     immagine_url TEXT,
     foto JSONB NOT NULL DEFAULT '[]'::jsonb,
     rating NUMERIC(3,2) NOT NULL DEFAULT 0,
@@ -181,6 +227,34 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'noleggio'`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS categoria TEXT NOT NULL DEFAULT 'Altro'`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS sottocategoria TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS comune TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS zona TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS prezzo NUMERIC(12,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita TEXT NOT NULL DEFAULT 'giorno'`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno'`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS stato TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2)`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS disponibile BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS venduto BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_id TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_nome TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_telefono TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS contatto_telefono TEXT DEFAULT ''`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS venditore_privato BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS owner_id TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS immagine_url TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS recensioni INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_tipo_created ON mercatino (tipo, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_disponibile ON mercatino (disponibile, attivo, venduto)`,
   `CREATE TABLE IF NOT EXISTS statistiche_sito (
@@ -239,6 +313,40 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
+  `DO $$
+   DECLARE r RECORD;
+   BEGIN
+     -- Rende nullable eventuali colonne opzionali/legacy che non devono bloccare gli insert
+     BEGIN ALTER TABLE mercatino ALTER COLUMN azienda_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+     BEGIN ALTER TABLE mercatino ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+     BEGIN ALTER TABLE offerte_lavoro ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+     -- Rimuove eventuali FK legacy verso auth.users di Supabase su profili/aziende
+     FOR r IN
+       SELECT tc.table_name, tc.constraint_name
+       FROM information_schema.table_constraints tc
+       JOIN information_schema.constraint_column_usage ccu
+         ON tc.constraint_name = ccu.constraint_name
+        AND tc.constraint_schema = ccu.constraint_schema
+       WHERE tc.constraint_type = 'FOREIGN KEY'
+         AND tc.table_schema = 'public'
+         AND tc.table_name IN ('profili', 'aziende', 'mercatino')
+         AND ccu.table_schema = 'auth'
+     LOOP
+       EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT IF EXISTS %I', r.table_name, r.constraint_name);
+     END LOOP;
+     -- Rende nullable colonne extra legacy prive di default che bloccherebbero registrazioni/insert
+     FOR r IN
+       SELECT table_name, column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name IN ('profili', 'aziende', 'mercatino')
+         AND is_nullable = 'NO'
+         AND column_default IS NULL
+         AND column_name NOT IN ('id', 'email', 'password_hash', 'name', 'nome', 'titolo', 'prezzo')
+     LOOP
+       EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
+     END LOOP;
+   END $$`,
 ];
 
 export function sanitizePgError(error: any, _fallback?: string): string {
@@ -293,8 +401,11 @@ export function mapProfiloRow(r: any) {
   };
 }
 
+export const REGISTERED_AZIENDA_SQL =
+  "(COALESCE(created_by_admin, FALSE) = FALSE AND ((owner_id IS NOT NULL AND NULLIF(BTRIM(owner_id::text), '') IS NOT NULL) OR COALESCE(is_claimed, FALSE) = TRUE))";
+
 export const PUBLIC_AZIENDA_SQL =
-  "(COALESCE(created_by_admin, FALSE) = FALSE AND ((owner_id IS NOT NULL AND owner_id <> '') OR COALESCE(is_claimed, FALSE) = TRUE))";
+  `(${REGISTERED_AZIENDA_SQL} AND COALESCE(suspended, FALSE) = FALSE)`;
 
 export function isImportedOrUnclaimedRow(r: any): boolean {
   if (!r) return true;
@@ -352,6 +463,7 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     rating: Number(r.rating) || 0,
     recensioni: Number(r.recensioni_count ?? r.recensioni ?? 0),
     recensioni_count: Number(r.recensioni_count ?? r.recensioni ?? 0),
+    suspended: Boolean(r.suspended),
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
   if (!dropOwner) {
@@ -394,12 +506,265 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
   };
   if (!dropOwner) {
     out.owner_id = r.owner_id || "";
+    out.created_by_admin = Boolean(r.created_by_admin);
   }
   return out;
 }
 
+export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(val: unknown): boolean {
+  return UUID_REGEX.test(String(val ?? "").trim());
+}
+
+export function deterministicUuidFromString(input: string): string {
+  const hash = crypto.createHash("sha256").update(String(input)).digest();
+  const bytes = Buffer.from(hash.subarray(0, 16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function newUuidOrHex(): string {
-  return crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(12).toString("hex");
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.randomBytes(16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function normalizeNullableId(val: unknown): string | null {
+  const s = String(val ?? "").trim();
+  return s === "" ? null : s;
+}
+
+export type NeonColumnMeta = {
+  data_type: string;
+  udt_name: string;
+  is_nullable: boolean;
+};
+
+export type NeonSchemaMeta = Record<string, Record<string, NeonColumnMeta>>;
+
+export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
+  profili: ["id", "email", "password_hash", "name", "role", "telefono", "avatar_url", "suspended", "created_at"],
+  aziende: [
+    "id",
+    "owner_id",
+    "nome",
+    "categorie",
+    "zone",
+    "piva",
+    "descrizione",
+    "telefono",
+    "email",
+    "logo_url",
+    "foto",
+    "verified",
+    "verificata",
+    "is_claimed",
+    "is_verified",
+    "is_premium",
+    "verification_status",
+    "verified_at",
+    "plan",
+    "piano",
+    "subscription_status",
+    "suspended",
+    "created_by_admin",
+    "created_at",
+  ],
+  mercatino: [
+    "id",
+    "tipo",
+    "titolo",
+    "descrizione",
+    "categoria",
+    "comune",
+    "zona",
+    "prezzo",
+    "unita",
+    "unita_misura",
+    "disponibile",
+    "attivo",
+    "venduto",
+    "azienda_id",
+    "owner_id",
+    "foto",
+    "created_by_admin",
+    "created_at",
+  ],
+  statistiche_sito: ["id", "count", "metadata", "updated_at"],
+  recensioni: ["id", "richiesta_id", "azienda_id", "client_id", "client_name", "voto", "commento", "created_at"],
+  offerte_lavoro: ["id", "titolo", "azienda_id", "owner_id", "attivo", "created_at"],
+  preferiti: ["user_id", "azienda_id"],
+  preferiti_annunci: ["user_id", "annuncio_id"],
+  password_reset_tokens: ["token", "email", "used", "expires_at"],
+};
+
+export function buildSchemaMetaFromInfoRows(rows: any[]): NeonSchemaMeta {
+  const meta: NeonSchemaMeta = {};
+  for (const r of rows || []) {
+    const tbl = String(r.table_name || "").toLowerCase();
+    const col = String(r.column_name || "").toLowerCase();
+    if (!tbl || !col) continue;
+    if (!meta[tbl]) meta[tbl] = {};
+    meta[tbl][col] = {
+      data_type: String(r.data_type || "").toLowerCase(),
+      udt_name: String(r.udt_name || "").toLowerCase(),
+      is_nullable: String(r.is_nullable || "YES").toUpperCase() !== "NO",
+    };
+  }
+  return meta;
+}
+
+export function hasAllRequiredSchemaColumns(meta: NeonSchemaMeta): boolean {
+  for (const [tbl, cols] of Object.entries(REQUIRED_SCHEMA_COLUMNS)) {
+    const tableCols = meta[tbl];
+    if (!tableCols) return false;
+    for (const c of cols) {
+      if (!tableCols[c]) return false;
+    }
+  }
+  return true;
+}
+
+export function isUuidColumn(meta: NeonSchemaMeta | null | undefined, table: string, col: string): boolean {
+  const info = meta?.[table]?.[col];
+  if (!info) return false;
+  return info.udt_name === "uuid" || info.data_type === "uuid";
+}
+
+export function isJsonColumn(meta: NeonSchemaMeta | null | undefined, table: string, col: string): boolean {
+  const info = meta?.[table]?.[col];
+  if (!info) return false;
+  return info.udt_name === "jsonb" || info.udt_name === "json" || info.data_type === "jsonb" || info.data_type === "json";
+}
+
+export function adaptIdForColumn(
+  meta: NeonSchemaMeta | null | undefined,
+  table: string,
+  col: string,
+  rawVal: unknown,
+  opts: { allowNull?: boolean; generateIfEmpty?: boolean } = {}
+): string | null {
+  const allowNull = opts.allowNull ?? true;
+  const generateIfEmpty = opts.generateIfEmpty ?? false;
+  const trimmed = String(rawVal ?? "").trim();
+
+  if (!trimmed) {
+    if (generateIfEmpty) return newUuidOrHex();
+    return allowNull ? null : "";
+  }
+
+  if (isUuidColumn(meta, table, col)) {
+    return isValidUuid(trimmed) ? trimmed.toLowerCase() : deterministicUuidFromString(trimmed);
+  }
+  return trimmed;
+}
+
+export function adaptArrayForColumn(
+  meta: NeonSchemaMeta | null | undefined,
+  table: string,
+  col: string,
+  items: string[]
+): { cast: "::text[]" | "::jsonb" | "::text"; value: any } {
+  const info = meta?.[table]?.[col];
+  if (info && (info.udt_name === "jsonb" || info.udt_name === "json" || info.data_type === "jsonb")) {
+    return { cast: "::jsonb", value: JSON.stringify(items) };
+  }
+  if (info && info.data_type !== "ARRAY" && !info.udt_name.startsWith("_")) {
+    return { cast: "::text", value: JSON.stringify(items) };
+  }
+  return { cast: "::text[]", value: items };
+}
+
+const HOME_CATEGORY_CARD_LIST = [
+  "Idraulica",
+  "Termoidraulica",
+  "Elettricità",
+  "Edilizia",
+  "Imbiancatura",
+  "Giardinaggio",
+  "Consulenti Luce e Gas",
+  "Altri Servizi",
+] as const;
+
+const normCatName = (s: string) =>
+  String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+
+const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
+  idraulica: "Idraulica",
+  idraulico: "Idraulica",
+  "riparazione elettrodomestici": "Idraulica",
+  termoidraulica: "Termoidraulica",
+  "installazione condizionatori": "Termoidraulica",
+  elettricita: "Elettricità",
+  elettricista: "Elettricità",
+  edilizia: "Edilizia",
+  ristrutturazioni: "Edilizia",
+  "ristrutturazione casa": "Edilizia",
+  geometra: "Edilizia",
+  imbiancatura: "Imbiancatura",
+  imbianchino: "Imbiancatura",
+  giardinaggio: "Giardinaggio",
+  giardiniere: "Giardinaggio",
+  "consulenti luce e gas": "Consulenti Luce e Gas",
+  broker: "Consulenti Luce e Gas",
+  "altri servizi": "Altri Servizi",
+  pulizia: "Altri Servizi",
+  "pulizie a fondo": "Altri Servizi",
+  trasporti: "Altri Servizi",
+  "svuota cantine": "Altri Servizi",
+  zanzariere: "Altri Servizi",
+  ncc: "Altri Servizi",
+  "noleggio con conducente": "Altri Servizi",
+  catering: "Altri Servizi",
+  assicurazione: "Altri Servizi",
+  "investigatore privato": "Altri Servizi",
+};
+
+export function aggregateCategoryCounts(rows: Array<{ categorie?: unknown }>) {
+  const counts: Record<string, number> = {};
+  const cardCounts: Record<string, number> = {};
+  for (const c of HOME_CATEGORY_CARD_LIST) {
+    cardCounts[c] = 0;
+  }
+
+  for (const row of rows) {
+    const cats = normalizeTextArray(row.categorie);
+    const effectiveCats = cats.length > 0 ? cats : ["Altri Servizi"];
+    const seenRaw = new Set<string>();
+    const seenCards = new Set<string>();
+
+    for (const rawCat of effectiveCats) {
+      const trimmed = rawCat.trim();
+      if (!trimmed) continue;
+      if (!seenRaw.has(trimmed)) {
+        seenRaw.add(trimmed);
+        counts[trimmed] = (counts[trimmed] || 0) + 1;
+      }
+      const mappedCard = HOME_CATEGORY_SYNONYM_MAP[normCatName(trimmed)] || "Altri Servizi";
+      if (!seenCards.has(mappedCard)) {
+        seenCards.add(mappedCard);
+        cardCounts[mappedCard] = (cardCounts[mappedCard] || 0) + 1;
+      }
+    }
+  }
+
+  return {
+    counts,
+    card_counts: cardCounts,
+    totale: rows.length,
+  };
 }
 
 export function normalizeBoolean(val: unknown, fallback = false): boolean {
@@ -704,7 +1069,7 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
 
     return {
       id,
-      owner_id: raw.owner_id ? String(raw.owner_id).trim() : null,
+      owner_id: normalizeNullableId(raw.owner_id),
       nome,
       categorie: normalizeTextArray(raw.categorie ?? raw.categoria),
       zone: normalizeTextArray(raw.zone ?? raw.zona),
@@ -771,13 +1136,13 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       disponibile,
       attivo: normalizeBoolean(raw.attivo ?? raw.disponibile, disponibile),
       venduto,
-      azienda_id: String(raw.azienda_id || "").trim(),
+      azienda_id: normalizeNullableId(raw.azienda_id),
       azienda_nome: String(raw.azienda_nome || "").trim(),
       azienda_verified: normalizeBoolean(raw.azienda_verified, false),
       azienda_telefono: String(raw.azienda_telefono || raw.contatto_telefono || raw.telefono || "").trim(),
       contatto_telefono: String(raw.contatto_telefono || raw.azienda_telefono || raw.telefono || "").trim(),
       venditore_privato: normalizeBoolean(raw.venditore_privato, false),
-      owner_id: String(raw.owner_id || "").trim(),
+      owner_id: normalizeNullableId(raw.owner_id),
       immagine_url: raw.immagine_url ? String(raw.immagine_url).trim() : null,
       foto: normalizeJsonb(raw.foto, [], "foto"),
       rating: normalizeNumber(raw.rating, 0) ?? 0,
@@ -831,9 +1196,9 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     if (!aziendaId) throw new Error("Ogni recensione deve indicare 'azienda_id'.");
     return {
       id,
-      richiesta_id: raw.richiesta_id ? String(raw.richiesta_id).trim() : null,
+      richiesta_id: normalizeNullableId(raw.richiesta_id),
       azienda_id: aziendaId,
-      client_id: raw.client_id ? String(raw.client_id).trim() : null,
+      client_id: normalizeNullableId(raw.client_id),
       client_name: String(raw.client_name || raw.autore || "Cliente").trim(),
       voto: Math.min(5, Math.max(1, Math.round(normalizeNumber(raw.voto, 5) ?? 5))),
       commento: String(raw.commento || "").trim(),
@@ -861,7 +1226,7 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     azienda_id: aziendaId,
     azienda_nome: String(raw.azienda_nome || "").trim(),
     azienda_verified: normalizeBoolean(raw.azienda_verified, false),
-    owner_id: String(raw.owner_id || "").trim(),
+    owner_id: normalizeNullableId(raw.owner_id),
     created_at: raw.created_at ? String(raw.created_at).trim() : now,
   };
 }
@@ -869,9 +1234,14 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
 export function buildImportStatement(
   table: AllowedImportTable,
   row: Record<string, any>,
-  mode: "upsert" | "skip" = "upsert"
+  mode: "upsert" | "skip" = "upsert",
+  schemaMeta?: NeonSchemaMeta | null
 ): { text: string; params: any[] } {
   if (table === "aziende") {
+    const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", row.categorie || []);
+    const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", row.zone || []);
+    const azIdVal = adaptIdForColumn(schemaMeta, "aziende", "id", row.id, { allowNull: false, generateIfEmpty: true });
+    const azOwnerVal = adaptIdForColumn(schemaMeta, "aziende", "owner_id", row.owner_id, { allowNull: true });
     const conflictSql =
       mode === "upsert"
         ? `ON CONFLICT (id) DO UPDATE SET
@@ -917,7 +1287,7 @@ export function buildImportStatement(
          emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
          location, rating, recensioni_count, created_by_admin, created_at
        ) VALUES (
-         $1, $2, $3, $4::text[], $5::text[], $6, $7, $8, $9,
+         $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
          $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb,
          $17, $18, $19, $20, $21, $22,
          $23, $24, $25, $26, $27,
@@ -925,11 +1295,11 @@ export function buildImportStatement(
          $32::jsonb, $33, $34, $35, $36::timestamptz
        ) ${conflictSql}`,
       params: [
-        row.id,
-        row.owner_id,
+        azIdVal,
+        azOwnerVal,
         row.nome,
-        row.categorie,
-        row.zone,
+        catParam.value,
+        zoneParam.value,
         row.piva,
         row.descrizione,
         row.telefono,
@@ -966,6 +1336,9 @@ export function buildImportStatement(
   }
 
   if (table === "mercatino") {
+    const mercIdVal = adaptIdForColumn(schemaMeta, "mercatino", "id", row.id, { allowNull: false, generateIfEmpty: true });
+    const mercAzIdVal = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", row.azienda_id, { allowNull: true });
+    const mercOwnerVal = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", row.owner_id, { allowNull: true });
     const conflictSql =
       mode === "upsert"
         ? `ON CONFLICT (id) DO UPDATE SET
@@ -1012,7 +1385,7 @@ export function buildImportStatement(
          $28, $29::timestamptz
        ) ${conflictSql}`,
       params: [
-        row.id,
+        mercIdVal,
         row.tipo,
         row.titolo,
         row.descrizione,
@@ -1028,13 +1401,13 @@ export function buildImportStatement(
         row.disponibile,
         row.attivo,
         row.venduto,
-        row.azienda_id,
+        mercAzIdVal,
         row.azienda_nome,
         row.azienda_verified,
         row.azienda_telefono,
         row.contatto_telefono,
         row.venditore_privato,
-        row.owner_id,
+        mercOwnerVal,
         row.immagine_url,
         JSON.stringify(row.foto),
         row.rating,
@@ -1046,6 +1419,7 @@ export function buildImportStatement(
   }
 
   if (table === "profili") {
+    const profIdVal = adaptIdForColumn(schemaMeta, "profili", "id", row.id, { allowNull: false, generateIfEmpty: true });
     const conflictSql =
       mode === "upsert"
         ? `ON CONFLICT (id) DO UPDATE SET
@@ -1062,7 +1436,7 @@ export function buildImportStatement(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
        ${conflictSql}`,
       params: [
-        row.id,
+        profIdVal,
         row.email,
         row.password_hash,
         row.name,
@@ -1093,6 +1467,10 @@ export function buildImportStatement(
   }
 
   if (table === "recensioni") {
+    const recIdVal = adaptIdForColumn(schemaMeta, "recensioni", "id", row.id, { allowNull: false, generateIfEmpty: true });
+    const recRichVal = adaptIdForColumn(schemaMeta, "recensioni", "richiesta_id", row.richiesta_id, { allowNull: true });
+    const recAzVal = adaptIdForColumn(schemaMeta, "recensioni", "azienda_id", row.azienda_id, { allowNull: false });
+    const recClientVal = adaptIdForColumn(schemaMeta, "recensioni", "client_id", row.client_id, { allowNull: true });
     const conflictSql =
       mode === "upsert"
         ? `ON CONFLICT (id) DO UPDATE SET
@@ -1106,10 +1484,10 @@ export function buildImportStatement(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
        ${conflictSql}`,
       params: [
-        row.id,
-        row.richiesta_id,
-        row.azienda_id,
-        row.client_id,
+        recIdVal,
+        recRichVal,
+        recAzVal,
+        recClientVal,
         row.client_name,
         row.voto,
         row.commento,
@@ -1118,6 +1496,9 @@ export function buildImportStatement(
     };
   }
 
+  const jobIdVal = adaptIdForColumn(schemaMeta, "offerte_lavoro", "id", row.id, { allowNull: false, generateIfEmpty: true });
+  const jobAzVal = adaptIdForColumn(schemaMeta, "offerte_lavoro", "azienda_id", row.azienda_id, { allowNull: false });
+  const jobOwnerVal = adaptIdForColumn(schemaMeta, "offerte_lavoro", "owner_id", row.owner_id, { allowNull: true });
   const conflictSql =
     mode === "upsert"
       ? `ON CONFLICT (id) DO UPDATE SET
@@ -1143,7 +1524,7 @@ export function buildImportStatement(
        $11, $12, $13, $14, $15::timestamptz
      ) ${conflictSql}`,
     params: [
-      row.id,
+      jobIdVal,
       row.titolo,
       row.descrizione,
       row.zona,
@@ -1153,10 +1534,10 @@ export function buildImportStatement(
       row.contatto_telefono,
       row.in_evidenza,
       row.attivo,
-      row.azienda_id,
+      jobAzVal,
       row.azienda_nome,
       row.azienda_verified,
-      row.owner_id,
+      jobOwnerVal,
       row.created_at,
     ],
   };

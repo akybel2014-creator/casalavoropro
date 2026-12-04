@@ -1176,15 +1176,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ avatars: [], verified_count: 0, total_count: 0, avg_rating: 4.8, total_recensioni: 0 });
       }
-      const publicAziendaAlias = PUBLIC_AZIENDA_SQL.replace(
-        /\b(created_by_admin|owner_id|is_claimed|suspended)\b/g,
-        "a.$1"
-      );
       const [avatarsRes, aggRes, revRes] = await Promise.all([
         edgeQuery(
           `SELECT id, nome, logo_url, foto, verified, verificata, is_verified
            FROM aziende
-           WHERE ${PUBLIC_AZIENDA_SQL}
+           WHERE COALESCE(suspended, FALSE) = FALSE
            ORDER BY (logo_url IS NOT NULL AND BTRIM(logo_url) <> '') DESC,
                     COALESCE(is_verified, verificata, verified, false) DESC,
                     created_at DESC
@@ -1197,7 +1193,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              COALESCE(ROUND(AVG(NULLIF(rating, 0))::numeric, 1), 0)::float AS avg_rating,
              COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
            FROM aziende
-           WHERE ${PUBLIC_AZIENDA_SQL}`
+           WHERE COALESCE(suspended, FALSE) = FALSE`
         ),
         edgeQuery(
           `SELECT
@@ -1205,7 +1201,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              COALESCE(ROUND(AVG(NULLIF(r.voto, 0))::numeric, 1), 0)::float AS rev_avg
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
-           WHERE ${publicAziendaAlias}`
+           WHERE COALESCE(a.suspended, FALSE) = FALSE`
         ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
       ]);
       const agg = aggRes.rows[0] || {};
@@ -1504,7 +1500,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes(aggregateCategoryCounts([]));
       }
       const { rows } = await edgeQuery(
-        `SELECT id, categorie FROM aziende WHERE ${PUBLIC_AZIENDA_SQL}`
+        `SELECT id, categorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`
       );
       return jsonRes(aggregateCategoryCounts(rows));
     }

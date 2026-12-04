@@ -104,8 +104,8 @@ export default function CategoryGrid() {
                 });
             }
             setCounts(lookup);
-        } catch {
-            /* silenzioso */
+        } catch (err) {
+            console.error("Errore caricamento conteggi categorie:", err);
         }
     }, []);
 

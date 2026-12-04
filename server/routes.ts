@@ -170,15 +170,11 @@ apiRouter.get("/", (_req, res) => {
 apiRouter.get("/stats/hero", async (_req, res) => {
   if (isNeonConfigured()) {
     try {
-      const publicAziendaAlias = PUBLIC_AZIENDA_SQL.replace(
-        /\b(created_by_admin|owner_id|is_claimed|suspended)\b/g,
-        "a.$1"
-      );
       const [avatarsRes, aggRes, revRes] = await Promise.all([
         neonQuery(
           `SELECT id, owner_id, nome, logo_url, foto, verified, verificata, is_claimed, is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
            FROM aziende
-           WHERE ${PUBLIC_AZIENDA_SQL}
+           WHERE COALESCE(suspended, FALSE) = FALSE
            ORDER BY (logo_url IS NOT NULL AND BTRIM(logo_url) <> '') DESC,
                     COALESCE(is_verified, verificata, verified, false) DESC,
                     created_at DESC
@@ -191,7 +187,7 @@ apiRouter.get("/stats/hero", async (_req, res) => {
              COALESCE(ROUND(AVG(NULLIF(rating, 0))::numeric, 1), 0)::float AS avg_rating,
              COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
            FROM aziende
-           WHERE ${PUBLIC_AZIENDA_SQL}`
+           WHERE COALESCE(suspended, FALSE) = FALSE`
         ),
         neonQuery(
           `SELECT
@@ -199,7 +195,7 @@ apiRouter.get("/stats/hero", async (_req, res) => {
              COALESCE(ROUND(AVG(NULLIF(r.voto, 0))::numeric, 1), 0)::float AS rev_avg
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
-           WHERE ${publicAziendaAlias}`
+           WHERE COALESCE(a.suspended, FALSE) = FALSE`
         ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
       ]);
       const agg = aggRes.rows[0] || {};
@@ -224,7 +220,7 @@ apiRouter.get("/stats/hero", async (_req, res) => {
     }
   }
 
-  const publicAziende = db.aziende.filter(isPublicAziendaDoc);
+  const publicAziende = db.aziende.filter((a) => !a.suspended);
   const verif = publicAziende.filter((a) => a.verified !== false);
   const withLogo = [...publicAziende].sort((a, b) => Number(Boolean(b.logo)) - Number(Boolean(a.logo)));
   const rated = publicAziende.filter((a) => (a.rating || 0) > 0);
@@ -693,7 +689,7 @@ function cryptoRandomToken(): string {
 apiRouter.get("/aziende/categorie-count", async (_req, res) => {
   if (isNeonConfigured()) {
     try {
-      const { rows } = await neonQuery(`SELECT id, categorie FROM aziende WHERE ${PUBLIC_AZIENDA_SQL}`);
+      const { rows } = await neonQuery(`SELECT id, categorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`);
       res.json(aggregateCategoryCounts(rows));
       return;
     } catch (err: any) {
@@ -702,8 +698,8 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
     }
   }
 
-  const publicAziende = db.aziende.filter(isPublicAziendaDoc);
-  res.json(aggregateCategoryCounts(publicAziende));
+  const activeAziende = db.aziende.filter((a) => !a.suspended);
+  res.json(aggregateCategoryCounts(activeAziende));
 });
 
 apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {

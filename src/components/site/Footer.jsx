@@ -52,6 +52,7 @@ export default function Footer() {
                         <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
                             <li><Link className="hover:text-brand transition-colors" to="/#come-funziona">Come funziona</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/#categorie">Categorie</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to="/aziende">Aziende</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/noleggio">Noleggio Attrezzi</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/mercatino">Marketplace</Link></li>
                             <li><Link className="hover:text-brand transition-colors" to="/prezzi">Prezzi</Link></li>

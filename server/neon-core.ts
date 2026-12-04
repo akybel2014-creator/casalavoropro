@@ -45,7 +45,7 @@ export function normalizeNeonConnectionString(rawConn: string, stripChannelBindi
 }
 
 export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
-  Idraulica: ["Idraulica", "Idraulico"],
+  Idraulica: ["Idraulica", "Idraulico", "Riparazione Elettrodomestici"],
   Idraulico: ["Idraulico", "Idraulica"],
   Termoidraulica: ["Termoidraulica", "Installazione Condizionatori"],
   "Elettricità": ["Elettricità", "Elettricista"],
@@ -55,6 +55,19 @@ export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
   Giardinaggio: ["Giardinaggio", "Giardiniere"],
   Giardiniere: ["Giardiniere", "Giardinaggio"],
   "Consulenti Luce e Gas": ["Consulenti Luce e Gas", "Broker"],
+  "Altri Servizi": [
+    "Altri Servizi",
+    "Pulizia",
+    "Pulizie a Fondo",
+    "Trasporti",
+    "Svuota Cantine",
+    "Zanzariere",
+    "NCC",
+    "Noleggio con Conducente",
+    "Catering",
+    "Assicurazione",
+    "Investigatore Privato",
+  ],
 };
 
 export const TIPI_CONTRATTO_CORE = [

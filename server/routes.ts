@@ -36,7 +36,6 @@ import {
 import { analyzeBollettaFiles, analyzeMacchinarioImage } from "./gemini.ts";
 import {
   ALLOWED_IMPORT_TABLES,
-  PUBLIC_AZIENDA_SQL,
   REGISTERED_AZIENDA_SQL,
   adaptArrayForColumn,
   adaptIdForColumn,
@@ -45,7 +44,6 @@ import {
   getNeonSchemaMeta,
   importRowsIntoNeon,
   isAllowedImportTable,
-  isImportedOrUnclaimedRow,
   isJsonColumn,
   isNeonConfigured,
   mapAziendaRow,
@@ -985,14 +983,14 @@ apiRouter.get("/aziende", async (req, res) => {
   const lat = req.query.lat !== undefined && req.query.lat !== "" ? Number(req.query.lat) : null;
   const lng = req.query.lng !== undefined && req.query.lng !== "" ? Number(req.query.lng) : null;
   const radiusKm = req.query.radius_km ? Number(req.query.radius_km) : 25;
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
   const offset = Math.max(0, Number(req.query.offset || 0));
   const paginated = req.query.paginated === "1" || req.query.paginated === "true";
 
   if (isNeonConfigured()) {
     try {
-      const schemaMeta = await getNeonSchemaMeta();
-      const conditions: string[] = [PUBLIC_AZIENDA_SQL];
+      const schemaMeta = categoria ? await getNeonSchemaMeta() : null;
+      const conditions: string[] = ["COALESCE(suspended, FALSE) = FALSE"];
       const params: any[] = [];
       let pIdx = 1;
 
@@ -1082,7 +1080,7 @@ apiRouter.get("/aziende", async (req, res) => {
   const zonaLow = zona.toLowerCase();
   const qLow = q.toLowerCase();
   const list = db.aziende.filter((a) => {
-    if (!isPublicAziendaDoc(a)) return false;
+    if (a.suspended) return false;
     if (categoria) {
       const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
       if (!a.categorie.some((c) => cats.includes(c))) return false;
@@ -1131,7 +1129,7 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [req.params.azienda_id]);
-      if (!rows[0] || (isImportedOrUnclaimedRow(rows[0]) && !adminAccess)) {
+      if (!rows[0] || (Boolean(rows[0].suspended) && !adminAccess)) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
       }
@@ -1143,7 +1141,7 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
     }
   }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
-  if (!az || (!isPublicAziendaDoc(az) && !adminAccess)) {
+  if (!az || (az.suspended && !adminAccess)) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
@@ -1155,10 +1153,10 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const azRes = await neonQuery(
-        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
         [req.params.azienda_id]
       );
-      if (azRes.rows[0] && isImportedOrUnclaimedRow(azRes.rows[0]) && !adminAccess) {
+      if (azRes.rows[0] && Boolean(azRes.rows[0].suspended) && !adminAccess) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
       }
@@ -1175,7 +1173,7 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
     }
   }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
-  if (!az || (!isPublicAziendaDoc(az) && !adminAccess)) {
+  if (!az || (az.suspended && !adminAccess)) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
@@ -1190,10 +1188,10 @@ apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const azRes = await neonQuery(
-        `SELECT id, owner_id, is_claimed, created_by_admin FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
         [req.params.azienda_id]
       );
-      if (azRes.rows[0] && isImportedOrUnclaimedRow(azRes.rows[0]) && !adminAccess) {
+      if (azRes.rows[0] && Boolean(azRes.rows[0].suspended) && !adminAccess) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
       }
@@ -1210,7 +1208,7 @@ apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
     }
   }
   const az = db.aziende.find((a) => a.id === req.params.azienda_id);
-  if (az && !isPublicAziendaDoc(az) && !adminAccess) {
+  if (az && az.suspended && !adminAccess) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
@@ -1655,7 +1653,7 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
         `SELECT a.*, p.created_at AS saved_at
          FROM preferiti p
          JOIN aziende a ON a.id::text = p.azienda_id::text
-         WHERE p.user_id::text = $1 AND ${PUBLIC_AZIENDA_SQL.replace(/\b(created_by_admin|owner_id|is_claimed|suspended)\b/g, "a.$1")}
+         WHERE p.user_id::text = $1 AND COALESCE(a.suspended, FALSE) = FALSE
          ORDER BY p.created_at DESC
          LIMIT 100`,
         [req.user!.id]
@@ -1670,7 +1668,7 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
   const prefs = db.preferiti.filter((p) => p.user_id === req.user!.id);
   const out = [];
   for (const p of prefs) {
-    const a = db.aziende.find((x) => x.id === p.azienda_id && isPublicAziendaDoc(x));
+    const a = db.aziende.find((x) => x.id === p.azienda_id && !x.suspended);
     if (a) out.push({ ...cleanAzienda(a, true), saved_at: p.created_at });
   }
   res.json(out);
@@ -1679,7 +1677,7 @@ apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, 
 apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
-      const check = await neonQuery(`SELECT id FROM aziende WHERE id::text = $1 AND ${PUBLIC_AZIENDA_SQL} LIMIT 1`, [
+      const check = await neonQuery(`SELECT id FROM aziende WHERE id::text = $1 AND COALESCE(suspended, FALSE) = FALSE LIMIT 1`, [
         req.params.azienda_id,
       ]);
       if (!check.rows[0]) {
@@ -1697,7 +1695,7 @@ apiRouter.put("/preferiti/:azienda_id", requireRoles("privato"), async (req: Aut
       return;
     }
   }
-  const az = db.aziende.find((x) => x.id === req.params.azienda_id && isPublicAziendaDoc(x));
+  const az = db.aziende.find((x) => x.id === req.params.azienda_id && !x.suspended);
   if (!az) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;

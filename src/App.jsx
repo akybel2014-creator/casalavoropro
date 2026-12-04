@@ -11,6 +11,8 @@ import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
 import "@/App.css";
 
 // Route in code-splitting: caricate on-demand per alleggerire il bundle iniziale (JS inutilizzato in home).
+const Aziende = lazy(() => import("@/pages/Aziende"));
+const AziendaDettaglio = lazy(() => import("@/pages/AziendaDettaglio"));
 const Annunci = lazy(() => import("@/pages/Annunci"));
 const Prezzi = lazy(() => import("@/pages/Prezzi"));
 const AnnuncioDettaglio = lazy(() => import("@/pages/AnnuncioDettaglio"));
@@ -177,8 +179,8 @@ function App() {
                     <Routes>
                         <Route element={<PublicLayout />}>
                             <Route path="/" element={<Home />} />
-                            <Route path="/aziende" element={<Navigate to="/" replace />} />
-                            <Route path="/aziende/*" element={<Navigate to="/" replace />} />
+                            <Route path="/aziende" element={<Aziende />} />
+                            <Route path="/aziende/:id" element={<AziendaDettaglio />} />
                             <Route path="/noleggio" element={<Annunci tipo="noleggio" />} />
                             <Route path="/mercatino" element={<Annunci tipo="usato" />} />
                             <Route path="/prezzi" element={<Prezzi />} />

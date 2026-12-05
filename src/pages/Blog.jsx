@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 import ArticleBonusEdilizi2027, { ARTICLE_METADATA } from "@/pages/ArticleBonusEdilizi2027";
 import ArticleRistrutturazioniCasa, { ARTICLE_RISTRUTTURAZIONI_METADATA } from "@/pages/ArticleRistrutturazioniCasa";
@@ -288,6 +289,9 @@ export default function Blog() {
                         />
                     </div>
                 </div>
+            </div>
+            <div className="mt-16">
+                <CompanyReviewsSection variant="compact" maxItems={3} />
             </div>
         </div>
     );

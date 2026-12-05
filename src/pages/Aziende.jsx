@@ -11,6 +11,7 @@ import MapView from "@/components/MapView";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
+import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 export { AziendaAvatar, VerifiedBadge };
 
@@ -284,6 +285,7 @@ export default function Aziende() {
                     </div>
                 </div>
             </section>
+            <CompanyReviewsSection variant="compact" maxItems={3} />
         </div>
     );
 }

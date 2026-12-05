@@ -22,6 +22,7 @@ import {
     ExternalLink
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 export const RISTRUTTURAZIONI_METADATA = {
     seoTitle: "Ristrutturazioni Casa: Preventivi Gratuiti e Imprese | CasaLavoroPRO",
@@ -461,6 +462,9 @@ export default function Ristrutturazioni() {
                         </Button>
                     </div>
                 </section>
+            </div>
+            <div className="mt-16">
+                <CompanyReviewsSection variant="compact" maxItems={3} />
             </div>
         </div>
     );

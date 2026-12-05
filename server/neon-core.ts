@@ -325,6 +325,24 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     expires_at BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS company_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    author_name TEXT NOT NULL,
+    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT NOT NULL,
+    location TEXT,
+    service_category TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS location TEXT`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS service_category TEXT`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `CREATE INDEX IF NOT EXISTS idx_company_reviews_active_created ON company_reviews (is_active, created_at DESC)`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
   `DO $$
    DECLARE r RECORD;
@@ -524,6 +542,34 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
   return out;
 }
 
+export function mapCompanyReviewRow(r: any) {
+  if (!r) return null;
+  const parsedRating = Number(r.rating);
+  const rating = Number.isFinite(parsedRating) ? Math.min(5, Math.max(1, Math.round(parsedRating))) : 5;
+  return {
+    id: String(r.id),
+    author_name: String(r.author_name || "").trim(),
+    rating,
+    comment: String(r.comment || "").trim(),
+    location: r.location ? String(r.location).trim() : null,
+    service_category: r.service_category ? String(r.service_category).trim() : null,
+    is_active: r.is_active !== false,
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
+export function normalizeReviewCreatedAt(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return nowIsoCore();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const dt = new Date(`${s}T12:00:00.000Z`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  return nowIsoCore();
+}
+
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isValidUuid(val: unknown): boolean {
@@ -617,6 +663,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
   preferiti: ["user_id", "azienda_id"],
   preferiti_annunci: ["user_id", "annuncio_id"],
   password_reset_tokens: ["token", "email", "used", "expires_at"],
+  company_reviews: ["id", "author_name", "rating", "comment", "location", "service_category", "is_active", "created_at"],
 };
 
 export function buildSchemaMetaFromInfoRows(rows: any[]): NeonSchemaMeta {
@@ -656,6 +703,19 @@ export function isJsonColumn(meta: NeonSchemaMeta | null | undefined, table: str
   const info = meta?.[table]?.[col];
   if (!info) return false;
   return info.udt_name === "jsonb" || info.udt_name === "json" || info.data_type === "jsonb" || info.data_type === "json";
+}
+
+export function isIntegerColumn(meta: NeonSchemaMeta | null | undefined, table: string, col: string): boolean {
+  const info = meta?.[table]?.[col];
+  if (!info) return false;
+  return (
+    info.udt_name === "int4" ||
+    info.udt_name === "int8" ||
+    info.udt_name === "int2" ||
+    info.data_type === "integer" ||
+    info.data_type === "bigint" ||
+    info.data_type === "smallint"
+  );
 }
 
 export function adaptIdForColumn(

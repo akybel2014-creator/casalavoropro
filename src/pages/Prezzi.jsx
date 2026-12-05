@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 const BASE_FEATURES = [
     "Presenza nella directory",
@@ -112,6 +113,9 @@ export default function Prezzi() {
                         aggiornati e conformi alla normativa applicabile.
                     </p>
                 </div>
+            </div>
+            <div className="mt-16">
+                <CompanyReviewsSection variant="compact" maxItems={3} />
             </div>
         </div>
     );

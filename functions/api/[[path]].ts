@@ -26,9 +26,11 @@ import {
   hashPasswordCore,
   haversineKmCore,
   isAllowedImportTable,
+  isIntegerColumn,
   isJsonColumn,
   isNeonConfiguredCore,
   mapAziendaRow,
+  mapCompanyReviewRow,
   mapMercatinoRow,
   mapProfiloRow,
   newUuidOrHex,
@@ -36,6 +38,7 @@ import {
   normalizeJsonb,
   normalizeNeonConnectionString,
   normalizeNullableId,
+  normalizeReviewCreatedAt,
   normalizeTextArray,
   nowIsoCore,
   parseImportPayload,
@@ -392,17 +395,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const counts: Record<string, number> = {};
       let neonConnected = false;
       let neonError = "";
+      let companyReviewsTotal = 0;
 
       if (neonConfigured && authorized) {
         try {
           const sql = await ensureNeonSchemaEdge();
           neonConnected = true;
-          const countResults = await sql.transaction((txn) =>
-            ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, []))
-          );
+          const countResults = await sql.transaction((txn) => [
+            ...ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, [])),
+            txn.query(`SELECT COUNT(*)::int AS c FROM company_reviews`, []),
+          ]);
           ALLOWED_IMPORT_TABLES.forEach((tbl, idx) => {
             counts[tbl] = Number(countResults[idx]?.rows[0]?.c ?? 0);
           });
+          companyReviewsTotal = Number(countResults[ALLOWED_IMPORT_TABLES.length]?.rows[0]?.c ?? 0);
         } catch (err: any) {
           neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
         }
@@ -418,6 +424,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         admin_key_configured: adminKeyConfigured,
         tables: [...ALLOWED_IMPORT_TABLES],
         counts,
+        company_reviews_total: companyReviewsTotal,
       });
     }
 
@@ -1054,6 +1061,176 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes({ ok: true, id: annuncioId });
       }
 
+      if (method === "GET" && path === "/admin/company-reviews") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ items: [], total: 0, all_total: 0, active_total: 0, inactive_total: 0, average_rating: 0 });
+        }
+        await ensureNeonSchemaEdge();
+        const q = String(url.searchParams.get("q") || "").trim();
+        const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+        const statusFilter = ["active", "inactive"].includes(statusRaw) ? statusRaw : "all";
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+        const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+
+        const conditions: string[] = [];
+        const params: any[] = [];
+        let pIdx = 1;
+        if (statusFilter === "active") {
+          conditions.push(`COALESCE(is_active, TRUE) = TRUE`);
+        } else if (statusFilter === "inactive") {
+          conditions.push(`COALESCE(is_active, TRUE) = FALSE`);
+        }
+        if (q) {
+          conditions.push(
+            `(COALESCE(author_name, '') ILIKE $${pIdx} OR COALESCE(comment, '') ILIKE $${pIdx} OR COALESCE(location, '') ILIKE $${pIdx} OR COALESCE(service_category, '') ILIKE $${pIdx})`
+          );
+          params.push(`%${q}%`);
+          pIdx++;
+        }
+        const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+        const [listRes, totalRes, countsRes] = await Promise.all([
+          edgeQuery(
+            `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
+             FROM company_reviews ${whereSql}
+             ORDER BY created_at DESC
+             LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+            [...params, limit, offset]
+          ),
+          edgeQuery(`SELECT COUNT(*)::int AS total FROM company_reviews ${whereSql}`, params),
+          edgeQuery(
+            `SELECT
+               COUNT(*)::int AS all_total,
+               COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::int AS active_total,
+               COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = FALSE)::int AS inactive_total,
+               COALESCE(ROUND(AVG(rating) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::numeric, 1), 0)::float AS average_rating
+             FROM company_reviews`
+          ),
+        ]);
+        const c = countsRes.rows[0] || {};
+        return jsonRes({
+          items: listRes.rows.map((r: any) => mapCompanyReviewRow(r)),
+          total: Number(totalRes.rows[0]?.total ?? 0),
+          all_total: Number(c.all_total ?? 0),
+          active_total: Number(c.active_total ?? 0),
+          inactive_total: Number(c.inactive_total ?? 0),
+          average_rating: Number(c.average_rating ?? 0),
+        });
+      }
+
+      if (method === "POST" && path === "/admin/company-reviews") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const b = await readJsonBody(req);
+        const authorName = String(b.author_name || "").trim();
+        const comment = String(b.comment || "").trim();
+        const ratingNum = Number(b.rating);
+        const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
+
+        if (authorName.length < 2) {
+          return jsonRes({ detail: "Inserisci il nome dell'autore o cliente (minimo 2 caratteri)." }, 400);
+        }
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+          return jsonRes({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." }, 400);
+        }
+        if (comment.length < 3) {
+          return jsonRes({ detail: "Inserisci il testo della recensione." }, 400);
+        }
+
+        const location = b.location ? String(b.location).trim() : null;
+        const serviceCategory = b.service_category ? String(b.service_category).trim() : null;
+        const isActive = b.is_active !== undefined ? Boolean(b.is_active) : true;
+        const createdAt = normalizeReviewCreatedAt(b.created_at);
+        const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+
+        const inserted = useAutoId
+          ? await edgeQuery(
+              `INSERT INTO company_reviews (author_name, rating, comment, location, service_category, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+               RETURNING *`,
+              [authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+            )
+          : await edgeQuery(
+              `INSERT INTO company_reviews (id, author_name, rating, comment, location, service_category, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+               RETURNING *`,
+              [newUuidOrHex(), authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+            );
+        return jsonRes({ ok: true, item: mapCompanyReviewRow(inserted.rows[0]) }, 201);
+      }
+
+      const adminReviewMatch = path.match(/^\/admin\/company-reviews\/([^/]+)$/);
+      if (adminReviewMatch && (method === "PATCH" || method === "PUT")) {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        await ensureNeonSchemaEdge();
+        const reviewId = decodeURIComponent(adminReviewMatch[1]).trim();
+        const b = await readJsonBody(req);
+        const existing = await edgeQuery(`SELECT * FROM company_reviews WHERE id::text = $1 LIMIT 1`, [reviewId]);
+        if (!existing.rows[0]) {
+          return jsonRes({ detail: "Recensione non trovata." }, 404);
+        }
+        const cur = existing.rows[0];
+        const nextAuthor = b.author_name !== undefined ? String(b.author_name).trim() : String(cur.author_name || "").trim();
+        if (nextAuthor.length < 2) {
+          return jsonRes({ detail: "Il nome dell'autore è obbligatorio." }, 400);
+        }
+        const nextComment = b.comment !== undefined ? String(b.comment).trim() : String(cur.comment || "").trim();
+        if (nextComment.length < 3) {
+          return jsonRes({ detail: "Il testo della recensione è obbligatorio." }, 400);
+        }
+        const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : Number(cur.rating);
+        const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
+        if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+          return jsonRes({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." }, 400);
+        }
+        const nextLocation =
+          b.location !== undefined ? (b.location ? String(b.location).trim() : null) : cur.location || null;
+        const nextCategory =
+          b.service_category !== undefined
+            ? b.service_category
+              ? String(b.service_category).trim()
+              : null
+            : cur.service_category || null;
+        const nextIsActive = b.is_active !== undefined ? Boolean(b.is_active) : cur.is_active !== false;
+        const nextCreatedAt =
+          b.created_at !== undefined && String(b.created_at).trim()
+            ? normalizeReviewCreatedAt(b.created_at)
+            : cur.created_at instanceof Date
+              ? cur.created_at.toISOString()
+              : String(cur.created_at || nowIsoCore());
+
+        const updated = await edgeQuery(
+          `UPDATE company_reviews SET
+             author_name = $1,
+             rating = $2,
+             comment = $3,
+             location = $4,
+             service_category = $5,
+             is_active = $6,
+             created_at = $7::timestamptz
+           WHERE id::text = $8
+           RETURNING *`,
+          [nextAuthor, nextRating, nextComment, nextLocation, nextCategory, nextIsActive, nextCreatedAt, reviewId]
+        );
+        return jsonRes({ ok: true, item: mapCompanyReviewRow(updated.rows[0]) });
+      }
+
+      if (adminReviewMatch && method === "DELETE") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        await ensureNeonSchemaEdge();
+        const reviewId = decodeURIComponent(adminReviewMatch[1]).trim();
+        const delRes = await edgeQuery(`DELETE FROM company_reviews WHERE id::text = $1 RETURNING id`, [reviewId]);
+        if (!delRes.rows[0]) {
+          return jsonRes({ detail: "Recensione non trovata." }, 404);
+        }
+        return jsonRes({ ok: true, id: reviewId });
+      }
+
       if (method === "POST" && path === "/admin/init-schema") {
         if (!isNeonConfiguredCore()) {
           return jsonRes(
@@ -1249,6 +1426,48 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
     if (method === "GET" && path === "/founder-offer") {
       return jsonRes({ limit: 0, claimed: 0, remaining: 0, active: false });
+    }
+
+    if (method === "GET" && path === "/company-reviews") {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ items: [], total: 0, average_rating: 0 });
+      }
+      await ensureNeonSchemaEdge();
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 24)));
+      const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+      const category = String(url.searchParams.get("category") || "").trim();
+
+      const conditions = ["COALESCE(is_active, TRUE) = TRUE"];
+      const params: any[] = [];
+      let pIdx = 1;
+      if (category) {
+        conditions.push(`COALESCE(service_category, '') ILIKE $${pIdx++}`);
+        params.push(category);
+      }
+      const whereSql = `WHERE ${conditions.join(" AND ")}`;
+      const [listRes, statsRes] = await Promise.all([
+        edgeQuery(
+          `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
+           FROM company_reviews
+           ${whereSql}
+           ORDER BY created_at DESC
+           LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          [...params, limit, offset]
+        ),
+        edgeQuery(
+          `SELECT
+             COUNT(*)::int AS total,
+             COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS average_rating
+           FROM company_reviews
+           WHERE COALESCE(is_active, TRUE) = TRUE`
+        ),
+      ]);
+      const stats = statsRes.rows[0] || {};
+      return jsonRes({
+        items: listRes.rows.map((r: any) => mapCompanyReviewRow(r)),
+        total: Number(stats.total ?? 0),
+        average_rating: Number(stats.average_rating ?? 0),
+      });
     }
 
     // 4. Auth Endpoints

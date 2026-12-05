@@ -44,9 +44,11 @@ import {
   getNeonSchemaMeta,
   importRowsIntoNeon,
   isAllowedImportTable,
+  isIntegerColumn,
   isJsonColumn,
   isNeonConfigured,
   mapAziendaRow,
+  mapCompanyReviewRow,
   mapMercatinoRow,
   mapProfiloRow,
   neonQuery,
@@ -54,6 +56,7 @@ import {
   normalizeImportRow,
   normalizeJsonb,
   normalizeNullableId,
+  normalizeReviewCreatedAt,
   normalizeTextArray,
   parseImportPayload,
   sanitizePgError,
@@ -281,6 +284,68 @@ apiRouter.post("/stats/visits", async (_req, res) => {
 
 apiRouter.get("/founder-offer", (_req, res) => {
   res.json({ total: 0, taken: 0, remaining: 0, active: false });
+});
+
+apiRouter.get("/company-reviews", async (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+  const category = String(req.query.category || "").trim();
+
+  if (isNeonConfigured()) {
+    try {
+      const conditions = ["COALESCE(is_active, TRUE) = TRUE"];
+      const params: any[] = [];
+      let pIdx = 1;
+      if (category) {
+        conditions.push(`COALESCE(service_category, '') ILIKE $${pIdx++}`);
+        params.push(category);
+      }
+      const whereSql = `WHERE ${conditions.join(" AND ")}`;
+
+      const [listRes, statsRes] = await Promise.all([
+        neonQuery(
+          `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
+           FROM company_reviews
+           ${whereSql}
+           ORDER BY created_at DESC
+           LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          [...params, limit, offset]
+        ),
+        neonQuery(
+          `SELECT
+             COUNT(*)::int AS total,
+             COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS average_rating
+           FROM company_reviews
+           WHERE COALESCE(is_active, TRUE) = TRUE`
+        ),
+      ]);
+      const stats = statsRes.rows[0] || {};
+      res.json({
+        items: listRes.rows.map((r) => mapCompanyReviewRow(r)),
+        total: Number(stats.total ?? 0),
+        average_rating: Number(stats.average_rating ?? 0),
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle recensioni.") });
+      return;
+    }
+  }
+
+  const activeAll = db.company_reviews
+    .filter((r) => r.is_active)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const filtered = category
+    ? activeAll.filter((r) => (r.service_category || "").toLowerCase() === category.toLowerCase())
+    : activeAll;
+  const total = activeAll.length;
+  const avg = total > 0 ? Math.round((activeAll.reduce((s, r) => s + r.rating, 0) / total) * 10) / 10 : 0;
+
+  res.json({
+    items: filtered.slice(offset, offset + limit),
+    total,
+    average_rating: avg,
+  });
 });
 
 // ---------- AUTH ----------
@@ -3173,6 +3238,8 @@ apiRouter.get("/admin/status", async (req, res) => {
   let neonConnected = false;
   let neonError = "";
 
+  let companyReviewsTotal = 0;
+
   if (neonConfigured && authorized) {
     try {
       await ensureNeonSchema();
@@ -3182,6 +3249,8 @@ apiRouter.get("/admin/status", async (req, res) => {
         const r = await neonQuery(`SELECT COUNT(*)::int AS c FROM ${tbl}`);
         counts[tbl] = Number(r.rows[0]?.c ?? 0);
       }
+      const revCountRes = await neonQuery(`SELECT COUNT(*)::int AS c FROM company_reviews`);
+      companyReviewsTotal = Number(revCountRes.rows[0]?.c ?? 0);
     } catch (err: any) {
       neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
     }
@@ -3191,6 +3260,7 @@ apiRouter.get("/admin/status", async (req, res) => {
     counts.profili = db.users.length;
     counts.recensioni = db.recensioni.length;
     counts.offerte_lavoro = db.offerte_lavoro.length;
+    companyReviewsTotal = db.company_reviews.length;
   }
 
   res.json({
@@ -3203,6 +3273,7 @@ apiRouter.get("/admin/status", async (req, res) => {
     admin_key_configured: adminKeyConfigured,
     tables: [...ALLOWED_IMPORT_TABLES],
     counts,
+    company_reviews_total: companyReviewsTotal,
   });
 });
 
@@ -4175,6 +4246,298 @@ apiRouter.delete("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req
   }
   db.annunci.splice(idx, 1);
   res.json({ ok: true, id: annuncioId });
+});
+
+// ---------- ADMIN COMPANY REVIEWS (NEON / MEMORY) ----------
+
+apiRouter.get("/admin/company-reviews", requireAdminAccess, async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const statusRaw = String(req.query.status || "all").trim().toLowerCase();
+  const statusFilter = ["active", "inactive"].includes(statusRaw) ? statusRaw : "all";
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+
+  if (isNeonConfigured()) {
+    try {
+      const conditions: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+
+      if (statusFilter === "active") {
+        conditions.push(`COALESCE(is_active, TRUE) = TRUE`);
+      } else if (statusFilter === "inactive") {
+        conditions.push(`COALESCE(is_active, TRUE) = FALSE`);
+      }
+      if (q) {
+        conditions.push(
+          `(COALESCE(author_name, '') ILIKE $${pIdx} OR COALESCE(comment, '') ILIKE $${pIdx} OR COALESCE(location, '') ILIKE $${pIdx} OR COALESCE(service_category, '') ILIKE $${pIdx})`
+        );
+        params.push(`%${q}%`);
+        pIdx++;
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const [listRes, totalRes, countsRes] = await Promise.all([
+        neonQuery(
+          `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
+           FROM company_reviews ${whereSql}
+           ORDER BY created_at DESC
+           LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          [...params, limit, offset]
+        ),
+        neonQuery(`SELECT COUNT(*)::int AS total FROM company_reviews ${whereSql}`, params),
+        neonQuery(
+          `SELECT
+             COUNT(*)::int AS all_total,
+             COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::int AS active_total,
+             COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = FALSE)::int AS inactive_total,
+             COALESCE(ROUND(AVG(rating) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::numeric, 1), 0)::float AS average_rating
+           FROM company_reviews`
+        ),
+      ]);
+      const c = countsRes.rows[0] || {};
+      res.json({
+        items: listRes.rows.map((r) => mapCompanyReviewRow(r)),
+        total: Number(totalRes.rows[0]?.total ?? 0),
+        all_total: Number(c.all_total ?? 0),
+        active_total: Number(c.active_total ?? 0),
+        inactive_total: Number(c.inactive_total ?? 0),
+        average_rating: Number(c.average_rating ?? 0),
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle recensioni.") });
+      return;
+    }
+  }
+
+  const qLow = q.toLowerCase();
+  const sorted = [...db.company_reviews].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const filtered = sorted.filter((r) => {
+    if (statusFilter === "active" && !r.is_active) return false;
+    if (statusFilter === "inactive" && r.is_active) return false;
+    if (qLow) {
+      const hay = `${r.author_name} ${r.comment} ${r.location || ""} ${r.service_category || ""}`.toLowerCase();
+      if (!hay.includes(qLow)) return false;
+    }
+    return true;
+  });
+  const activeOnly = sorted.filter((r) => r.is_active);
+  const avg =
+    activeOnly.length > 0
+      ? Math.round((activeOnly.reduce((s, r) => s + r.rating, 0) / activeOnly.length) * 10) / 10
+      : 0;
+
+  res.json({
+    items: filtered.slice(offset, offset + limit),
+    total: filtered.length,
+    all_total: sorted.length,
+    active_total: activeOnly.length,
+    inactive_total: sorted.length - activeOnly.length,
+    average_rating: avg,
+  });
+});
+
+apiRouter.post("/admin/company-reviews", requireAdminAccess, async (req, res) => {
+  const b = req.body || {};
+  const authorName = String(b.author_name || "").trim();
+  const comment = String(b.comment || "").trim();
+  const ratingNum = Number(b.rating);
+  const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
+
+  if (authorName.length < 2) {
+    res.status(400).json({ detail: "Inserisci il nome dell'autore o cliente (minimo 2 caratteri)." });
+    return;
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." });
+    return;
+  }
+  if (comment.length < 3) {
+    res.status(400).json({ detail: "Inserisci il testo della recensione." });
+    return;
+  }
+
+  const location = b.location ? String(b.location).trim() : null;
+  const serviceCategory = b.service_category ? String(b.service_category).trim() : null;
+  const isActive = b.is_active !== undefined ? Boolean(b.is_active) : true;
+  const createdAt = normalizeReviewCreatedAt(b.created_at);
+
+  if (isNeonConfigured()) {
+    try {
+      const schemaMeta = await getNeonSchemaMeta();
+      const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      const inserted = useAutoId
+        ? await neonQuery(
+            `INSERT INTO company_reviews (author_name, rating, comment, location, service_category, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+             RETURNING *`,
+            [authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+          )
+        : await neonQuery(
+            `INSERT INTO company_reviews (id, author_name, rating, comment, location, service_category, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+             RETURNING *`,
+            [newUuidOrHex(), authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+          );
+      res.status(201).json({ ok: true, item: mapCompanyReviewRow(inserted.rows[0]) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio della recensione su Neon.") });
+      return;
+    }
+  }
+
+  const doc = {
+    id: newUuidOrHex(),
+    author_name: authorName,
+    rating,
+    comment,
+    location,
+    service_category: serviceCategory,
+    is_active: isActive,
+    created_at: createdAt,
+  };
+  db.company_reviews.unshift(doc);
+  res.status(201).json({ ok: true, item: doc });
+});
+
+async function updateCompanyReviewHandler(req: express.Request, res: express.Response) {
+  const reviewId = String(req.params.review_id || "").trim();
+  const b = req.body || {};
+
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(`SELECT * FROM company_reviews WHERE id::text = $1 LIMIT 1`, [reviewId]);
+      if (!existing.rows[0]) {
+        res.status(404).json({ detail: "Recensione non trovata." });
+        return;
+      }
+      const cur = existing.rows[0];
+      const nextAuthor = b.author_name !== undefined ? String(b.author_name).trim() : String(cur.author_name || "").trim();
+      if (nextAuthor.length < 2) {
+        res.status(400).json({ detail: "Il nome dell'autore è obbligatorio." });
+        return;
+      }
+      const nextComment = b.comment !== undefined ? String(b.comment).trim() : String(cur.comment || "").trim();
+      if (nextComment.length < 3) {
+        res.status(400).json({ detail: "Il testo della recensione è obbligatorio." });
+        return;
+      }
+      const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : Number(cur.rating);
+      const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
+      if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+        res.status(400).json({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." });
+        return;
+      }
+      const nextLocation =
+        b.location !== undefined ? (b.location ? String(b.location).trim() : null) : cur.location || null;
+      const nextCategory =
+        b.service_category !== undefined
+          ? b.service_category
+            ? String(b.service_category).trim()
+            : null
+          : cur.service_category || null;
+      const nextIsActive = b.is_active !== undefined ? Boolean(b.is_active) : cur.is_active !== false;
+      const nextCreatedAt =
+        b.created_at !== undefined && String(b.created_at).trim()
+          ? normalizeReviewCreatedAt(b.created_at)
+          : cur.created_at instanceof Date
+            ? cur.created_at.toISOString()
+            : String(cur.created_at || nowIso());
+
+      const updated = await neonQuery(
+        `UPDATE company_reviews SET
+           author_name = $1,
+           rating = $2,
+           comment = $3,
+           location = $4,
+           service_category = $5,
+           is_active = $6,
+           created_at = $7::timestamptz
+         WHERE id::text = $8
+         RETURNING *`,
+        [nextAuthor, nextRating, nextComment, nextLocation, nextCategory, nextIsActive, nextCreatedAt, reviewId]
+      );
+      res.json({ ok: true, item: mapCompanyReviewRow(updated.rows[0]) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento della recensione.") });
+      return;
+    }
+  }
+
+  const idx = db.company_reviews.findIndex((r) => r.id === reviewId);
+  if (idx < 0) {
+    res.status(404).json({ detail: "Recensione non trovata." });
+    return;
+  }
+  const cur = db.company_reviews[idx];
+  const nextAuthor = b.author_name !== undefined ? String(b.author_name).trim() : cur.author_name;
+  const nextComment = b.comment !== undefined ? String(b.comment).trim() : cur.comment;
+  const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : cur.rating;
+  const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
+  if (nextAuthor.length < 2) {
+    res.status(400).json({ detail: "Il nome dell'autore è obbligatorio." });
+    return;
+  }
+  if (nextComment.length < 3) {
+    res.status(400).json({ detail: "Il testo della recensione è obbligatorio." });
+    return;
+  }
+  if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+    res.status(400).json({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." });
+    return;
+  }
+  const nextDoc = {
+    ...cur,
+    author_name: nextAuthor,
+    rating: nextRating,
+    comment: nextComment,
+    location: b.location !== undefined ? (b.location ? String(b.location).trim() : null) : cur.location,
+    service_category:
+      b.service_category !== undefined
+        ? b.service_category
+          ? String(b.service_category).trim()
+          : null
+        : cur.service_category,
+    is_active: b.is_active !== undefined ? Boolean(b.is_active) : cur.is_active,
+    created_at:
+      b.created_at !== undefined && String(b.created_at).trim()
+        ? normalizeReviewCreatedAt(b.created_at)
+        : cur.created_at,
+  };
+  db.company_reviews[idx] = nextDoc;
+  res.json({ ok: true, item: nextDoc });
+}
+
+apiRouter.patch("/admin/company-reviews/:review_id", requireAdminAccess, updateCompanyReviewHandler);
+apiRouter.put("/admin/company-reviews/:review_id", requireAdminAccess, updateCompanyReviewHandler);
+
+apiRouter.delete("/admin/company-reviews/:review_id", requireAdminAccess, async (req, res) => {
+  const reviewId = String(req.params.review_id || "").trim();
+  if (isNeonConfigured()) {
+    try {
+      const delRes = await neonQuery(`DELETE FROM company_reviews WHERE id::text = $1 RETURNING id`, [reviewId]);
+      if (!delRes.rows[0]) {
+        res.status(404).json({ detail: "Recensione non trovata." });
+        return;
+      }
+      res.json({ ok: true, id: reviewId });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'eliminazione della recensione.") });
+      return;
+    }
+  }
+
+  const idx = db.company_reviews.findIndex((r) => r.id === reviewId);
+  if (idx < 0) {
+    res.status(404).json({ detail: "Recensione non trovata." });
+    return;
+  }
+  db.company_reviews.splice(idx, 1);
+  res.json({ ok: true, id: reviewId });
 });
 
 apiRouter.post("/admin/init-schema", requireAdminAccess, async (_req, res) => {

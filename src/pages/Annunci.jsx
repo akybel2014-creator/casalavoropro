@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { Skeleton } from "@/components/ui/skeleton";
+import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 const COPY = {
     noleggio: {
@@ -624,6 +625,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                     })()}
                 </div>
             </section>
+            <CompanyReviewsSection variant="compact" maxItems={3} />
         </div>
     );
 }

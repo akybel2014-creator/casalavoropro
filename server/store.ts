@@ -163,6 +163,17 @@ export interface RecensioneDoc {
   created_at: string;
 }
 
+export interface CompanyReviewDoc {
+  id: string;
+  author_name: string;
+  rating: number;
+  comment: string;
+  location: string | null;
+  service_category: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface MessaggioDoc {
   id: string;
   risposta_id: string;
@@ -325,6 +336,7 @@ export const db = {
   richieste: [] as RichiestaDoc[],
   risposte: [] as RispostaDoc[],
   recensioni: [] as RecensioneDoc[],
+  company_reviews: [] as CompanyReviewDoc[],
   messaggi: [] as MessaggioDoc[],
   notifiche: [] as NotificaDoc[],
   preferiti: [] as Array<{ user_id: string; azienda_id: string; created_at: string }>,

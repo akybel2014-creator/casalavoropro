@@ -9,6 +9,7 @@ const ValueBadges = lazy(() => import("@/components/landing/ValueBadges"));
 const NoleggioUsato = lazy(() => import("@/components/landing/NoleggioUsato"));
 const HowItWorks = lazy(() => import("@/components/landing/HowItWorks"));
 const Emergenze = lazy(() => import("@/components/landing/Emergenze"));
+const CompanyReviewsSection = lazy(() => import("@/components/CompanyReviewsSection"));
 const CtaBoxes = lazy(() => import("@/components/landing/CtaBoxes"));
 const FaqSection = lazy(() => import("@/components/landing/FaqSection"));
 
@@ -34,6 +35,9 @@ export default function Home() {
             </LazySection>
             <LazySection minHeight={400}>
                 <Suspense fallback={null}><Emergenze /></Suspense>
+            </LazySection>
+            <LazySection minHeight={420}>
+                <Suspense fallback={null}><CompanyReviewsSection maxItems={6} /></Suspense>
             </LazySection>
             <LazySection minHeight={500}>
                 <Suspense fallback={null}><CtaBoxes /></Suspense>

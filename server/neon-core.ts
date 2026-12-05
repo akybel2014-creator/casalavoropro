@@ -327,22 +327,29 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE TABLE IF NOT EXISTS company_reviews (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    azienda_id TEXT,
+    azienda_nome TEXT,
     author_name TEXT NOT NULL,
     rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
     comment TEXT NOT NULL,
+    positiva TEXT,
     location TEXT,
     service_category TEXT,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS azienda_id TEXT`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS azienda_nome TEXT`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS positiva TEXT`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS location TEXT`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS service_category TEXT`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`,
   `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_active_created ON company_reviews (is_active, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_company_reviews_azienda_id ON company_reviews (azienda_id, is_active, created_at DESC)`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
   `DO $$
    DECLARE r RECORD;
@@ -548,9 +555,12 @@ export function mapCompanyReviewRow(r: any) {
   const rating = Number.isFinite(parsedRating) ? Math.min(5, Math.max(1, Math.round(parsedRating))) : 5;
   return {
     id: String(r.id),
+    azienda_id: r.azienda_id ? String(r.azienda_id).trim() : null,
+    azienda_nome: r.azienda_nome ? String(r.azienda_nome).trim() : null,
     author_name: String(r.author_name || "").trim(),
     rating,
     comment: String(r.comment || "").trim(),
+    positiva: r.positiva ? String(r.positiva).trim() : null,
     location: r.location ? String(r.location).trim() : null,
     service_category: r.service_category ? String(r.service_category).trim() : null,
     is_active: r.is_active !== false,
@@ -663,7 +673,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
   preferiti: ["user_id", "azienda_id"],
   preferiti_annunci: ["user_id", "annuncio_id"],
   password_reset_tokens: ["token", "email", "used", "expires_at"],
-  company_reviews: ["id", "author_name", "rating", "comment", "location", "service_category", "is_active", "created_at"],
+  company_reviews: ["id", "azienda_id", "azienda_nome", "author_name", "rating", "comment", "positiva", "location", "service_category", "is_active", "created_at"],
 };
 
 export function buildSchemaMetaFromInfoRows(rows: any[]): NeonSchemaMeta {

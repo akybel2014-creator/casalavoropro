@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import {
     Building2,
     CheckCircle2,
+    Eye,
+    EyeOff,
     ImagePlus,
     Mail,
     MapPin,
@@ -16,18 +18,37 @@ import {
     ShieldAlert,
     ShieldCheck,
     Siren,
+    Star,
     Trash2,
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { compressImageToDataUrl } from "@/lib/img";
 import { AziendaAvatar } from "@/components/AziendaUi";
+import { Stars } from "@/components/StarRating";
 import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+function todayDateInput() {
+    return new Date().toISOString().slice(0, 10);
+}
+
+function emptyReviewDraft() {
+    return {
+        author_name: "",
+        rating: 5,
+        comment: "",
+        positiva: "",
+        created_at: todayDateInput(),
+        location: "",
+        service_category: "",
+        is_active: true,
+    };
+}
 
 function emptyCompanyForm() {
     return {
@@ -69,6 +90,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [statusFilter, setStatusFilter] = useState("all");
 
     const [formModal, setFormModal] = useState(null);
+    const [companyReviews, setCompanyReviews] = useState([]);
+    const [reviewsLoading, setReviewsLoading] = useState(false);
+    const [reviewDraft, setReviewDraft] = useState(() => emptyReviewDraft());
+    const [addingReviewBusy, setAddingReviewBusy] = useState(false);
+    const [reviewBusyId, setReviewBusyId] = useState(null);
     const [saving, setSaving] = useState(false);
     const [logoBusy, setLogoBusy] = useState(false);
     const [actionBusyId, setActionBusyId] = useState(null);
@@ -120,7 +146,33 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const openCreateModal = () => {
         setFormModal(emptyCompanyForm());
+        setCompanyReviews([]);
+        setReviewDraft(emptyReviewDraft());
+        setReviewsLoading(false);
     };
+
+    const loadReviewsForCompany = useCallback(
+        async (aziendaId) => {
+            if (!aziendaId) return;
+            setReviewsLoading(true);
+            try {
+                const { data } = await api.get(
+                    `/admin/company-reviews?azienda_id=${encodeURIComponent(aziendaId)}&limit=100`,
+                    { headers: adminHeaders() }
+                );
+                setCompanyReviews(Array.isArray(data?.items) ? data.items : []);
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    await onUnauthorized?.(err);
+                } else {
+                    toast.error(formatApiError(err));
+                }
+            } finally {
+                setReviewsLoading(false);
+            }
+        },
+        [adminHeaders, onUnauthorized]
+    );
 
     const openEditModal = (company) => {
         setFormModal({
@@ -143,6 +195,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             plan: company.plan === "pro" ? "pro" : "free",
             is_public: !company.created_by_admin,
         });
+        setCompanyReviews([]);
+        setReviewDraft(emptyReviewDraft());
+        loadReviewsForCompany(company.id);
     };
 
     const handleLogoUpload = async (e) => {
@@ -174,6 +229,118 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setFormModal((prev) => (prev ? { ...prev, categorieText: next.join(", ") } : prev));
     };
 
+    const handleAddReviewToList = async () => {
+        if (!formModal) return;
+        const author = reviewDraft.author_name.trim();
+        const comment = reviewDraft.comment.trim();
+        if (author.length < 2) {
+            toast.error("Inserisci il nome dell'autore della recensione (minimo 2 caratteri).");
+            return;
+        }
+        if (comment.length < 3) {
+            toast.error("Inserisci il testo della recensione (minimo 3 caratteri).");
+            return;
+        }
+
+        const reviewPayload = {
+            author_name: author,
+            rating: Number(reviewDraft.rating) || 5,
+            comment,
+            positiva: reviewDraft.positiva.trim() || null,
+            created_at: reviewDraft.created_at || todayDateInput(),
+            location: reviewDraft.location.trim() || null,
+            service_category: reviewDraft.service_category.trim() || null,
+            is_active: Boolean(reviewDraft.is_active),
+        };
+
+        if (formModal.mode === "create") {
+            setCompanyReviews((prev) => [
+                {
+                    id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    ...reviewPayload,
+                },
+                ...prev,
+            ]);
+            setReviewDraft(emptyReviewDraft());
+            toast.success("Recensione aggiunta. Verrà salvata su Neon con la creazione dell'azienda.");
+            return;
+        }
+
+        setAddingReviewBusy(true);
+        try {
+            const { data } = await api.post(
+                "/admin/company-reviews",
+                {
+                    ...reviewPayload,
+                    azienda_id: formModal.id,
+                    azienda_nome: formModal.nome.trim() || undefined,
+                },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setCompanyReviews((prev) => [data.item, ...prev]);
+            }
+            setReviewDraft(emptyReviewDraft());
+            toast.success("Recensione salvata su Neon.");
+            await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setAddingReviewBusy(false);
+        }
+    };
+
+    const handleToggleCompanyReview = async (rev) => {
+        if (!formModal) return;
+        if (formModal.mode === "create") {
+            setCompanyReviews((prev) =>
+                prev.map((item) => (item.id === rev.id ? { ...item, is_active: !item.is_active } : item))
+            );
+            return;
+        }
+        setReviewBusyId(rev.id);
+        try {
+            const { data } = await api.patch(
+                `/admin/company-reviews/${encodeURIComponent(rev.id)}`,
+                { is_active: !rev.is_active },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setCompanyReviews((prev) => prev.map((item) => (item.id === rev.id ? data.item : item)));
+            }
+            toast.success(!rev.is_active ? "Recensione resa visibile." : "Recensione nascosta.");
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setReviewBusyId(null);
+        }
+    };
+
+    const handleDeleteCompanyReview = async (rev) => {
+        if (!formModal) return;
+        if (formModal.mode === "create") {
+            setCompanyReviews((prev) => prev.filter((item) => item.id !== rev.id));
+            return;
+        }
+        setReviewBusyId(rev.id);
+        try {
+            await api.delete(`/admin/company-reviews/${encodeURIComponent(rev.id)}`, {
+                headers: adminHeaders(),
+            });
+            setCompanyReviews((prev) => prev.filter((item) => item.id !== rev.id));
+            toast.success("Recensione eliminata.");
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setReviewBusyId(null);
+        }
+    };
+
     const handleSaveModal = async (e) => {
         e.preventDefault();
         if (!formModal) return;
@@ -181,6 +348,33 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             toast.error("Il nome dell'azienda è obbligatorio.");
             return;
         }
+
+        const draftAuthor = reviewDraft.author_name.trim();
+        const draftComment = reviewDraft.comment.trim();
+        const hasPendingReviewInput =
+            draftAuthor.length > 0 || draftComment.length > 0 || reviewDraft.positiva.trim().length > 0;
+        let pendingReviewPayload = null;
+        if (hasPendingReviewInput) {
+            if (draftAuthor.length < 2) {
+                toast.error("Completa il nome dell'autore della recensione o svuota i campi recensione.");
+                return;
+            }
+            if (draftComment.length < 3) {
+                toast.error("Completa il testo della recensione o svuota i campi recensione.");
+                return;
+            }
+            pendingReviewPayload = {
+                author_name: draftAuthor,
+                rating: Number(reviewDraft.rating) || 5,
+                comment: draftComment,
+                positiva: reviewDraft.positiva.trim() || null,
+                created_at: reviewDraft.created_at || todayDateInput(),
+                location: reviewDraft.location.trim() || null,
+                service_category: reviewDraft.service_category.trim() || null,
+                is_active: Boolean(reviewDraft.is_active),
+            };
+        }
+
         setSaving(true);
         try {
             const payload = {
@@ -209,15 +403,39 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
             if (formModal.mode === "create") {
                 payload.is_public = Boolean(formModal.is_public);
+                const reviewsToCreate = [
+                    ...companyReviews.map(({ id: _draftId, ...rest }) => rest),
+                    ...(pendingReviewPayload ? [pendingReviewPayload] : []),
+                ];
+                if (reviewsToCreate.length > 0) {
+                    payload.reviews = reviewsToCreate;
+                }
                 await api.post("/admin/aziende", payload, { headers: adminHeaders() });
-                toast.success("Nuova azienda inserita nel database Neon.");
+                toast.success(
+                    reviewsToCreate.length > 0
+                        ? `Nuova azienda e ${reviewsToCreate.length} ${reviewsToCreate.length === 1 ? "recensione" : "recensioni"} salvate su Neon.`
+                        : "Nuova azienda inserita nel database Neon."
+                );
             } else {
                 await api.put(`/admin/aziende/${encodeURIComponent(formModal.id)}`, payload, {
                     headers: adminHeaders(),
                 });
+                if (pendingReviewPayload) {
+                    await api.post(
+                        "/admin/company-reviews",
+                        {
+                            ...pendingReviewPayload,
+                            azienda_id: formModal.id,
+                            azienda_nome: payload.nome,
+                        },
+                        { headers: adminHeaders() }
+                    );
+                }
                 toast.success("Profilo azienda aggiornato.");
             }
             setFormModal(null);
+            setCompanyReviews([]);
+            setReviewDraft(emptyReviewDraft());
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
         } catch (err) {
             toast.error(formatApiError(err));
@@ -878,6 +1096,240 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             <SelectItem value="pro">PRO</SelectItem>
                                         </SelectContent>
                                     </Select>
+                                </div>
+                            </div>
+
+                            {/* Gestione Recensioni Azienda su Neon */}
+                            <div
+                                className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3"
+                                data-testid="admin-azienda-reviews-section"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <Star className="h-4 w-4 text-brand" />
+                                        <h3 className="font-display font-bold text-sm text-white">
+                                            Recensioni dell&apos;azienda ({companyReviews.length})
+                                        </h3>
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">
+                                        Salvate su Neon e visibili nella scheda azienda e sul sito
+                                    </span>
+                                </div>
+
+                                {/* Lista recensioni collegate */}
+                                {reviewsLoading ? (
+                                    <p className="text-xs text-slate-400">Caricamento recensioni…</p>
+                                ) : companyReviews.length > 0 ? (
+                                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1" data-testid="admin-azienda-reviews-list">
+                                        {companyReviews.map((rev) => {
+                                            const busy = reviewBusyId === rev.id;
+                                            return (
+                                                <div
+                                                    key={rev.id}
+                                                    data-testid={`admin-azienda-review-item-${rev.id}`}
+                                                    className="rounded-xl border border-white/10 bg-navy-800/70 p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
+                                                >
+                                                    <div className="min-w-0 space-y-1">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <Stars value={rev.rating} className="h-3.5 w-3.5" />
+                                                            <span className="text-xs font-bold text-white">{rev.author_name}</span>
+                                                            <span
+                                                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                                    rev.is_active
+                                                                        ? "bg-emerald-500/15 text-emerald-400"
+                                                                        : "bg-amber-500/15 text-amber-300"
+                                                                }`}
+                                                            >
+                                                                {rev.is_active ? "Attiva" : "Nascosta"}
+                                                            </span>
+                                                            {rev.location && (
+                                                                <span className="text-[11px] text-slate-400">{rev.location}</span>
+                                                            )}
+                                                            {rev.service_category && (
+                                                                <span className="text-[11px] text-brand">{rev.service_category}</span>
+                                                            )}
+                                                        </div>
+                                                        <p className="text-xs text-slate-300 line-clamp-2">{rev.comment}</p>
+                                                        {rev.positiva && (
+                                                            <p className="text-[11px] text-emerald-300/90">
+                                                                Positiva: {rev.positiva}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            disabled={busy}
+                                                            onClick={() => handleToggleCompanyReview(rev)}
+                                                            className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10 gap-1"
+                                                        >
+                                                            {rev.is_active ? (
+                                                                <>
+                                                                    <EyeOff className="h-3 w-3" /> Nascondi
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Eye className="h-3 w-3 text-emerald-400" /> Mostra
+                                                                </>
+                                                            )}
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            disabled={busy}
+                                                            onClick={() => handleDeleteCompanyReview(rev)}
+                                                            className="h-7 px-2 rounded-lg text-[11px] text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                                            aria-label="Elimina recensione"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : null}
+
+                                {/* Inserisci nuova recensione */}
+                                <div className="pt-2 border-t border-white/10 space-y-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Nome autore / cliente</Label>
+                                            <Input
+                                                value={reviewDraft.author_name}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, author_name: e.target.value }))
+                                                }
+                                                placeholder="Es. Marco Bellini"
+                                                data-testid="admin-azienda-review-author"
+                                                className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Valutazione (1–5 stelle)</Label>
+                                            <div className="flex items-center gap-1 h-9 px-2.5 rounded-lg bg-navy/80 border border-white/10">
+                                                {[1, 2, 3, 4, 5].map((starVal) => (
+                                                    <button
+                                                        key={starVal}
+                                                        type="button"
+                                                        onClick={() => setReviewDraft((d) => ({ ...d, rating: starVal }))}
+                                                        data-testid={`admin-azienda-review-star-${starVal}`}
+                                                        className="p-0.5 transition-transform hover:scale-110"
+                                                        aria-label={`${starVal} stelle`}
+                                                    >
+                                                        <Star
+                                                            className={`h-4 w-4 ${
+                                                                starVal <= reviewDraft.rating
+                                                                    ? "fill-brand-amber text-brand-amber"
+                                                                    : "text-slate-600"
+                                                            }`}
+                                                        />
+                                                    </button>
+                                                ))}
+                                                <span className="ml-auto text-xs font-semibold text-slate-300">
+                                                    {reviewDraft.rating}/5
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Data (opzionale)</Label>
+                                            <Input
+                                                type="date"
+                                                value={reviewDraft.created_at}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, created_at: e.target.value }))
+                                                }
+                                                data-testid="admin-azienda-review-date"
+                                                className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Città / zona (opzionale)</Label>
+                                            <Input
+                                                value={reviewDraft.location}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, location: e.target.value }))
+                                                }
+                                                placeholder="Es. Milano, Roma"
+                                                data-testid="admin-azienda-review-location"
+                                                className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Servizio / categoria (opzionale)</Label>
+                                            <Input
+                                                value={reviewDraft.service_category}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, service_category: e.target.value }))
+                                                }
+                                                placeholder="Es. Idraulico, Ponteggi, Edilizia"
+                                                data-testid="admin-azienda-review-category"
+                                                className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-slate-300 text-xs">Positiva (opzionale)</Label>
+                                            <Input
+                                                value={reviewDraft.positiva}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, positiva: e.target.value }))
+                                                }
+                                                placeholder="Es. Puntualità, Qualità, Professionalità"
+                                                data-testid="admin-azienda-review-positiva"
+                                                className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label className="text-slate-300 text-xs">Testo recensione</Label>
+                                        <Textarea
+                                            rows={2}
+                                            value={reviewDraft.comment}
+                                            onChange={(e) =>
+                                                setReviewDraft((d) => ({ ...d, comment: e.target.value }))
+                                            }
+                                            placeholder="Scrivi l'esperienza del cliente con l'azienda…"
+                                            data-testid="admin-azienda-review-comment"
+                                            className="bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={reviewDraft.is_active}
+                                                onChange={(e) =>
+                                                    setReviewDraft((d) => ({ ...d, is_active: e.target.checked }))
+                                                }
+                                                data-testid="admin-azienda-review-active"
+                                                className="h-3.5 w-3.5 accent-[#FF5A1F]"
+                                            />
+                                            Attiva / visibile sul sito
+                                        </label>
+
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={addingReviewBusy}
+                                            onClick={handleAddReviewToList}
+                                            data-testid="admin-azienda-review-add-button"
+                                            className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 h-8 text-xs font-semibold gap-1.5"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                            {addingReviewBusy ? "Salvataggio…" : "Aggiungi recensione"}
+                                        </Button>
+                                    </div>
                                 </div>
                             </div>
 

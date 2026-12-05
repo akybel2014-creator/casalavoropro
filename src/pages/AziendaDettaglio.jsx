@@ -20,7 +20,7 @@ import {
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
-import { Stars } from "@/components/StarRating";
+import ReviewCard from "@/components/ReviewCard";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
@@ -32,14 +32,6 @@ function resolvePhotoUrl(path) {
     if (!path) return "";
     if (path.startsWith("http") || path.startsWith("/") || path.startsWith("data:")) return path;
     return `${FILES_BASE}${path}`;
-}
-
-function dataIt(iso) {
-    try {
-        return new Date(iso).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" });
-    } catch {
-        return "";
-    }
 }
 
 export default function AziendaDettaglio() {
@@ -183,16 +175,13 @@ export default function AziendaDettaglio() {
                                 ) : (
                                     <div className="mt-5 space-y-4">
                                         {recensioni.map((r) => (
-                                            <div key={r.id} className="rounded-2xl border border-white/5 bg-navy/60 p-5" data-testid={`company-review-${r.id}`}>
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <div className="flex items-center gap-3">
-                                                        <Stars value={r.voto} />
-                                                        <span className="text-sm font-semibold text-white">{r.client_name}</span>
-                                                    </div>
-                                                    <span className="text-xs text-slate-500">{dataIt(r.created_at)}</span>
-                                                </div>
-                                                <p className="mt-2 text-sm text-slate-300">{r.commento}</p>
-                                            </div>
+                                            <ReviewCard
+                                                key={r.id}
+                                                review={r}
+                                                showCompanyName={false}
+                                                testIdPrefix="company-review"
+                                                className="bg-navy/60 border-white/5"
+                                            />
                                         ))}
                                     </div>
                                 )}

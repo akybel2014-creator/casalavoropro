@@ -1,26 +1,10 @@
 import { useEffect, useState } from "react";
-import { MapPin, Quote, ShieldCheck, Star } from "lucide-react";
+import { ShieldCheck, Star } from "lucide-react";
 import { api } from "@/lib/api";
 import { Stars } from "@/components/StarRating";
+import ReviewCard from "@/components/ReviewCard";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-
-function initialsFor(name) {
-    const parts = String(name || "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-    if (parts.length === 0) return "CL";
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function formatReviewDate(isoStr) {
-    if (!isoStr) return "";
-    const d = new Date(isoStr);
-    if (Number.isNaN(d.getTime())) return "";
-    return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" });
-}
 
 export default function CompanyReviewsSection({
     id = "recensioni",
@@ -30,6 +14,7 @@ export default function CompanyReviewsSection({
     maxItems = 6,
     variant = "default",
     category = "",
+    aziendaId = "",
     className = "",
 }) {
     const [items, setItems] = useState([]);
@@ -44,6 +29,7 @@ export default function CompanyReviewsSection({
         const params = new URLSearchParams();
         params.set("limit", "24");
         if (category) params.set("category", category);
+        if (aziendaId) params.set("azienda_id", aziendaId);
 
         api.get(`/company-reviews?${params.toString()}`)
             .then(({ data }) => {
@@ -73,7 +59,7 @@ export default function CompanyReviewsSection({
         return () => {
             alive = false;
         };
-    }, [category]);
+    }, [category, aziendaId]);
 
     const visibleItems = showAll ? items : items.slice(0, maxItems);
     const isCompact = variant === "compact";
@@ -160,65 +146,7 @@ export default function CompanyReviewsSection({
                             data-testid="company-reviews-grid"
                         >
                             {visibleItems.map((rev) => (
-                                <article
-                                    key={rev.id}
-                                    data-testid={`company-review-card-${rev.id}`}
-                                    className="flex flex-col justify-between rounded-2xl border border-white/10 bg-navy-700/60 p-6 hover:border-brand/40 transition-colors"
-                                >
-                                    <div>
-                                        <div className="flex items-center justify-between gap-2 mb-4">
-                                            <div className="flex items-center gap-2">
-                                                <Stars value={rev.rating} className="h-4 w-4" />
-                                                <span className="text-xs font-bold text-brand-amber">
-                                                    {rev.rating}.0
-                                                </span>
-                                            </div>
-                                            {rev.created_at && (
-                                                <time
-                                                    dateTime={rev.created_at}
-                                                    className="text-[11px] text-slate-500"
-                                                >
-                                                    {formatReviewDate(rev.created_at)}
-                                                </time>
-                                            )}
-                                        </div>
-
-                                        <div className="relative">
-                                            <Quote
-                                                className="h-5 w-5 text-brand/30 mb-2"
-                                                aria-hidden="true"
-                                            />
-                                            <p className="text-sm text-slate-200 leading-relaxed">
-                                                {rev.comment}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between gap-3">
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <div className="h-10 w-10 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-xs text-brand">
-                                                {initialsFor(rev.author_name)}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <p className="font-display font-bold text-sm text-white truncate">
-                                                    {rev.author_name}
-                                                </p>
-                                                {rev.location && (
-                                                    <p className="text-xs text-slate-400 flex items-center gap-1 truncate">
-                                                        <MapPin className="h-3 w-3 text-brand shrink-0" />
-                                                        <span className="truncate">{rev.location}</span>
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        {rev.service_category && (
-                                            <span className="shrink-0 rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-                                                {rev.service_category}
-                                            </span>
-                                        )}
-                                    </div>
-                                </article>
+                                <ReviewCard key={rev.id} review={rev} showCompanyName={!aziendaId} />
                             ))}
                         </div>
 

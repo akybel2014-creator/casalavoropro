@@ -165,9 +165,12 @@ export interface RecensioneDoc {
 
 export interface CompanyReviewDoc {
   id: string;
+  azienda_id: string | null;
+  azienda_nome: string | null;
   author_name: string;
   rating: number;
   comment: string;
+  positiva: string | null;
   location: string | null;
   service_category: string | null;
   is_active: boolean;

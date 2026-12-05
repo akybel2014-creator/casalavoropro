@@ -128,6 +128,59 @@ async function edgeQuery(text: string, params: any[] = []) {
   }
 }
 
+function parseIncomingReviewInputEdge(raw: any, index?: number) {
+  const prefix = index !== undefined ? `Recensione #${index + 1}: ` : "";
+  const authorName = String(raw?.author_name || "").trim();
+  const comment = String(raw?.comment || "").trim();
+  const ratingNum = Number(raw?.rating);
+  const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
+  if (authorName.length < 2) {
+    return { error: `${prefix}Inserisci il nome dell'autore o cliente (minimo 2 caratteri).` };
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return { error: `${prefix}La valutazione deve essere compresa tra 1 e 5 stelle.` };
+  }
+  if (comment.length < 3) {
+    return { error: `${prefix}Inserisci il testo della recensione.` };
+  }
+  return {
+    data: {
+      author_name: authorName,
+      rating,
+      comment,
+      positiva: raw?.positiva ? String(raw.positiva).trim() : null,
+      location: raw?.location ? String(raw.location).trim() : null,
+      service_category: raw?.service_category ? String(raw.service_category).trim() : null,
+      is_active: raw?.is_active !== undefined ? Boolean(raw.is_active) : true,
+      created_at: normalizeReviewCreatedAt(raw?.created_at),
+    },
+  };
+}
+
+async function recomputeAziendaRatingEdge(aziendaId: string | null | undefined) {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) return;
+  const aggRes = await edgeQuery(
+    `SELECT
+       (
+         (SELECT COUNT(*)::int FROM recensioni WHERE azienda_id::text = $1) +
+         (SELECT COUNT(*)::int FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE)
+       ) AS total_count,
+       (
+         COALESCE((SELECT SUM(voto)::float FROM recensioni WHERE azienda_id::text = $1), 0) +
+         COALESCE((SELECT SUM(rating)::float FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE), 0)
+       ) AS total_sum`,
+    [cleanId]
+  );
+  const totalCount = Number(aggRes.rows[0]?.total_count ?? 0);
+  const totalSum = Number(aggRes.rows[0]?.total_sum ?? 0);
+  const avg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : 0;
+  await edgeQuery(
+    `UPDATE aziende SET rating = $1, recensioni_count = $2 WHERE id::text = $3`,
+    [avg, totalCount, cleanId]
+  );
+}
+
 // ---------- HTTP / COOKIES / JWT HELPERS ----------
 
 function jsonRes(data: unknown, status = 200, extraHeaders?: Headers): Response {
@@ -395,20 +448,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const counts: Record<string, number> = {};
       let neonConnected = false;
       let neonError = "";
-      let companyReviewsTotal = 0;
 
       if (neonConfigured && authorized) {
         try {
           const sql = await ensureNeonSchemaEdge();
           neonConnected = true;
-          const countResults = await sql.transaction((txn) => [
-            ...ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, [])),
-            txn.query(`SELECT COUNT(*)::int AS c FROM company_reviews`, []),
-          ]);
+          const countResults = await sql.transaction((txn) =>
+            ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, []))
+          );
           ALLOWED_IMPORT_TABLES.forEach((tbl, idx) => {
             counts[tbl] = Number(countResults[idx]?.rows[0]?.c ?? 0);
           });
-          companyReviewsTotal = Number(countResults[ALLOWED_IMPORT_TABLES.length]?.rows[0]?.c ?? 0);
         } catch (err: any) {
           neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
         }
@@ -424,7 +474,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         admin_key_configured: adminKeyConfigured,
         tables: [...ALLOWED_IMPORT_TABLES],
         counts,
-        company_reviews_total: companyReviewsTotal,
       });
     }
 
@@ -545,6 +594,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!nome) {
           return jsonRes({ detail: "Il nome dell'azienda è obbligatorio." }, 400);
         }
+
+        const rawReviews = Array.isArray(b.reviews) ? b.reviews : [];
+        const parsedReviews: Array<{
+          author_name: string;
+          rating: number;
+          comment: string;
+          positiva: string | null;
+          location: string | null;
+          service_category: string | null;
+          is_active: boolean;
+          created_at: string;
+        }> = [];
+        for (let i = 0; i < rawReviews.length; i++) {
+          const check = parseIncomingReviewInputEdge(rawReviews[i], i);
+          if ("error" in check && check.error) {
+            return jsonRes({ detail: check.error }, 400);
+          }
+          if (check.data) parsedReviews.push(check.data);
+        }
+
         const parseArrayField = (val: unknown): string[] => {
           if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
           if (typeof val === "string") return val.split(/[,|]/).map((x) => x.trim()).filter(Boolean);
@@ -623,7 +692,35 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             createdAt,
           ]
         );
-        return jsonRes({ ok: true, item: mapAziendaRow(inserted.rows[0], false) }, 201);
+
+        const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+        const insertedReviews: any[] = [];
+        for (const rev of parsedReviews) {
+          const revRes = useAutoReviewId
+            ? await edgeQuery(
+                `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+                 RETURNING *`,
+                [id, nome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+              )
+            : await edgeQuery(
+                `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
+                 RETURNING *`,
+                [newUuidOrHex(), id, nome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+              );
+          insertedReviews.push(mapCompanyReviewRow(revRes.rows[0]));
+        }
+        if (parsedReviews.length > 0) {
+          await recomputeAziendaRatingEdge(id);
+        }
+        const refreshed = parsedReviews.length > 0
+          ? await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [id])
+          : inserted;
+        return jsonRes(
+          { ok: true, item: mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false), reviews: insertedReviews },
+          201
+        );
       }
 
       const adminAzMatch = path.match(/^\/admin\/aziende\/([^/]+)$/);
@@ -733,6 +830,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             aziendaId,
           ]
         );
+        if (b.nome !== undefined) {
+          await edgeQuery(`UPDATE company_reviews SET azienda_nome = $1 WHERE azienda_id::text = $2`, [nextNome, aziendaId]).catch(() => {});
+        }
         return jsonRes({ ok: true, item: mapAziendaRow(updated.rows[0], false) });
       }
 
@@ -745,6 +845,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!delRes.rows[0]) {
           return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         }
+        await edgeQuery(`DELETE FROM company_reviews WHERE azienda_id::text = $1`, [aziendaId]).catch(() => {});
         return jsonRes({ ok: true, id: aziendaId });
       }
 
@@ -1067,6 +1168,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         await ensureNeonSchemaEdge();
         const q = String(url.searchParams.get("q") || "").trim();
+        const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
         const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
         const statusFilter = ["active", "inactive"].includes(statusRaw) ? statusRaw : "all";
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
@@ -1075,35 +1177,46 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const conditions: string[] = [];
         const params: any[] = [];
         let pIdx = 1;
+        if (aziendaId) {
+          conditions.push(`cr.azienda_id::text = $${pIdx++}`);
+          params.push(aziendaId);
+        }
         if (statusFilter === "active") {
-          conditions.push(`COALESCE(is_active, TRUE) = TRUE`);
+          conditions.push(`COALESCE(cr.is_active, TRUE) = TRUE`);
         } else if (statusFilter === "inactive") {
-          conditions.push(`COALESCE(is_active, TRUE) = FALSE`);
+          conditions.push(`COALESCE(cr.is_active, TRUE) = FALSE`);
         }
         if (q) {
           conditions.push(
-            `(COALESCE(author_name, '') ILIKE $${pIdx} OR COALESCE(comment, '') ILIKE $${pIdx} OR COALESCE(location, '') ILIKE $${pIdx} OR COALESCE(service_category, '') ILIKE $${pIdx})`
+            `(COALESCE(cr.author_name, '') ILIKE $${pIdx} OR COALESCE(cr.comment, '') ILIKE $${pIdx} OR COALESCE(cr.location, '') ILIKE $${pIdx} OR COALESCE(cr.service_category, '') ILIKE $${pIdx} OR COALESCE(cr.azienda_nome, '') ILIKE $${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
         }
         const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+        const baseScopeCond = aziendaId ? `WHERE azienda_id::text = $1` : "";
+        const baseScopeParams = aziendaId ? [aziendaId] : [];
         const [listRes, totalRes, countsRes] = await Promise.all([
           edgeQuery(
-            `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
-             FROM company_reviews ${whereSql}
-             ORDER BY created_at DESC
+            `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
+                    cr.author_name, cr.rating, cr.comment, cr.positiva, cr.location, cr.service_category,
+                    cr.is_active, cr.created_at
+             FROM company_reviews cr
+             LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
+             ${whereSql}
+             ORDER BY cr.created_at DESC
              LIMIT $${pIdx++} OFFSET $${pIdx++}`,
             [...params, limit, offset]
           ),
-          edgeQuery(`SELECT COUNT(*)::int AS total FROM company_reviews ${whereSql}`, params),
+          edgeQuery(`SELECT COUNT(*)::int AS total FROM company_reviews cr ${whereSql}`, params),
           edgeQuery(
             `SELECT
                COUNT(*)::int AS all_total,
                COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::int AS active_total,
                COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = FALSE)::int AS inactive_total,
                COALESCE(ROUND(AVG(rating) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::numeric, 1), 0)::float AS average_rating
-             FROM company_reviews`
+             FROM company_reviews ${baseScopeCond}`,
+            baseScopeParams
           ),
         ]);
         const c = countsRes.rows[0] || {};
@@ -1123,40 +1236,35 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const schemaMeta = await getEdgeSchemaMeta();
         const b = await readJsonBody(req);
-        const authorName = String(b.author_name || "").trim();
-        const comment = String(b.comment || "").trim();
-        const ratingNum = Number(b.rating);
-        const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
-
-        if (authorName.length < 2) {
-          return jsonRes({ detail: "Inserisci il nome dell'autore o cliente (minimo 2 caratteri)." }, 400);
+        const check = parseIncomingReviewInputEdge(b);
+        if ("error" in check && check.error) {
+          return jsonRes({ detail: check.error }, 400);
         }
-        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-          return jsonRes({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." }, 400);
+        const rev = check.data!;
+        const aziendaId = normalizeNullableId(b.azienda_id);
+        let aziendaNome = b.azienda_nome ? String(b.azienda_nome).trim() : null;
+        if (aziendaId && !aziendaNome) {
+          const azRes = await edgeQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+          if (azRes.rows[0]?.nome) aziendaNome = String(azRes.rows[0].nome).trim();
         }
-        if (comment.length < 3) {
-          return jsonRes({ detail: "Inserisci il testo della recensione." }, 400);
-        }
-
-        const location = b.location ? String(b.location).trim() : null;
-        const serviceCategory = b.service_category ? String(b.service_category).trim() : null;
-        const isActive = b.is_active !== undefined ? Boolean(b.is_active) : true;
-        const createdAt = normalizeReviewCreatedAt(b.created_at);
         const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
 
         const inserted = useAutoId
           ? await edgeQuery(
-              `INSERT INTO company_reviews (author_name, rating, comment, location, service_category, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
                RETURNING *`,
-              [authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+              [aziendaId, aziendaNome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
             )
           : await edgeQuery(
-              `INSERT INTO company_reviews (id, author_name, rating, comment, location, service_category, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
                RETURNING *`,
-              [newUuidOrHex(), authorName, rating, comment, location, serviceCategory, isActive, createdAt]
+              [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
             );
+        if (aziendaId) {
+          await recomputeAziendaRatingEdge(aziendaId);
+        }
         return jsonRes({ ok: true, item: mapCompanyReviewRow(inserted.rows[0]) }, 201);
       }
 
@@ -1186,6 +1294,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
           return jsonRes({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." }, 400);
         }
+        const nextAziendaId = b.azienda_id !== undefined ? normalizeNullableId(b.azienda_id) : normalizeNullableId(cur.azienda_id);
+        let nextAziendaNome =
+          b.azienda_nome !== undefined
+            ? b.azienda_nome
+              ? String(b.azienda_nome).trim()
+              : null
+            : cur.azienda_nome || null;
+        if (nextAziendaId && (!nextAziendaNome || b.azienda_id !== undefined)) {
+          const azRes = await edgeQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [nextAziendaId]);
+          if (azRes.rows[0]?.nome) nextAziendaNome = String(azRes.rows[0].nome).trim();
+        }
+        const nextPositiva =
+          b.positiva !== undefined ? (b.positiva ? String(b.positiva).trim() : null) : cur.positiva || null;
         const nextLocation =
           b.location !== undefined ? (b.location ? String(b.location).trim() : null) : cur.location || null;
         const nextCategory =
@@ -1204,17 +1325,38 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
         const updated = await edgeQuery(
           `UPDATE company_reviews SET
-             author_name = $1,
-             rating = $2,
-             comment = $3,
-             location = $4,
-             service_category = $5,
-             is_active = $6,
-             created_at = $7::timestamptz
-           WHERE id::text = $8
+             azienda_id = $1,
+             azienda_nome = $2,
+             author_name = $3,
+             rating = $4,
+             comment = $5,
+             positiva = $6,
+             location = $7,
+             service_category = $8,
+             is_active = $9,
+             created_at = $10::timestamptz
+           WHERE id::text = $11
            RETURNING *`,
-          [nextAuthor, nextRating, nextComment, nextLocation, nextCategory, nextIsActive, nextCreatedAt, reviewId]
+          [
+            nextAziendaId,
+            nextAziendaNome,
+            nextAuthor,
+            nextRating,
+            nextComment,
+            nextPositiva,
+            nextLocation,
+            nextCategory,
+            nextIsActive,
+            nextCreatedAt,
+            reviewId,
+          ]
         );
+        if (cur.azienda_id && cur.azienda_id !== nextAziendaId) {
+          await recomputeAziendaRatingEdge(cur.azienda_id);
+        }
+        if (nextAziendaId) {
+          await recomputeAziendaRatingEdge(nextAziendaId);
+        }
         return jsonRes({ ok: true, item: mapCompanyReviewRow(updated.rows[0]) });
       }
 
@@ -1224,9 +1366,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         await ensureNeonSchemaEdge();
         const reviewId = decodeURIComponent(adminReviewMatch[1]).trim();
-        const delRes = await edgeQuery(`DELETE FROM company_reviews WHERE id::text = $1 RETURNING id`, [reviewId]);
+        const delRes = await edgeQuery(`DELETE FROM company_reviews WHERE id::text = $1 RETURNING id, azienda_id`, [reviewId]);
         if (!delRes.rows[0]) {
           return jsonRes({ detail: "Recensione non trovata." }, 404);
+        }
+        if (delRes.rows[0].azienda_id) {
+          await recomputeAziendaRatingEdge(delRes.rows[0].azienda_id);
         }
         return jsonRes({ ok: true, id: reviewId });
       }
@@ -1436,30 +1581,48 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 24)));
       const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
       const category = String(url.searchParams.get("category") || "").trim();
+      const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
 
-      const conditions = ["COALESCE(is_active, TRUE) = TRUE"];
-      const params: any[] = [];
-      let pIdx = 1;
-      if (category) {
-        conditions.push(`COALESCE(service_category, '') ILIKE $${pIdx++}`);
-        params.push(category);
+      const baseConds = [
+        "COALESCE(cr.is_active, TRUE) = TRUE",
+        "(cr.azienda_id IS NULL OR a.id IS NULL OR COALESCE(a.suspended, FALSE) = FALSE)",
+      ];
+      const baseParams: any[] = [];
+      let baseIdx = 1;
+      if (aziendaId) {
+        baseConds.push(`cr.azienda_id::text = $${baseIdx++}`);
+        baseParams.push(aziendaId);
       }
-      const whereSql = `WHERE ${conditions.join(" AND ")}`;
+
+      const listConds = [...baseConds];
+      const listParams = [...baseParams];
+      let listIdx = baseIdx;
+      if (category) {
+        listConds.push(`COALESCE(cr.service_category, '') ILIKE $${listIdx++}`);
+        listParams.push(category);
+      }
+      const baseWhereSql = `WHERE ${baseConds.join(" AND ")}`;
+      const listWhereSql = `WHERE ${listConds.join(" AND ")}`;
       const [listRes, statsRes] = await Promise.all([
         edgeQuery(
-          `SELECT id, author_name, rating, comment, location, service_category, is_active, created_at
-           FROM company_reviews
-           ${whereSql}
-           ORDER BY created_at DESC
-           LIMIT $${pIdx++} OFFSET $${pIdx++}`,
-          [...params, limit, offset]
+          `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
+                  cr.author_name, cr.rating, cr.comment, cr.positiva, cr.location, cr.service_category,
+                  cr.is_active, cr.created_at
+           FROM company_reviews cr
+           LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
+           ${listWhereSql}
+           ORDER BY cr.created_at DESC
+           LIMIT $${listIdx++} OFFSET $${listIdx++}`,
+          [...listParams, limit, offset]
         ),
         edgeQuery(
           `SELECT
              COUNT(*)::int AS total,
-             COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS average_rating
-           FROM company_reviews
-           WHERE COALESCE(is_active, TRUE) = TRUE`
+             COALESCE(ROUND(AVG(cr.rating)::numeric, 1), 0)::float AS average_rating
+           FROM company_reviews cr
+           LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
+           ${baseWhereSql}`,
+          baseParams
         ),
       ]);
       const stats = statsRes.rows[0] || {};
@@ -1904,19 +2067,60 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url).catch(() => null);
       const adminAccess = isAdminAuthorizedEdge(req, user);
       const azRes = await edgeQuery(
-        `SELECT id, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, nome, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
         [aziendaId]
       );
       if (azRes.rows[0] && Boolean(azRes.rows[0].suspended) && !adminAccess) {
         return jsonRes({ detail: "Azienda non trovata" }, 404);
       }
       if (sub === "recensioni") {
-        const { rows } = await edgeQuery(
-          `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
-           FROM recensioni WHERE azienda_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
-          [aziendaId]
+        await ensureNeonSchemaEdge();
+        const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
+        const [jobRes, companyRevRes] = await Promise.all([
+          edgeQuery(
+            `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
+             FROM recensioni WHERE azienda_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
+            [aziendaId]
+          ),
+          edgeQuery(
+            `SELECT id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at
+             FROM company_reviews
+             WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
+             ORDER BY created_at DESC LIMIT 50`,
+            [aziendaId]
+          ),
+        ]);
+        const normalizedJob = jobRes.rows.map((r: any) => ({
+          id: String(r.id),
+          richiesta_id: r.richiesta_id || null,
+          azienda_id: String(r.azienda_id || aziendaId),
+          azienda_nome: azNome,
+          client_id: r.client_id || null,
+          client_name: String(r.client_name || "").trim(),
+          author_name: String(r.client_name || "").trim(),
+          voto: Number(r.voto) || 5,
+          rating: Number(r.voto) || 5,
+          commento: String(r.commento || "").trim(),
+          comment: String(r.commento || "").trim(),
+          positiva: null,
+          location: null,
+          service_category: null,
+          created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+        }));
+        const normalizedCompany = companyRevRes.rows.map((r: any) => {
+          const mapped = mapCompanyReviewRow(r)!;
+          return {
+            ...mapped,
+            azienda_nome: mapped.azienda_nome || azNome,
+            client_name: mapped.author_name,
+            voto: mapped.rating,
+            commento: mapped.comment,
+          };
+        });
+        const combined = [...normalizedCompany, ...normalizedJob].sort((a, b) =>
+          String(b.created_at).localeCompare(String(a.created_at))
         );
-        return jsonRes(rows);
+        return jsonRes(combined.slice(0, 50));
       }
       const { rows } = await edgeQuery(
         `SELECT id, titolo, descrizione, zona, tipo_contratto, retribuzione, contatto_email, contatto_telefono,

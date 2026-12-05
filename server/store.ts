@@ -168,11 +168,14 @@ export interface CompanyReviewDoc {
   azienda_id: string | null;
   azienda_nome: string | null;
   author_name: string;
+  author_meta: string | null;
+  avatar_url: string | null;
   rating: number;
   comment: string;
   positiva: string | null;
   location: string | null;
   service_category: string | null;
+  period_label: string | null;
   is_active: boolean;
   created_at: string;
 }

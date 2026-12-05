@@ -146,11 +146,14 @@ function parseIncomingReviewInputEdge(raw: any, index?: number) {
   return {
     data: {
       author_name: authorName,
+      author_meta: raw?.author_meta ? String(raw.author_meta).trim() : null,
+      avatar_url: raw?.avatar_url ? String(raw.avatar_url).trim() : null,
       rating,
       comment,
       positiva: raw?.positiva ? String(raw.positiva).trim() : null,
       location: raw?.location ? String(raw.location).trim() : null,
       service_category: raw?.service_category ? String(raw.service_category).trim() : null,
+      period_label: raw?.period_label ? String(raw.period_label).trim() : null,
       is_active: raw?.is_active !== undefined ? Boolean(raw.is_active) : true,
       created_at: normalizeReviewCreatedAt(raw?.created_at),
     },
@@ -598,11 +601,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const rawReviews = Array.isArray(b.reviews) ? b.reviews : [];
         const parsedReviews: Array<{
           author_name: string;
+          author_meta: string | null;
+          avatar_url: string | null;
           rating: number;
           comment: string;
           positiva: string | null;
           location: string | null;
           service_category: string | null;
+          period_label: string | null;
           is_active: boolean;
           created_at: string;
         }> = [];
@@ -698,16 +704,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         for (const rev of parsedReviews) {
           const revRes = useAutoReviewId
             ? await edgeQuery(
-                `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+                `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
                  RETURNING *`,
-                [id, nome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+                [id, nome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
               )
             : await edgeQuery(
-                `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
+                `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
                  RETURNING *`,
-                [newUuidOrHex(), id, nome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+                [newUuidOrHex(), id, nome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
               );
           insertedReviews.push(mapCompanyReviewRow(revRes.rows[0]));
         }
@@ -1199,8 +1205,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const [listRes, totalRes, countsRes] = await Promise.all([
           edgeQuery(
             `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
-                    cr.author_name, cr.rating, cr.comment, cr.positiva, cr.location, cr.service_category,
-                    cr.is_active, cr.created_at
+                    cr.author_name, cr.author_meta, cr.avatar_url, cr.rating, cr.comment, cr.positiva,
+                    cr.location, cr.service_category, cr.period_label, cr.is_active, cr.created_at
              FROM company_reviews cr
              LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
              ${whereSql}
@@ -1251,16 +1257,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
         const inserted = useAutoId
           ? await edgeQuery(
-              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
                RETURNING *`,
-              [aziendaId, aziendaNome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+              [aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
             )
           : await edgeQuery(
-              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
+              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
                RETURNING *`,
-              [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.is_active, rev.created_at]
+              [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
             );
         if (aziendaId) {
           await recomputeAziendaRatingEdge(aziendaId);
@@ -1305,6 +1311,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const azRes = await edgeQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [nextAziendaId]);
           if (azRes.rows[0]?.nome) nextAziendaNome = String(azRes.rows[0].nome).trim();
         }
+        const nextAuthorMeta =
+          b.author_meta !== undefined ? (b.author_meta ? String(b.author_meta).trim() : null) : cur.author_meta || null;
+        const nextAvatarUrl =
+          b.avatar_url !== undefined ? (b.avatar_url ? String(b.avatar_url).trim() : null) : cur.avatar_url || null;
         const nextPositiva =
           b.positiva !== undefined ? (b.positiva ? String(b.positiva).trim() : null) : cur.positiva || null;
         const nextLocation =
@@ -1315,6 +1325,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? String(b.service_category).trim()
               : null
             : cur.service_category || null;
+        const nextPeriodLabel =
+          b.period_label !== undefined ? (b.period_label ? String(b.period_label).trim() : null) : cur.period_label || null;
         const nextIsActive = b.is_active !== undefined ? Boolean(b.is_active) : cur.is_active !== false;
         const nextCreatedAt =
           b.created_at !== undefined && String(b.created_at).trim()
@@ -1328,24 +1340,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              azienda_id = $1,
              azienda_nome = $2,
              author_name = $3,
-             rating = $4,
-             comment = $5,
-             positiva = $6,
-             location = $7,
-             service_category = $8,
-             is_active = $9,
-             created_at = $10::timestamptz
-           WHERE id::text = $11
+             author_meta = $4,
+             avatar_url = $5,
+             rating = $6,
+             comment = $7,
+             positiva = $8,
+             location = $9,
+             service_category = $10,
+             period_label = $11,
+             is_active = $12,
+             created_at = $13::timestamptz
+           WHERE id::text = $14
            RETURNING *`,
           [
             nextAziendaId,
             nextAziendaNome,
             nextAuthor,
+            nextAuthorMeta,
+            nextAvatarUrl,
             nextRating,
             nextComment,
             nextPositiva,
             nextLocation,
             nextCategory,
+            nextPeriodLabel,
             nextIsActive,
             nextCreatedAt,
             reviewId,
@@ -1606,8 +1624,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const [listRes, statsRes] = await Promise.all([
         edgeQuery(
           `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
-                  cr.author_name, cr.rating, cr.comment, cr.positiva, cr.location, cr.service_category,
-                  cr.is_active, cr.created_at
+                  cr.author_name, cr.author_meta, cr.avatar_url, cr.rating, cr.comment, cr.positiva,
+                  cr.location, cr.service_category, cr.period_label, cr.is_active, cr.created_at
            FROM company_reviews cr
            LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
            ${listWhereSql}
@@ -2083,7 +2101,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [aziendaId]
           ),
           edgeQuery(
-            `SELECT id, azienda_id, azienda_nome, author_name, rating, comment, positiva, location, service_category, is_active, created_at
+            `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at
              FROM company_reviews
              WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
              ORDER BY created_at DESC LIMIT 50`,
@@ -2098,6 +2116,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           client_id: r.client_id || null,
           client_name: String(r.client_name || "").trim(),
           author_name: String(r.client_name || "").trim(),
+          author_meta: null,
+          avatar_url: null,
           voto: Number(r.voto) || 5,
           rating: Number(r.voto) || 5,
           commento: String(r.commento || "").trim(),
@@ -2105,6 +2125,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           positiva: null,
           location: null,
           service_category: null,
+          period_label: null,
           created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
         }));
         const normalizedCompany = companyRevRes.rows.map((r: any) => {

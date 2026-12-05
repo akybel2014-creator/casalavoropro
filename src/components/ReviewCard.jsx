@@ -46,19 +46,28 @@ export default function ReviewCard({
 }) {
     const [liked, setLiked] = useState(false);
     const [reported, setReported] = useState(false);
+    const [avatarError, setAvatarError] = useState(false);
 
     const authorName = review.author_name || review.client_name || "Cliente";
+    const avatarUrl = !avatarError && review.avatar_url ? String(review.avatar_url).trim() : "";
     const rating = Math.min(5, Math.max(1, Math.round(Number(review.rating ?? review.voto ?? 5))));
     const comment = review.comment || review.commento || "";
     const positiva = review.positiva || "";
     const servizi = review.service_category || review.servizi || "";
-    const relativeDate = formatRelativePeriod(review.created_at);
-    const secondaryParts = [
-        review.author_badge || "Cliente verificato",
-        review.reviews_count_label || "1 recensione",
-    ];
-    if (review.location) {
-        secondaryParts.push(review.location);
+    const relativeDate = review.period_label || formatRelativePeriod(review.created_at);
+
+    let secondaryText = review.author_meta ? String(review.author_meta).trim() : "";
+    if (!secondaryText) {
+        const secondaryParts = [
+            review.author_badge || "Cliente verificato",
+            review.reviews_count_label || "1 recensione",
+        ];
+        if (review.location) {
+            secondaryParts.push(review.location);
+        }
+        secondaryText = secondaryParts.join(" · ");
+    } else if (review.location && !secondaryText.toLowerCase().includes(String(review.location).toLowerCase())) {
+        secondaryText = `${secondaryText} · ${review.location}`;
     }
 
     const shareUrl =
@@ -100,18 +109,27 @@ export default function ReviewCard({
             className={`flex flex-col justify-between rounded-2xl border border-white/10 bg-navy-700/60 p-5 sm:p-6 hover:border-brand/40 transition-colors ${className}`}
         >
             <div>
-                {/* Header recensione: avatar/iniziale, nome autore, info secondarie e menu ⋮ */}
+                {/* Header recensione: avatar/foto profilo, nome autore, info secondarie e menu ⋮ */}
                 <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-10 w-10 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-xs text-brand">
-                            {initialsFor(authorName)}
-                        </div>
+                        {avatarUrl ? (
+                            <img
+                                src={avatarUrl}
+                                alt={authorName}
+                                onError={() => setAvatarError(true)}
+                                className="h-10 w-10 shrink-0 rounded-full object-cover border border-brand/30 bg-navy-800"
+                            />
+                        ) : (
+                            <div className="h-10 w-10 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-xs text-brand">
+                                {initialsFor(authorName)}
+                            </div>
+                        )}
                         <div className="min-w-0">
                             <p className="font-display font-bold text-sm text-white truncate">
                                 {authorName}
                             </p>
                             <p className="text-xs text-slate-400 truncate">
-                                {secondaryParts.join(" · ")}
+                                {secondaryText}
                             </p>
                             {showCompanyName && review.azienda_nome && (
                                 <p className="mt-0.5 text-[11px] text-brand truncate">

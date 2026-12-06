@@ -97,6 +97,11 @@ export interface AziendaDoc {
   piva: string;
   descrizione: string;
   telefono: string;
+  email?: string;
+  whatsapp?: string;
+  indirizzo?: string;
+  indirizzo_2?: string;
+  indirizzo_3?: string;
   sito: string;
   logo?: string | null;
   foto?: FotoEntry[];
@@ -377,6 +382,13 @@ export function isPublicAziendaDoc(a: any): boolean {
 
 export function cleanAzienda(a: AziendaDoc, dropOwner = false) {
   const copy: any = { ...a };
+  copy.indirizzo = copy.indirizzo || "";
+  copy.indirizzo_2 = copy.indirizzo_2 || "";
+  copy.indirizzo_3 = copy.indirizzo_3 || "";
+  copy.addresses = [copy.indirizzo, copy.indirizzo_2, copy.indirizzo_3]
+    .map((s) => String(s || "").trim())
+    .filter(Boolean);
+  copy.foto = Array.isArray(copy.foto) ? copy.foto : [];
   if (dropOwner) {
     delete copy.owner_id;
     delete copy.created_by_admin;

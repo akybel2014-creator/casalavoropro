@@ -16,6 +16,9 @@ import {
     Camera,
     MessageSquareHeart,
     Megaphone,
+    ChevronLeft,
+    ChevronRight,
+    X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -42,6 +45,7 @@ export default function AziendaDettaglio() {
     const [recensioni, setRecensioni] = useState([]);
     const [offerte, setOfferte] = useState([]);
     const [error, setError] = useState("");
+    const [lightboxIdx, setLightboxIdx] = useState(null);
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
 
     useEffect(() => {
@@ -69,6 +73,11 @@ export default function AziendaDettaglio() {
 
     const descMeta = parseAziendaDescrizione(a?.descrizione);
     const sitoDisplay = a?.sito || descMeta.sito;
+    const sediList = [
+        a?.indirizzo ? { label: "Sede principale / legale", value: a.indirizzo } : null,
+        a?.indirizzo_2 ? { label: "Seconda sede / operativa", value: a.indirizzo_2 } : null,
+        a?.indirizzo_3 ? { label: "Terza sede", value: a.indirizzo_3 } : null,
+    ].filter(Boolean);
 
     return (
         <div className="bg-navy min-h-screen pt-32 sm:pt-36 pb-20">
@@ -113,6 +122,21 @@ export default function AziendaDettaglio() {
                                     </div>
                                 </div>
                                 <p className="mt-6 text-slate-300 leading-relaxed whitespace-pre-line">{descMeta.descrizione || a.descrizione}</p>
+                                {sediList.length > 0 && (
+                                    <div
+                                        className="mt-6 pt-5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+                                        data-testid="company-addresses"
+                                    >
+                                        {sediList.map((sede, idx) => (
+                                            <div key={`${sede.label}-${idx}`} className="rounded-xl border border-white/10 bg-navy/60 p-3.5">
+                                                <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
+                                                    <MapPin className="h-3.5 w-3.5 text-brand shrink-0" /> {sede.label}
+                                                </p>
+                                                <p className="mt-1 text-sm text-white font-medium break-words">{sede.value}</p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
 
                             {a.emergenze && (
@@ -153,14 +177,23 @@ export default function AziendaDettaglio() {
 
                             {a.foto?.length > 0 && (
                                 <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8" data-testid="company-gallery">
-                                    <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
-                                        <Camera className="h-5 w-5 text-brand" /> Lavori realizzati
-                                    </h2>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
+                                            <Camera className="h-5 w-5 text-brand" /> Lavori realizzati
+                                        </h2>
+                                        <span className="text-xs text-slate-400">{a.foto.length} foto</span>
+                                    </div>
                                     <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-4">
                                         {a.foto.map((f, idx) => (
-                                            <div key={f.id || idx} className="relative rounded-2xl overflow-hidden border border-white/10" data-testid={`company-gallery-item-${f.id || idx}`}>
+                                            <button
+                                                type="button"
+                                                key={f.id || idx}
+                                                onClick={() => setLightboxIdx(idx)}
+                                                className="relative rounded-2xl overflow-hidden border border-white/10 text-left focus:outline-none focus:ring-2 focus:ring-brand/60"
+                                                data-testid={`company-gallery-item-${f.id || idx}`}
+                                            >
                                                 <BlurImage src={resolvePhotoUrl(f.path)} alt={f.filename || "Lavoro realizzato"} loading="lazy" imgClassName="w-full h-40 object-cover hover:scale-105" />
-                                            </div>
+                                            </button>
                                         ))}
                                     </div>
                                 </div>
@@ -255,6 +288,12 @@ export default function AziendaDettaglio() {
                                     </div>
                                 )}
                                 <div className="mt-5 space-y-2 text-sm">
+                                    {sediList[0] && (
+                                        <p className="flex items-start gap-2 text-slate-400">
+                                            <MapPin className="h-4 w-4 text-brand shrink-0 mt-0.5" />
+                                            <span>{sediList[0].value}</span>
+                                        </p>
+                                    )}
                                     {a.telefono && (
                                         <p className="flex items-center gap-2 text-slate-400"><Phone className="h-4 w-4 text-brand" /> {a.telefono}</p>
                                     )}
@@ -264,6 +303,58 @@ export default function AziendaDettaglio() {
                                 </div>
                             </div>
                         </aside>
+                    </div>
+                )}
+
+                {lightboxIdx !== null && a?.foto?.[lightboxIdx] && (
+                    <div
+                        className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+                        onClick={() => setLightboxIdx(null)}
+                        data-testid="company-gallery-lightbox"
+                    >
+                        <div
+                            className="relative max-w-4xl w-full flex flex-col items-center gap-3"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => setLightboxIdx(null)}
+                                aria-label="Chiudi galleria"
+                                className="self-end p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                            <div className="relative w-full flex items-center justify-center">
+                                {a.foto.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLightboxIdx((prev) => (prev - 1 + a.foto.length) % a.foto.length)}
+                                        aria-label="Foto precedente"
+                                        className="absolute left-2 sm:left-4 z-10 p-2.5 rounded-full bg-black/60 hover:bg-brand text-white transition-colors"
+                                    >
+                                        <ChevronLeft className="h-5 w-5" />
+                                    </button>
+                                )}
+                                <img
+                                    src={resolvePhotoUrl(a.foto[lightboxIdx].path)}
+                                    alt={a.foto[lightboxIdx].filename || `Lavoro ${lightboxIdx + 1}`}
+                                    className="max-h-[78vh] w-auto max-w-full rounded-2xl border border-white/15 object-contain shadow-2xl"
+                                />
+                                {a.foto.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLightboxIdx((prev) => (prev + 1) % a.foto.length)}
+                                        aria-label="Foto successiva"
+                                        className="absolute right-2 sm:right-4 z-10 p-2.5 rounded-full bg-black/60 hover:bg-brand text-white transition-colors"
+                                    >
+                                        <ChevronRight className="h-5 w-5" />
+                                    </button>
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-300">
+                                {lightboxIdx + 1} / {a.foto.length}
+                            </p>
+                        </div>
                     </div>
                 )}
             </div>

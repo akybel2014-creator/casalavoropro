@@ -857,8 +857,11 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
            emergenze_weekend = $9,
            emergenze_notturno = $10,
            emergenze_telefono = $11,
-           location = $12::jsonb
-         WHERE id::text = $13
+           location = $12::jsonb,
+           indirizzo = $13,
+           indirizzo_2 = $14,
+           indirizzo_3 = $15
+         WHERE id::text = $16
          RETURNING *`,
         [
           b.nome !== undefined && b.nome !== null ? String(b.nome).trim() : cur.nome,
@@ -873,6 +876,9 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
           b.emergenze_notturno !== undefined && b.emergenze_notturno !== null ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
           b.emergenze_telefono !== undefined && b.emergenze_telefono !== null ? String(b.emergenze_telefono).trim() : cur.emergenze_telefono || "",
           nextLocation ? JSON.stringify(nextLocation) : null,
+          b.indirizzo !== undefined && b.indirizzo !== null ? String(b.indirizzo).trim() : cur.indirizzo || "",
+          b.indirizzo_2 !== undefined && b.indirizzo_2 !== null ? String(b.indirizzo_2).trim() : cur.indirizzo_2 || "",
+          b.indirizzo_3 !== undefined && b.indirizzo_3 !== null ? String(b.indirizzo_3).trim() : cur.indirizzo_3 || "",
           cur.id,
         ]
       );
@@ -899,6 +905,9 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
     "piva",
     "descrizione",
     "telefono",
+    "indirizzo",
+    "indirizzo_2",
+    "indirizzo_3",
     "sito",
     "emergenze",
     "emergenze_weekend",
@@ -1098,13 +1107,15 @@ apiRouter.get("/aziende", async (req, res) => {
       }
       if (zona) {
         conditions.push(
-          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
+          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
         );
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
-        conditions.push(`(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`);
+        conditions.push(
+          `(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
+        );
         params.push(`%${q}%`);
         pIdx++;
       }
@@ -1125,7 +1136,7 @@ apiRouter.get("/aziende", async (req, res) => {
       const sql = `
         SELECT
           id, owner_id, nome, categorie, zone, descrizione, telefono, tipo_telefono,
-          email, indirizzo, sito, whatsapp, logo_url, foto, location, emergenze,
+          email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, location, emergenze,
           emergenze_weekend, emergenze_notturno, verified, verificata, is_claimed,
           is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
         FROM aziende
@@ -1178,8 +1189,9 @@ apiRouter.get("/aziende", async (req, res) => {
       const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
       if (!a.categorie.some((c) => cats.includes(c))) return false;
     }
-    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow))) return false;
-    if (qLow && !a.nome.toLowerCase().includes(qLow) && !a.descrizione.toLowerCase().includes(qLow)) return false;
+    const addrAll = [a.indirizzo, a.indirizzo_2, a.indirizzo_3].filter(Boolean).join(" ").toLowerCase();
+    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow)) && !addrAll.includes(zonaLow)) return false;
+    if (qLow && !a.nome.toLowerCase().includes(qLow) && !a.descrizione.toLowerCase().includes(qLow) && !addrAll.includes(qLow)) return false;
     if (verificate && !a.verified) return false;
     if (emergenze && !a.emergenze) return false;
     if (weekend && !a.emergenze_weekend) return false;
@@ -3438,14 +3450,14 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
       }
       if (zona) {
         conditions.push(
-          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
+          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
         );
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
         conditions.push(
-          `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
+          `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -3500,13 +3512,14 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
       const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
       if (!a.categorie.some((c) => cats.includes(c))) return false;
     }
-    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow))) return false;
+    const addrAll = [a.indirizzo, a.indirizzo_2, a.indirizzo_3].filter(Boolean).join(" ").toLowerCase();
+    if (zonaLow && !a.zone.some((z) => z.toLowerCase().includes(zonaLow)) && !addrAll.includes(zonaLow)) return false;
     if (
       qLow &&
       !a.id.toLowerCase().includes(qLow) &&
       !a.nome.toLowerCase().includes(qLow) &&
       !(a as any).email?.toLowerCase().includes(qLow) &&
-      !(a as any).indirizzo?.toLowerCase().includes(qLow) &&
+      !addrAll.includes(qLow) &&
       !a.zone.some((z) => z.toLowerCase().includes(qLow)) &&
       !a.piva.toLowerCase().includes(qLow)
     ) {
@@ -3612,10 +3625,17 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const tipoTelefono = String(b.tipo_telefono || "").trim();
   const email = String(b.email || "").trim().toLowerCase();
   const indirizzo = String(b.indirizzo || "").trim();
+  if (!indirizzo) {
+    res.status(400).json({ detail: "L'indirizzo principale / sede legale è obbligatorio." });
+    return;
+  }
+  const indirizzo2 = String(b.indirizzo_2 || "").trim();
+  const indirizzo3 = String(b.indirizzo_3 || "").trim();
   const sito = String(b.sito || "").trim();
   const whatsapp = String(b.whatsapp || "").trim();
   const logoRaw = b.logo_url ?? b.logo;
   const logoUrl = logoRaw ? String(logoRaw).trim() : null;
+  const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
   const verified = b.verified !== undefined ? Boolean(b.verified) : b.verificata !== undefined ? Boolean(b.verificata) : true;
   const suspended = Boolean(b.suspended);
   const plan = String(b.plan ?? b.piano ?? "free").trim().toLowerCase() === "pro" ? "pro" : "free";
@@ -3634,16 +3654,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       const inserted = await neonQuery(
         `INSERT INTO aziende (
            id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
-           email, indirizzo, sito, whatsapp, logo_url, foto, docs,
+           email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
            verified, verificata, is_claimed, is_verified, is_premium, verification_status,
            plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
            emergenze_telefono, suspended, created_by_admin, created_at
          ) VALUES (
            $1, NULL, $2, $3${catParam.cast}, $4${zoneParam.cast}, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, '[]'::jsonb, '[]'::jsonb,
-           $14, $14, $15, $14, $16, $17,
-           $18, $18, $19, $20, $21, $22,
-           $23, $24, $25, $26::timestamptz
+           $9, $10, $11, $12, $13, $14, $15, $16::jsonb, '[]'::jsonb,
+           $17, $17, $18, $17, $19, $20,
+           $21, $21, $22, $23, $24, $25,
+           $26, $27, $28, $29::timestamptz
          )
          RETURNING *`,
         [
@@ -3657,9 +3677,12 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
           tipoTelefono,
           email,
           indirizzo,
+          indirizzo2,
+          indirizzo3,
           sito,
           whatsapp,
           logoUrl,
+          JSON.stringify(foto),
           verified,
           isClaimed,
           isPremium,
@@ -3722,11 +3745,13 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     tipo_telefono: tipoTelefono,
     email,
     indirizzo,
+    indirizzo_2: indirizzo2,
+    indirizzo_3: indirizzo3,
     sito,
     whatsapp,
     logo: logoUrl,
     logo_url: logoUrl,
-    foto: [],
+    foto,
     docs: [],
     verified,
     verificata: verified,
@@ -3788,6 +3813,13 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
         res.status(400).json({ detail: "Il nome dell'azienda è obbligatorio." });
         return;
       }
+      const nextIndirizzo = b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "";
+      if (b.indirizzo !== undefined && !nextIndirizzo) {
+        res.status(400).json({ detail: "L'indirizzo principale / sede legale è obbligatorio." });
+        return;
+      }
+      const nextIndirizzo2 = b.indirizzo_2 !== undefined ? String(b.indirizzo_2).trim() : cur.indirizzo_2 || "";
+      const nextIndirizzo3 = b.indirizzo_3 !== undefined ? String(b.indirizzo_3).trim() : cur.indirizzo_3 || "";
       const nextCats = parseArrayField(b.categorie, normalizeTextArray(cur.categorie));
       const nextZones = parseArrayField(b.zone, normalizeTextArray(cur.zone));
       const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
@@ -3809,6 +3841,10 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
               ? String(b.logo).trim()
               : null
             : cur.logo_url || null;
+      const nextFoto =
+        b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined
+          ? normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto")
+          : normalizeJsonb(cur.foto, [], "foto");
       const nextPlan =
         b.plan !== undefined || b.piano !== undefined
           ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
@@ -3828,23 +3864,26 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
            tipo_telefono = $7,
            email = $8,
            indirizzo = $9,
-           sito = $10,
-           whatsapp = $11,
-           logo_url = $12,
-           emergenze = $13,
-           emergenze_weekend = $14,
-           emergenze_notturno = $15,
-           emergenze_telefono = $16,
-           verified = $17,
-           verificata = $17,
-           is_verified = $17,
-           verification_status = $18,
-           plan = $19,
-           piano = $19,
-           is_premium = $20,
-           subscription_status = $21,
-           suspended = $22
-         WHERE id::text = $23
+           indirizzo_2 = $10,
+           indirizzo_3 = $11,
+           sito = $12,
+           whatsapp = $13,
+           logo_url = $14,
+           foto = $15::jsonb,
+           emergenze = $16,
+           emergenze_weekend = $17,
+           emergenze_notturno = $18,
+           emergenze_telefono = $19,
+           verified = $20,
+           verificata = $20,
+           is_verified = $20,
+           verification_status = $21,
+           plan = $22,
+           piano = $22,
+           is_premium = $23,
+           subscription_status = $24,
+           suspended = $25
+         WHERE id::text = $26
          RETURNING *`,
         [
           nextNome,
@@ -3855,10 +3894,13 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
           b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
           b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || "",
-          b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "",
+          nextIndirizzo,
+          nextIndirizzo2,
+          nextIndirizzo3,
           b.sito !== undefined ? String(b.sito).trim() : cur.sito || "",
           b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "",
           nextLogoUrl,
+          JSON.stringify(nextFoto),
           b.emergenze !== undefined ? Boolean(b.emergenze) : Boolean(cur.emergenze),
           b.emergenze_weekend !== undefined ? Boolean(b.emergenze_weekend) : Boolean(cur.emergenze_weekend),
           b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
@@ -3902,17 +3944,29 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       if (r.azienda_id === aziendaId) r.azienda_nome = cleanNome;
     }
   }
+  if (b.indirizzo !== undefined) {
+    const cleanAddr = String(b.indirizzo).trim();
+    if (!cleanAddr) {
+      res.status(400).json({ detail: "L'indirizzo principale / sede legale è obbligatorio." });
+      return;
+    }
+    (az as any).indirizzo = cleanAddr;
+  }
+  if (b.indirizzo_2 !== undefined) (az as any).indirizzo_2 = String(b.indirizzo_2).trim();
+  if (b.indirizzo_3 !== undefined) (az as any).indirizzo_3 = String(b.indirizzo_3).trim();
   if (b.categorie !== undefined) az.categorie = parseArrayField(b.categorie, az.categorie);
   if (b.zone !== undefined) az.zone = parseArrayField(b.zone, az.zone);
   if (b.piva !== undefined) az.piva = String(b.piva).trim();
   if (b.descrizione !== undefined) az.descrizione = String(b.descrizione);
   if (b.telefono !== undefined) az.telefono = String(b.telefono).trim();
   if (b.email !== undefined) (az as any).email = String(b.email).trim().toLowerCase();
-  if (b.indirizzo !== undefined) (az as any).indirizzo = String(b.indirizzo).trim();
   if (b.sito !== undefined) az.sito = String(b.sito).trim();
   if (b.logo_url !== undefined || b.logo !== undefined) {
     const logoVal = b.logo_url !== undefined ? b.logo_url : b.logo;
     az.logo = logoVal ? String(logoVal).trim() : null;
+  }
+  if (b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined) {
+    az.foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
   }
   if (b.suspended !== undefined) az.suspended = Boolean(b.suspended);
   if (b.emergenze !== undefined) az.emergenze = Boolean(b.emergenze);

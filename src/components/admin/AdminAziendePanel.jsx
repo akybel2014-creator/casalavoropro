@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
     Building2,
+    Camera,
     CheckCircle2,
     ClipboardPaste,
     Eye,
@@ -25,7 +26,7 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageToDataUrl } from "@/lib/img";
+import { compressImageWithMeta } from "@/lib/img";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
 import { Stars } from "@/components/StarRating";
@@ -46,6 +47,68 @@ function reviewInitials(name) {
     return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+function resolveWorkPhotoUrl(path) {
+    const raw = String(path || "").trim();
+    if (!raw) return "";
+    if (raw.startsWith("http") || raw.startsWith("/") || raw.startsWith("data:")) return raw;
+    return `/api/files/${raw}`;
+}
+
+function parseWorkPhotoUrls(rawText) {
+    const raw = String(rawText || "").trim();
+    if (!raw) return [];
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const urls = [];
+    for (const line of lines) {
+        if (line.startsWith("data:image/")) {
+            urls.push(line);
+            continue;
+        }
+        const tokens = line
+            .split(/[|;]+|,\s*(?=https?:\/\/|\/|data:image\/)|\s+(?=https?:\/\/)/i)
+            .map((t) => t.trim())
+            .filter(Boolean);
+        for (const t of tokens) {
+            if (/^(https?:\/\/|\/|data:image\/)/i.test(t)) {
+                urls.push(t);
+            }
+        }
+    }
+    return urls;
+}
+
+function normalizeWorkPhotos(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .map((item, idx) => {
+            if (typeof item === "string") {
+                const path = item.trim();
+                if (!path) return null;
+                return {
+                    id: `work-${idx}-${Date.now()}`,
+                    path,
+                    filename: path.startsWith("data:image/") ? `lavoro-${idx + 1}.jpg` : path.split("/").pop() || `lavoro-${idx + 1}.jpg`,
+                };
+            }
+            const path = String(item?.path || item?.url || item?.src || "").trim();
+            if (!path) return null;
+            return {
+                id: String(item?.id || `work-${idx}-${Date.now()}`),
+                path,
+                filename: String(item?.filename || item?.name || `lavoro-${idx + 1}.jpg`),
+            };
+        })
+        .filter(Boolean);
+}
+
+function formatImageBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return "";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function emptyCompanyForm() {
     return {
         mode: "create",
@@ -58,8 +121,11 @@ function emptyCompanyForm() {
         whatsapp: "",
         email: "",
         indirizzo: "",
+        indirizzo_2: "",
+        indirizzo_3: "",
         sito: "",
         logo_url: "",
+        foto: [],
         descrizione: "",
         verified: true,
         suspended: false,
@@ -96,13 +162,54 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [reviewBusyId, setReviewBusyId] = useState(null);
     const [saving, setSaving] = useState(false);
     const [logoBusy, setLogoBusy] = useState(false);
+    const [logoMeta, setLogoMeta] = useState(null);
+    const [workPhotoUrlInput, setWorkPhotoUrlInput] = useState("");
+    const [workPhotosBusy, setWorkPhotosBusy] = useState(false);
+    const [reviewAvatarMeta, setReviewAvatarMeta] = useState(null);
     const [actionBusyId, setActionBusyId] = useState(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
     const logoInputRef = useRef(null);
+    const workPhotosInputRef = useRef(null);
     const reviewAvatarInputRef = useRef(null);
     const itemAvatarInputRef = useRef(null);
     const [itemAvatarTargetId, setItemAvatarTargetId] = useState(null);
+    const [dbCategories, setDbCategories] = useState([]);
+
+    const allCategories = useMemo(() => {
+        const seen = new Set();
+        const base = [];
+        const extras = [];
+        for (const cat of SERVICE_CATEGORIES) {
+            const clean = String(cat || "").trim();
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                base.push(clean);
+            }
+        }
+        const dynamicSources = [
+            ...dbCategories,
+            ...aziendeList.flatMap((az) => (Array.isArray(az?.categorie) ? az.categorie : [])),
+        ];
+        for (const cat of dynamicSources) {
+            const clean = String(cat || "").trim();
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                extras.push(clean);
+            }
+        }
+        if (extras.length === 0) return base;
+        extras.sort((a, b) => a.localeCompare(b, "it"));
+        const altriIdx = base.findIndex((c) => c.toLowerCase() === "altri servizi");
+        if (altriIdx >= 0) {
+            return [...base.slice(0, altriIdx), ...extras, ...base.slice(altriIdx)];
+        }
+        return [...base, ...extras];
+    }, [dbCategories, aziendeList]);
 
     const parsedPreviewReviews = useMemo(
         () =>
@@ -155,15 +262,35 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     }, [authorized, scope, statusFilter, loadAziende]);
 
+    useEffect(() => {
+        if (!authorized) return;
+        let cancelled = false;
+        api.get("/aziende/categorie-count")
+            .then(({ data }) => {
+                if (cancelled) return;
+                const keys = data?.counts && typeof data.counts === "object" ? Object.keys(data.counts) : [];
+                setDbCategories(keys);
+            })
+            .catch(() => {
+                // Fallback silenzioso sulle categorie statiche del progetto
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [authorized]);
+
     const resetPasteBox = () => {
         setPastedReviewsText("");
         setPastedAvatarUrl("");
+        setReviewAvatarMeta(null);
         setPastedReviewsActive(true);
     };
 
     const openCreateModal = () => {
         setFormModal(emptyCompanyForm());
         setCompanyReviews([]);
+        setLogoMeta(null);
+        setWorkPhotoUrlInput("");
         resetPasteBox();
         setReviewsLoading(false);
     };
@@ -203,8 +330,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             whatsapp: company.whatsapp || "",
             email: company.email || "",
             indirizzo: company.indirizzo || "",
+            indirizzo_2: company.indirizzo_2 || "",
+            indirizzo_3: company.indirizzo_3 || "",
             sito: company.sito || "",
             logo_url: company.logo_url || company.logo || "",
+            foto: normalizeWorkPhotos(company.foto),
             descrizione: company.descrizione || "",
             verified: Boolean(company.verified),
             suspended: Boolean(company.suspended),
@@ -213,33 +343,149 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             is_public: !company.created_by_admin,
         });
         setCompanyReviews([]);
+        setLogoMeta(null);
+        setWorkPhotoUrlInput("");
         resetPasteBox();
         loadReviewsForCompany(company.id);
     };
 
-    const handleLogoUpload = async (e) => {
-        const file = e.target.files?.[0];
+    const applyCompressedLogoFile = async (file, successMsg) => {
         if (!file || !formModal) return;
         setLogoBusy(true);
         try {
-            const dataUrl = await compressImageToDataUrl(file, { maxWidth: 420, maxHeight: 420, quality: 0.84 });
-            setFormModal((prev) => (prev ? { ...prev, logo_url: dataUrl } : prev));
-            toast.success("Logo compresso e caricato.");
+            const res = await compressImageWithMeta(file, { maxWidth: 512, maxHeight: 512, quality: 0.8 });
+            setFormModal((prev) => (prev ? { ...prev, logo_url: res.dataUrl } : prev));
+            setLogoMeta({
+                width: res.width,
+                height: res.height,
+                sizeBytes: res.sizeBytes,
+                hasTransparency: res.hasTransparency,
+            });
+            toast.success(successMsg);
         } catch (err) {
             toast.error(err?.message || "Errore durante il caricamento del logo.");
         } finally {
             setLogoBusy(false);
-            e.target.value = "";
         }
+    };
+
+    const handleLogoUpload = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        await applyCompressedLogoFile(file, "Logo ridimensionato e compresso (max 512px).");
+    };
+
+    const handleLogoClipboardPaste = async (e) => {
+        const items = Array.from(e.clipboardData?.items || []);
+        const imageItem = items.find((it) => it.type && it.type.startsWith("image/"));
+        if (!imageItem) return;
+        const file = imageItem.getAsFile();
+        if (!file) return;
+        e.preventDefault();
+        await applyCompressedLogoFile(file, "Logo incollato, ridimensionato e compresso (max 512px).");
+    };
+
+    const handleAddWorkPhotoUrls = () => {
+        if (!formModal) return;
+        const urls = parseWorkPhotoUrls(workPhotoUrlInput);
+        if (urls.length === 0) {
+            toast.error("Inserisci almeno un URL immagine valido (es. https://…).");
+            return;
+        }
+        setFormModal((prev) => {
+            if (!prev) return prev;
+            const existingPaths = new Set((prev.foto || []).map((f) => f.path));
+            const nextEntries = urls
+                .filter((u) => !existingPaths.has(u))
+                .map((u, idx) => ({
+                    id: `url-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: u,
+                    filename: u.startsWith("data:image/") ? `lavoro-${(prev.foto?.length || 0) + idx + 1}.jpg` : u.split("/").pop()?.split("?")[0] || `lavoro-${(prev.foto?.length || 0) + idx + 1}.jpg`,
+                }));
+            return { ...prev, foto: [...(prev.foto || []), ...nextEntries] };
+        });
+        setWorkPhotoUrlInput("");
+        toast.success(
+            `${urls.length} ${urls.length === 1 ? "foto aggiunta" : "foto aggiunte"} alla galleria.`
+        );
+    };
+
+    const appendCompressedWorkPhotoFiles = async (files, successLabel) => {
+        if (!files || files.length === 0 || !formModal) return;
+        setWorkPhotosBusy(true);
+        try {
+            const added = [];
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                const res = await compressImageWithMeta(file, { maxWidth: 1400, maxHeight: 1400, quality: 0.8 });
+                added.push({
+                    id: `file-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: res.dataUrl,
+                    filename: file.name || `lavoro-${i + 1}.jpg`,
+                    _meta: {
+                        width: res.width,
+                        height: res.height,
+                        sizeBytes: res.sizeBytes,
+                    },
+                });
+            }
+            setFormModal((prev) => (prev ? { ...prev, foto: [...(prev.foto || []), ...added] } : prev));
+            toast.success(
+                successLabel ||
+                    `${added.length} ${added.length === 1 ? "foto ridimensionata e pronta" : "foto ridimensionate e pronte"} (max 1400px).`
+            );
+        } catch (err) {
+            toast.error(err?.message || "Errore durante il caricamento delle foto.");
+        } finally {
+            setWorkPhotosBusy(false);
+        }
+    };
+
+    const handleWorkPhotosUpload = async (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = "";
+        await appendCompressedWorkPhotoFiles(files);
+    };
+
+    const handleWorkPhotosClipboardPaste = async (e) => {
+        const items = Array.from(e.clipboardData?.items || []);
+        const files = items
+            .filter((it) => it.type && it.type.startsWith("image/"))
+            .map((it) => it.getAsFile())
+            .filter(Boolean);
+        if (files.length === 0) return;
+        const hasText = Boolean(e.clipboardData?.getData("text/plain")?.trim());
+        if (!hasText) {
+            e.preventDefault();
+        }
+        await appendCompressedWorkPhotoFiles(
+            files,
+            `${files.length} ${files.length === 1 ? "foto lavoro incollata e ridimensionata" : "foto lavori incollate e ridimensionate"} (max 1400px).`
+        );
+    };
+
+    const handleRemoveWorkPhoto = (photoId) => {
+        setFormModal((prev) =>
+            prev ? { ...prev, foto: (prev.foto || []).filter((item) => item.id !== photoId) } : prev
+        );
     };
 
     const toggleCategoryChip = (cat) => {
         if (!formModal) return;
-        const current = formModal.categorieText
+        const rawParts = formModal.categorieText
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean);
-        const exists = current.some((c) => c.toLowerCase() === cat.toLowerCase());
+        const current = [];
+        const seen = new Set();
+        for (const item of rawParts) {
+            const key = item.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                current.push(item);
+            }
+        }
+        const exists = seen.has(cat.toLowerCase());
         const next = exists
             ? current.filter((c) => c.toLowerCase() !== cat.toLowerCase())
             : [...current, cat];
@@ -247,16 +493,21 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     };
 
     const compressAvatarFile = async (file) =>
-        compressImageToDataUrl(file, { maxWidth: 256, maxHeight: 256, quality: 0.84 });
+        compressImageWithMeta(file, { maxWidth: 512, maxHeight: 512, quality: 0.8 });
 
     const handleReviewAvatarUpload = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
         setAvatarBusy(true);
         try {
-            const dataUrl = await compressAvatarFile(file);
-            setPastedAvatarUrl(dataUrl);
-            toast.success("Foto profilo caricata e compressa.");
+            const res = await compressAvatarFile(file);
+            setPastedAvatarUrl(res.dataUrl);
+            setReviewAvatarMeta({
+                width: res.width,
+                height: res.height,
+                sizeBytes: res.sizeBytes,
+            });
+            toast.success("Foto profilo ridimensionata e compressa (max 512px).");
         } catch (err) {
             toast.error(err?.message || "Errore durante il caricamento della foto profilo.");
         } finally {
@@ -277,9 +528,14 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
         setAvatarBusy(true);
         try {
-            const dataUrl = await compressAvatarFile(file);
-            setPastedAvatarUrl(dataUrl);
-            toast.success("Immagine profilo incollata dagli appunti.");
+            const res = await compressAvatarFile(file);
+            setPastedAvatarUrl(res.dataUrl);
+            setReviewAvatarMeta({
+                width: res.width,
+                height: res.height,
+                sizeBytes: res.sizeBytes,
+            });
+            toast.success("Immagine profilo incollata, ridimensionata e compressa (max 512px).");
         } catch (err) {
             toast.error(err?.message || "Impossibile leggere l'immagine incollata.");
         } finally {
@@ -296,12 +552,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
         setReviewBusyId(targetId);
         try {
-            const dataUrl = await compressAvatarFile(file);
+            const res = await compressAvatarFile(file);
+            const dataUrl = res.dataUrl;
             if (formModal.mode === "create") {
                 setCompanyReviews((prev) =>
                     prev.map((item) => (item.id === targetId ? { ...item, avatar_url: dataUrl } : item))
                 );
-                toast.success("Foto profilo associata alla recensione.");
+                toast.success(`Foto profilo ridimensionata (${res.width}×${res.height}px) e associata.`);
                 return;
             }
             const { data } = await api.patch(
@@ -433,6 +690,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             toast.error("Il nome dell'azienda è obbligatorio.");
             return;
         }
+        if (!formModal.indirizzo.trim()) {
+            toast.error("L'indirizzo principale / sede legale è obbligatorio.");
+            return;
+        }
 
         const hasPendingPaste = pastedReviewsText.trim().length > 0;
         if (hasPendingPaste && parsedPreviewReviews.length === 0) {
@@ -441,6 +702,21 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             );
             return;
         }
+
+        const pendingWorkUrls = parseWorkPhotoUrls(workPhotoUrlInput);
+        const existingPhotoPaths = new Set((formModal.foto || []).map((f) => f.path));
+        const mergedFoto = [
+            ...(formModal.foto || []).map(({ id, path, filename }) => ({ id, path, filename })),
+            ...pendingWorkUrls
+                .filter((u) => !existingPhotoPaths.has(u))
+                .map((u, idx) => ({
+                    id: `url-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: u,
+                    filename: u.startsWith("data:image/")
+                        ? `lavoro-${(formModal.foto?.length || 0) + idx + 1}.jpg`
+                        : u.split("/").pop()?.split("?")[0] || `lavoro-${(formModal.foto?.length || 0) + idx + 1}.jpg`,
+                })),
+        ];
 
         setSaving(true);
         try {
@@ -459,8 +735,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 whatsapp: formModal.whatsapp.trim(),
                 email: formModal.email.trim(),
                 indirizzo: formModal.indirizzo.trim(),
+                indirizzo_2: formModal.indirizzo_2.trim(),
+                indirizzo_3: formModal.indirizzo_3.trim(),
                 sito: formModal.sito.trim(),
                 logo_url: formModal.logo_url.trim() || null,
+                foto: mergedFoto,
                 descrizione: formModal.descrizione,
                 verified: Boolean(formModal.verified),
                 suspended: Boolean(formModal.suspended),
@@ -506,6 +785,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             }
             setFormModal(null);
             setCompanyReviews([]);
+            setWorkPhotoUrlInput("");
             resetPasteBox();
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
         } catch (err) {
@@ -769,10 +1049,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                         <span className="text-xs text-slate-500">—</span>
                                                     )}
                                                 </div>
-                                                {(az.zone?.length > 0 || az.indirizzo) && (
+                                                {(az.zone?.length > 0 || az.indirizzo || az.indirizzo_2 || az.indirizzo_3) && (
                                                     <p className="mt-2 inline-flex items-start gap-1 text-xs text-slate-400">
                                                         <MapPin className="h-3.5 w-3.5 text-brand shrink-0 mt-0.5" />
-                                                        <span>{az.indirizzo || az.zone.join(", ")}</span>
+                                                        <span>
+                                                            {[az.indirizzo, az.indirizzo_2, az.indirizzo_3].filter(Boolean).join(" · ") ||
+                                                                az.zone.join(", ")}
+                                                        </span>
                                                     </p>
                                                 )}
                                             </td>
@@ -943,7 +1226,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
                         <form onSubmit={handleSaveModal} className="space-y-4">
                             {/* Logo Upload + Preview */}
-                            <div className="rounded-2xl border border-white/10 bg-navy/50 p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+                            <div
+                                onPaste={handleLogoClipboardPaste}
+                                className="rounded-2xl border border-white/10 bg-navy/50 p-4 flex flex-col sm:flex-row sm:items-center gap-4"
+                            >
                                 <AziendaAvatar
                                     nome={formModal.nome || "AZ"}
                                     logo={formModal.logo_url}
@@ -951,12 +1237,15 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     size="h-16 w-16 text-lg"
                                 />
                                 <div className="flex-1 space-y-2">
-                                    <Label className="text-slate-300 text-xs">Logo aziendale (URL o carica immagine)</Label>
+                                    <Label className="text-slate-300 text-xs">Logo aziendale (URL, carica o incolla immagine)</Label>
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Input
                                             value={formModal.logo_url}
-                                            onChange={(e) => setFormModal((p) => ({ ...p, logo_url: e.target.value }))}
-                                            placeholder="https://… oppure carica un file logo"
+                                            onChange={(e) => {
+                                                setLogoMeta(null);
+                                                setFormModal((p) => ({ ...p, logo_url: e.target.value }));
+                                            }}
+                                            placeholder="https://… oppure carica/incolla un file logo"
                                             className="flex-1 min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
                                         />
                                         <input
@@ -982,13 +1271,22 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                 type="button"
                                                 size="sm"
                                                 variant="ghost"
-                                                onClick={() => setFormModal((p) => ({ ...p, logo_url: "" }))}
+                                                onClick={() => {
+                                                    setLogoMeta(null);
+                                                    setFormModal((p) => ({ ...p, logo_url: "" }));
+                                                }}
                                                 className="rounded-xl text-slate-400 hover:text-white text-xs"
                                             >
                                                 Rimuovi
                                             </Button>
                                         )}
                                     </div>
+                                    {logoMeta && (
+                                        <p className="text-[11px] text-emerald-400" data-testid="admin-azienda-logo-resized-notice">
+                                            Anteprima ridimensionata: {logoMeta.width}×{logoMeta.height}px
+                                            {logoMeta.sizeBytes ? ` · ${formatImageBytes(logoMeta.sizeBytes)}` : ""} (pronta per il salvataggio)
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 
@@ -1023,7 +1321,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
                                     <div className="flex flex-wrap gap-1.5 pt-1">
-                                        {SERVICE_CATEGORIES.slice(0, 12).map((cat) => {
+                                        {allCategories.map((cat) => {
                                             const selected = formModal.categorieText
                                                 .split(",")
                                                 .map((s) => s.trim().toLowerCase())
@@ -1045,7 +1343,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         })}
                                     </div>
                                 </div>
-                                <div className="space-y-1.5">
+                                <div className="space-y-1.5 sm:col-span-2">
                                     <Label className="text-slate-300">Città / Zone (separate da virgola)</Label>
                                     <Input
                                         value={formModal.zoneText}
@@ -1055,12 +1353,34 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
                                 </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Indirizzo completo</Label>
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <Label className="text-slate-300">Indirizzo principale / Sede legale *</Label>
                                     <Input
+                                        required
                                         value={formModal.indirizzo}
                                         onChange={(e) => setFormModal((p) => ({ ...p, indirizzo: e.target.value }))}
                                         placeholder="Via Roma 10, Milano"
+                                        data-testid="admin-azienda-input-indirizzo"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Seconda sede / Operativa (opzionale)</Label>
+                                    <Input
+                                        value={formModal.indirizzo_2}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, indirizzo_2: e.target.value }))}
+                                        placeholder="Via Milano 24, Monza"
+                                        data-testid="admin-azienda-input-indirizzo-2"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Terza sede (opzionale)</Label>
+                                    <Input
+                                        value={formModal.indirizzo_3}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, indirizzo_3: e.target.value }))}
+                                        placeholder="Corso Italia 5, Bergamo"
+                                        data-testid="admin-azienda-input-indirizzo-3"
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
                                 </div>
@@ -1168,6 +1488,111 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         </SelectContent>
                                     </Select>
                                 </div>
+                            </div>
+
+                            {/* Foto dei lavori svolti (Galleria portfolio) */}
+                            <div
+                                onPaste={handleWorkPhotosClipboardPaste}
+                                className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3"
+                                data-testid="admin-azienda-work-photos-section"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <Camera className="h-4 w-4 text-brand" />
+                                        <h3 className="font-display font-bold text-sm text-white">
+                                            Foto dei lavori svolti ({formModal.foto?.length || 0})
+                                        </h3>
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">
+                                        Galleria portfolio visibile nella scheda pubblica dell&apos;azienda
+                                    </span>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Textarea
+                                        rows={2}
+                                        value={workPhotoUrlInput}
+                                        onChange={(e) => setWorkPhotoUrlInput(e.target.value)}
+                                        placeholder="Incolla uno o più URL immagini (uno per riga o separati da virgola) oppure incolla un'immagine…"
+                                        data-testid="admin-azienda-work-photos-url-input"
+                                        className="bg-navy/80 border-white/10 text-white text-xs leading-relaxed"
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={!workPhotoUrlInput.trim()}
+                                            onClick={handleAddWorkPhotoUrls}
+                                            data-testid="admin-azienda-work-photos-add-url"
+                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 h-8 text-xs"
+                                        >
+                                            <Plus className="h-3.5 w-3.5 text-brand" /> Aggiungi URL
+                                        </Button>
+                                        <input
+                                            ref={workPhotosInputRef}
+                                            type="file"
+                                            accept="image/*"
+                                            multiple
+                                            onChange={handleWorkPhotosUpload}
+                                            className="hidden"
+                                        />
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={workPhotosBusy}
+                                            onClick={() => workPhotosInputRef.current?.click()}
+                                            data-testid="admin-azienda-work-photos-upload"
+                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 h-8 text-xs"
+                                        >
+                                            <ImagePlus className="h-3.5 w-3.5 text-brand" />
+                                            {workPhotosBusy ? "Ridimensiono…" : "Carica file foto"}
+                                        </Button>
+                                    </div>
+                                    {(formModal.foto || []).some((p) => p._meta) && (
+                                        <p className="text-[11px] text-emerald-400" data-testid="admin-azienda-work-photos-resized-notice">
+                                            Anteprima aggiornata: foto ridimensionate (max 1400px) e compresse, pronte per il salvataggio su Neon.
+                                        </p>
+                                    )}
+                                </div>
+
+                                {formModal.foto?.length > 0 && (
+                                    <div
+                                        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1"
+                                        data-testid="admin-azienda-work-photos-preview"
+                                    >
+                                        {formModal.foto.map((photo, idx) => (
+                                            <div
+                                                key={photo.id || idx}
+                                                className="relative group rounded-xl overflow-hidden border border-white/10 bg-navy-800/70"
+                                                data-testid={`admin-azienda-work-photo-item-${photo.id || idx}`}
+                                            >
+                                                <img
+                                                    src={resolveWorkPhotoUrl(photo.path)}
+                                                    alt={photo.filename || `Lavoro ${idx + 1}`}
+                                                    className="w-full h-24 object-cover"
+                                                />
+                                                {photo._meta && (
+                                                    <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                                        {photo._meta.width}×{photo._meta.height}
+                                                        {photo._meta.sizeBytes ? ` · ${formatImageBytes(photo._meta.sizeBytes)}` : ""}
+                                                    </span>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveWorkPhoto(photo.id)}
+                                                    data-testid={`admin-azienda-work-photo-remove-${photo.id || idx}`}
+                                                    aria-label="Rimuovi foto lavoro"
+                                                    title="Rimuovi foto"
+                                                    className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center transition-colors"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Gestione Recensioni Azienda su Neon (Copia e incolla rapido) */}
@@ -1331,55 +1756,69 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     {/* Foto profilo (avatar) associata: incolla immagine, carica file o URL */}
                                     <div
                                         onPaste={handleClipboardImagePaste}
-                                        className="rounded-xl border border-white/10 bg-navy/70 p-2.5 flex flex-wrap items-center gap-2.5"
+                                        className="rounded-xl border border-white/10 bg-navy/70 p-2.5 space-y-1.5"
                                     >
-                                        {pastedAvatarUrl ? (
-                                            <img
-                                                src={pastedAvatarUrl}
-                                                alt="Anteprima foto profilo"
-                                                className="h-9 w-9 shrink-0 rounded-full object-cover border border-brand/40"
+                                        <div className="flex flex-wrap items-center gap-2.5">
+                                            {pastedAvatarUrl ? (
+                                                <img
+                                                    src={pastedAvatarUrl}
+                                                    alt="Anteprima foto profilo"
+                                                    className="h-9 w-9 shrink-0 rounded-full object-cover border border-brand/40"
+                                                />
+                                            ) : (
+                                                <div className="h-9 w-9 shrink-0 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-slate-400">
+                                                    <ImagePlus className="h-4 w-4" />
+                                                </div>
+                                            )}
+                                            <Input
+                                                value={pastedAvatarUrl}
+                                                onChange={(e) => {
+                                                    setReviewAvatarMeta(null);
+                                                    setPastedAvatarUrl(e.target.value);
+                                                }}
+                                                placeholder="Foto profilo (opzionale): incolla immagine/URL oppure carica file"
+                                                data-testid="admin-azienda-review-avatar-url"
+                                                className="flex-1 min-w-[180px] bg-navy/80 border-white/10 text-white h-8 text-xs"
                                             />
-                                        ) : (
-                                            <div className="h-9 w-9 shrink-0 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-slate-400">
-                                                <ImagePlus className="h-4 w-4" />
-                                            </div>
-                                        )}
-                                        <Input
-                                            value={pastedAvatarUrl}
-                                            onChange={(e) => setPastedAvatarUrl(e.target.value)}
-                                            placeholder="Foto profilo (opzionale): incolla immagine/URL oppure carica file"
-                                            data-testid="admin-azienda-review-avatar-url"
-                                            className="flex-1 min-w-[180px] bg-navy/80 border-white/10 text-white h-8 text-xs"
-                                        />
-                                        <input
-                                            ref={reviewAvatarInputRef}
-                                            type="file"
-                                            accept="image/*"
-                                            onChange={handleReviewAvatarUpload}
-                                            className="hidden"
-                                        />
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            disabled={avatarBusy}
-                                            onClick={() => reviewAvatarInputRef.current?.click()}
-                                            data-testid="admin-azienda-review-avatar-upload"
-                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 h-8 text-xs"
-                                        >
-                                            <ImagePlus className="h-3.5 w-3.5 text-brand" />
-                                            {avatarBusy ? "Carico…" : "Carica foto/avatar"}
-                                        </Button>
-                                        {pastedAvatarUrl && (
+                                            <input
+                                                ref={reviewAvatarInputRef}
+                                                type="file"
+                                                accept="image/*"
+                                                onChange={handleReviewAvatarUpload}
+                                                className="hidden"
+                                            />
                                             <Button
                                                 type="button"
                                                 size="sm"
-                                                variant="ghost"
-                                                onClick={() => setPastedAvatarUrl("")}
-                                                className="rounded-xl text-slate-400 hover:text-white h-8 text-xs px-2"
+                                                variant="outline"
+                                                disabled={avatarBusy}
+                                                onClick={() => reviewAvatarInputRef.current?.click()}
+                                                data-testid="admin-azienda-review-avatar-upload"
+                                                className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 h-8 text-xs"
                                             >
-                                                Rimuovi
+                                                <ImagePlus className="h-3.5 w-3.5 text-brand" />
+                                                {avatarBusy ? "Carico…" : "Carica foto/avatar"}
                                             </Button>
+                                            {pastedAvatarUrl && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => {
+                                                        setReviewAvatarMeta(null);
+                                                        setPastedAvatarUrl("");
+                                                    }}
+                                                    className="rounded-xl text-slate-400 hover:text-white h-8 text-xs px-2"
+                                                >
+                                                    Rimuovi
+                                                </Button>
+                                            )}
+                                        </div>
+                                        {reviewAvatarMeta && (
+                                            <p className="text-[11px] text-emerald-400" data-testid="admin-azienda-review-avatar-resized-notice">
+                                                Avatar ridimensionato: {reviewAvatarMeta.width}×{reviewAvatarMeta.height}px
+                                                {reviewAvatarMeta.sizeBytes ? ` · ${formatImageBytes(reviewAvatarMeta.sizeBytes)}` : ""} (pronto per il salvataggio)
+                                            </p>
                                         )}
                                     </div>
 

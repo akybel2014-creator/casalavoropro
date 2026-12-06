@@ -542,14 +542,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         if (zona) {
           conditions.push(
-            `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
+            `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
           );
           params.push(`%${zona}%`);
           pIdx++;
         }
         if (q) {
           conditions.push(
-            `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
+            `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
@@ -637,10 +637,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const tipoTelefono = String(b.tipo_telefono || "").trim();
         const email = String(b.email || "").trim().toLowerCase();
         const indirizzo = String(b.indirizzo || "").trim();
+        if (!indirizzo) {
+          return jsonRes({ detail: "L'indirizzo principale / sede legale è obbligatorio." }, 400);
+        }
+        const indirizzo2 = String(b.indirizzo_2 || "").trim();
+        const indirizzo3 = String(b.indirizzo_3 || "").trim();
         const sito = String(b.sito || "").trim();
         const whatsapp = String(b.whatsapp || "").trim();
         const logoRaw = b.logo_url ?? b.logo;
         const logoUrl = logoRaw ? String(logoRaw).trim() : null;
+        const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
         const verified = b.verified !== undefined ? Boolean(b.verified) : b.verificata !== undefined ? Boolean(b.verificata) : true;
         const suspended = Boolean(b.suspended);
         const plan = String(b.plan ?? b.piano ?? "free").trim().toLowerCase() === "pro" ? "pro" : "free";
@@ -657,16 +663,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const inserted = await edgeQuery(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
-             email, indirizzo, sito, whatsapp, logo_url, foto, docs,
+             email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
              verified, verificata, is_claimed, is_verified, is_premium, verification_status,
              plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
              emergenze_telefono, suspended, created_by_admin, created_at
            ) VALUES (
              $1, NULL, $2, $3${catParam.cast}, $4${zoneParam.cast}, $5, $6, $7, $8,
-             $9, $10, $11, $12, $13, '[]'::jsonb, '[]'::jsonb,
-             $14, $14, $15, $14, $16, $17,
-             $18, $18, $19, $20, $21, $22,
-             $23, $24, $25, $26::timestamptz
+             $9, $10, $11, $12, $13, $14, $15, $16::jsonb, '[]'::jsonb,
+             $17, $17, $18, $17, $19, $20,
+             $21, $21, $22, $23, $24, $25,
+             $26, $27, $28, $29::timestamptz
            )
            RETURNING *`,
           [
@@ -680,9 +686,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             tipoTelefono,
             email,
             indirizzo,
+            indirizzo2,
+            indirizzo3,
             sito,
             whatsapp,
             logoUrl,
+            JSON.stringify(foto),
             verified,
             isClaimed,
             isPremium,
@@ -752,6 +761,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!nextNome) {
           return jsonRes({ detail: "Il nome dell'azienda è obbligatorio." }, 400);
         }
+        const nextIndirizzo = b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "";
+        if (b.indirizzo !== undefined && !nextIndirizzo) {
+          return jsonRes({ detail: "L'indirizzo principale / sede legale è obbligatorio." }, 400);
+        }
+        const nextIndirizzo2 = b.indirizzo_2 !== undefined ? String(b.indirizzo_2).trim() : cur.indirizzo_2 || "";
+        const nextIndirizzo3 = b.indirizzo_3 !== undefined ? String(b.indirizzo_3).trim() : cur.indirizzo_3 || "";
         const nextCats = parseArrayField(b.categorie, normalizeTextArray(cur.categorie));
         const nextZones = parseArrayField(b.zone, normalizeTextArray(cur.zone));
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
@@ -773,6 +788,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 ? String(b.logo).trim()
                 : null
               : cur.logo_url || null;
+        const nextFoto =
+          b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined
+            ? normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto")
+            : normalizeJsonb(cur.foto, [], "foto");
         const nextPlan =
           b.plan !== undefined || b.piano !== undefined
             ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
@@ -792,23 +811,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              tipo_telefono = $7,
              email = $8,
              indirizzo = $9,
-             sito = $10,
-             whatsapp = $11,
-             logo_url = $12,
-             emergenze = $13,
-             emergenze_weekend = $14,
-             emergenze_notturno = $15,
-             emergenze_telefono = $16,
-             verified = $17,
-             verificata = $17,
-             is_verified = $17,
-             verification_status = $18,
-             plan = $19,
-             piano = $19,
-             is_premium = $20,
-             subscription_status = $21,
-             suspended = $22
-           WHERE id::text = $23
+             indirizzo_2 = $10,
+             indirizzo_3 = $11,
+             sito = $12,
+             whatsapp = $13,
+             logo_url = $14,
+             foto = $15::jsonb,
+             emergenze = $16,
+             emergenze_weekend = $17,
+             emergenze_notturno = $18,
+             emergenze_telefono = $19,
+             verified = $20,
+             verificata = $20,
+             is_verified = $20,
+             verification_status = $21,
+             plan = $22,
+             piano = $22,
+             is_premium = $23,
+             subscription_status = $24,
+             suspended = $25
+           WHERE id::text = $26
            RETURNING *`,
           [
             nextNome,
@@ -819,10 +841,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
             b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
             b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || "",
-            b.indirizzo !== undefined ? String(b.indirizzo).trim() : cur.indirizzo || "",
+            nextIndirizzo,
+            nextIndirizzo2,
+            nextIndirizzo3,
             b.sito !== undefined ? String(b.sito).trim() : cur.sito || "",
             b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "",
             nextLogoUrl,
+            JSON.stringify(nextFoto),
             b.emergenze !== undefined ? Boolean(b.emergenze) : Boolean(cur.emergenze),
             b.emergenze_weekend !== undefined ? Boolean(b.emergenze_weekend) : Boolean(cur.emergenze_weekend),
             b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
@@ -1958,8 +1983,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              emergenze_weekend = $9,
              emergenze_notturno = $10,
              emergenze_telefono = $11,
-             location = $12::jsonb
-           WHERE id::text = $13
+             location = $12::jsonb,
+             indirizzo = $13,
+             indirizzo_2 = $14,
+             indirizzo_3 = $15
+           WHERE id::text = $16
            RETURNING *`,
           [
             body.nome !== undefined && body.nome !== null ? String(body.nome).trim() : cur.nome,
@@ -1980,6 +2008,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? String(body.emergenze_telefono).trim()
               : cur.emergenze_telefono || "",
             nextLocation ? JSON.stringify(nextLocation) : null,
+            body.indirizzo !== undefined && body.indirizzo !== null ? String(body.indirizzo).trim() : cur.indirizzo || "",
+            body.indirizzo_2 !== undefined && body.indirizzo_2 !== null ? String(body.indirizzo_2).trim() : cur.indirizzo_2 || "",
+            body.indirizzo_3 !== undefined && body.indirizzo_3 !== null ? String(body.indirizzo_3).trim() : cur.indirizzo_3 || "",
             cur.id,
           ]
         );
@@ -2023,12 +2054,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         params.push(cats);
       }
       if (zona) {
-        conditions.push(`(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`);
+        conditions.push(
+          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
+        );
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
-        conditions.push(`(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`);
+        conditions.push(
+          `(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
+        );
         params.push(`%${q}%`);
         pIdx++;
       }
@@ -2041,7 +2076,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const sql = `
         SELECT
           id, owner_id, nome, categorie, zone, descrizione, telefono, tipo_telefono,
-          email, indirizzo, sito, whatsapp, logo_url, foto, location, emergenze,
+          email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, location, emergenze,
           emergenze_weekend, emergenze_notturno, verified, verificata, is_claimed,
           is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
         FROM aziende

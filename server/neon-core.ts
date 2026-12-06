@@ -138,6 +138,8 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     tipo_telefono TEXT DEFAULT '',
     email TEXT DEFAULT '',
     indirizzo TEXT DEFAULT '',
+    indirizzo_2 TEXT DEFAULT '',
+    indirizzo_3 TEXT DEFAULT '',
     sito TEXT DEFAULT '',
     whatsapp TEXT DEFAULT '',
     logo_url TEXT,
@@ -178,6 +180,8 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS tipo_telefono TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS email TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo_2 TEXT DEFAULT ''`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo_3 TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS sito TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS whatsapp TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS logo_url TEXT`,
@@ -479,11 +483,16 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     tipo_telefono: r.tipo_telefono || "",
     email: r.email || "",
     indirizzo: r.indirizzo || "",
+    indirizzo_2: r.indirizzo_2 || "",
+    indirizzo_3: r.indirizzo_3 || "",
+    addresses: [r.indirizzo, r.indirizzo_2, r.indirizzo_3]
+      .map((s) => String(s || "").trim())
+      .filter(Boolean),
     sito: r.sito || "",
     whatsapp: r.whatsapp || "",
     logo: r.logo_url || r.logo || null,
     logo_url: r.logo_url || r.logo || null,
-    foto: Array.isArray(r.foto) ? r.foto : [],
+    foto: normalizeJsonb(r.foto, [], "foto"),
     docs: Array.isArray(r.docs) ? r.docs : [],
     verified: hasOwner ? Boolean(r.verified || r.verificata || r.is_verified) : isVerified,
     verificata: isVerified,
@@ -640,6 +649,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "descrizione",
     "telefono",
     "email",
+    "indirizzo",
+    "indirizzo_2",
+    "indirizzo_3",
     "logo_url",
     "foto",
     "verified",
@@ -977,14 +989,16 @@ export function normalizeJsonb(val: unknown, fallback: any = [], mode: "foto" | 
 
     if (typeof current === "string") {
       if (mode === "foto") {
-        const parts = current
-          .split(/[|\n,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+        const parts = current.startsWith("data:image/")
+          ? [current]
+          : current
+              .split(/[|\n,;]+/)
+              .map((s) => s.trim())
+              .filter(Boolean);
         return parts.map((p, idx) => ({
           id: `imp-${idx + 1}-${crypto.randomBytes(4).toString("hex")}`,
           path: p,
-          filename: p.split("/").pop() || `foto-${idx + 1}.jpg`,
+          filename: p.startsWith("data:image/") ? `foto-${idx + 1}.jpg` : p.split("/").pop() || `foto-${idx + 1}.jpg`,
           created_at: nowIsoCore(),
         }));
       }
@@ -1186,10 +1200,12 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       tipo_telefono: String(raw.tipo_telefono || "").trim(),
       email: String(raw.email || "").trim().toLowerCase(),
       indirizzo: String(raw.indirizzo || "").trim(),
+      indirizzo_2: String(raw.indirizzo_2 || "").trim(),
+      indirizzo_3: String(raw.indirizzo_3 || "").trim(),
       sito: String(raw.sito || "").trim(),
       whatsapp: String(raw.whatsapp || "").trim(),
       logo_url: raw.logo_url || raw.logo ? String(raw.logo_url || raw.logo).trim() : null,
-      foto: normalizeJsonb(raw.foto, [], "foto"),
+      foto: normalizeJsonb(raw.foto ?? raw.work_photos ?? raw.portfolio, [], "foto"),
       docs: normalizeJsonb(raw.docs, [], "array"),
       verified: isVerified,
       verificata: isVerified,
@@ -1362,6 +1378,8 @@ export function buildImportStatement(
              tipo_telefono = EXCLUDED.tipo_telefono,
              email = EXCLUDED.email,
              indirizzo = EXCLUDED.indirizzo,
+             indirizzo_2 = EXCLUDED.indirizzo_2,
+             indirizzo_3 = EXCLUDED.indirizzo_3,
              sito = EXCLUDED.sito,
              whatsapp = EXCLUDED.whatsapp,
              logo_url = COALESCE(EXCLUDED.logo_url, aziende.logo_url),
@@ -1388,18 +1406,18 @@ export function buildImportStatement(
     return {
       text: `INSERT INTO aziende (
          id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
-         email, indirizzo, sito, whatsapp, logo_url, foto, docs,
+         email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
          verified, verificata, is_claimed, is_verified, is_premium, verification_status,
          plan, piano, subscription_status, founder50, trial_used,
          emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
          location, rating, recensioni_count, created_by_admin, created_at
        ) VALUES (
          $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
-         $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb,
-         $17, $18, $19, $20, $21, $22,
-         $23, $24, $25, $26, $27,
-         $28, $29, $30, $31,
-         $32::jsonb, $33, $34, $35, $36::timestamptz
+         $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb,
+         $19, $20, $21, $22, $23, $24,
+         $25, $26, $27, $28, $29,
+         $30, $31, $32, $33,
+         $34::jsonb, $35, $36, $37, $38::timestamptz
        ) ${conflictSql}`,
       params: [
         azIdVal,
@@ -1413,6 +1431,8 @@ export function buildImportStatement(
         row.tipo_telefono,
         row.email,
         row.indirizzo,
+        row.indirizzo_2 || "",
+        row.indirizzo_3 || "",
         row.sito,
         row.whatsapp,
         row.logo_url,

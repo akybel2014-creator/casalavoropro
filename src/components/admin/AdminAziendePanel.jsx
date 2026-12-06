@@ -135,6 +135,29 @@ function emptyCompanyForm() {
     };
 }
 
+const EXTRA_ADMIN_CATEGORIES = [
+    "Installazione Fotovoltaico",
+    "Pompe di Calore",
+    "Caldaie e Climatizzazione",
+    "Serramenti e Infissi",
+    "Tende da Sole e Pergole",
+    "Cartongesso",
+    "Pavimenti e Rivestimenti",
+    "Muratore",
+    "Falegname",
+    "Fabbro",
+    "Spurghi",
+    "Traslochi",
+    "Disinfestazione",
+    "Sicurezza e Allarmi",
+    "Domotica",
+    "Architetto / Interior Designer",
+];
+
+function normalizeCategoryLabel(val) {
+    return String(val || "").trim().replace(/\s+/g, " ");
+}
+
 export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthorized, onCountsChanged }) {
     const [aziendeList, setAziendeList] = useState([]);
     const [aziendeTotal, setAziendeTotal] = useState(0);
@@ -178,37 +201,30 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const allCategories = useMemo(() => {
         const seen = new Set();
-        const base = [];
-        const extras = [];
-        for (const cat of SERVICE_CATEGORIES) {
-            const clean = String(cat || "").trim();
-            if (!clean) continue;
-            const key = clean.toLowerCase();
-            if (!seen.has(key)) {
-                seen.add(key);
-                base.push(clean);
-            }
-        }
-        const dynamicSources = [
+        const items = [];
+        const sources = [
+            ...SERVICE_CATEGORIES,
+            ...EXTRA_ADMIN_CATEGORIES,
             ...dbCategories,
             ...aziendeList.flatMap((az) => (Array.isArray(az?.categorie) ? az.categorie : [])),
         ];
-        for (const cat of dynamicSources) {
-            const clean = String(cat || "").trim();
+        for (const cat of sources) {
+            const clean = normalizeCategoryLabel(cat);
             if (!clean) continue;
             const key = clean.toLowerCase();
             if (!seen.has(key)) {
                 seen.add(key);
-                extras.push(clean);
+                items.push(clean);
             }
         }
-        if (extras.length === 0) return base;
-        extras.sort((a, b) => a.localeCompare(b, "it"));
-        const altriIdx = base.findIndex((c) => c.toLowerCase() === "altri servizi");
-        if (altriIdx >= 0) {
-            return [...base.slice(0, altriIdx), ...extras, ...base.slice(altriIdx)];
-        }
-        return [...base, ...extras];
+        items.sort((a, b) => {
+            const aAltri = a.toLowerCase() === "altri servizi";
+            const bAltri = b.toLowerCase() === "altri servizi";
+            if (aAltri && !bAltri) return 1;
+            if (!aAltri && bAltri) return -1;
+            return a.localeCompare(b, "it", { sensitivity: "base" });
+        });
+        return items;
     }, [dbCategories, aziendeList]);
 
     const parsedPreviewReviews = useMemo(
@@ -472,9 +488,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const toggleCategoryChip = (cat) => {
         if (!formModal) return;
+        const cleanCat = normalizeCategoryLabel(cat);
+        if (!cleanCat) return;
         const rawParts = formModal.categorieText
             .split(",")
-            .map((s) => s.trim())
+            .map((s) => normalizeCategoryLabel(s))
             .filter(Boolean);
         const current = [];
         const seen = new Set();
@@ -485,10 +503,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 current.push(item);
             }
         }
-        const exists = seen.has(cat.toLowerCase());
+        const exists = seen.has(cleanCat.toLowerCase());
         const next = exists
-            ? current.filter((c) => c.toLowerCase() !== cat.toLowerCase())
-            : [...current, cat];
+            ? current.filter((c) => c.toLowerCase() !== cleanCat.toLowerCase())
+            : [...current, cleanCat];
         setFormModal((prev) => (prev ? { ...prev, categorieText: next.join(", ") } : prev));
     };
 
@@ -1324,7 +1342,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         {allCategories.map((cat) => {
                                             const selected = formModal.categorieText
                                                 .split(",")
-                                                .map((s) => s.trim().toLowerCase())
+                                                .map((s) => normalizeCategoryLabel(s).toLowerCase())
                                                 .includes(cat.toLowerCase());
                                             return (
                                                 <button

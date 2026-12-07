@@ -6,7 +6,7 @@ import {
     Share2, Copy, Check, QrCode,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api, formatApiError } from "@/lib/api";
+import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
 
 const ALLOWED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 
@@ -132,7 +132,7 @@ export default function AnalisiEnergetica() {
 
     const dati = lead?.dati || {};
     const shareToken = lead?.share_token;
-    const shareUrl = shareToken ? `${window.location.origin}/r/${shareToken}` : "";
+    const shareUrl = shareToken ? `${getCanonicalOrigin()}/r/${shareToken}` : "";
     const qrSrc = shareToken ? `/api/report/pubblico/${shareToken}/qr.png` : "";
 
     const copyLink = async () => {

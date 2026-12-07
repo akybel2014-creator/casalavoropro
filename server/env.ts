@@ -101,6 +101,20 @@ export const serverEnv = {
     return readEnv("RESEND_FROM_EMAIL") || "CasaLavoroPRO <info@mail.casalavoropro.com>";
   },
   get publicAppUrl(): string {
-    return readEnv("PUBLIC_APP_URL");
+    const raw = readEnv("PUBLIC_APP_URL");
+    if (!raw) return "https://casalavoropro.com";
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      if (host === "casalavoropro.pages.dev" || host.endsWith(".pages.dev")) {
+        return "https://casalavoropro.com";
+      }
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // ignora URL non valido
+    }
+    return "https://casalavoropro.com";
   },
 };

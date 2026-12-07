@@ -66,6 +66,7 @@ import { getAdminImportKey, serverEnv } from "./env.ts";
 import {
   generateTemporaryPassword,
   isValidEmail,
+  resolveBaseAppOrigin,
   resolveImpostaPasswordUrl,
   resolveLoginUrl,
   sendActivationLinkEmail,
@@ -3839,10 +3840,10 @@ async function provisionArtisanProfileNeon(params: {
 
 function getRequestOriginForEmail(req: express.Request): string {
   const originHdr = String(req.headers.origin || "").trim();
-  if (originHdr) return originHdr;
+  if (originHdr) return resolveBaseAppOrigin(originHdr);
   const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
   const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-  return host ? `${proto}://${host}` : "";
+  return resolveBaseAppOrigin(host ? `${proto}://${host}` : "");
 }
 
 apiRouter.post("/admin/test-email", requireAdminAccess, async (req, res) => {

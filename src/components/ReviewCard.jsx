@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Flag, MoreVertical, Share2, ThumbsUp } from "lucide-react";
+import { getCanonicalOrigin } from "@/lib/api";
 import { Stars } from "@/components/StarRating";
 import {
     DropdownMenu,
@@ -73,8 +74,8 @@ export default function ReviewCard({
     const shareUrl =
         typeof window !== "undefined"
             ? review.azienda_id
-                ? `${window.location.origin}/aziende/${encodeURIComponent(review.azienda_id)}`
-                : window.location.href
+                ? `${getCanonicalOrigin()}/aziende/${encodeURIComponent(review.azienda_id)}`
+                : `${getCanonicalOrigin()}${window.location.pathname}${window.location.search}`
             : "";
 
     const handleShare = async () => {

@@ -9,6 +9,7 @@ import {
 import {
   generateTemporaryPassword,
   isValidEmail,
+  resolveBaseAppOrigin,
   resolveImpostaPasswordUrl,
   resolveLoginUrl,
   sendActivationLinkEmail,
@@ -245,11 +246,11 @@ async function provisionArtisanProfileEdge(params: {
 
 function getEdgeRequestOrigin(req: Request): string {
   const originHdr = String(req.headers.get("origin") || "").trim();
-  if (originHdr) return originHdr;
+  if (originHdr) return resolveBaseAppOrigin(originHdr);
   try {
-    return new URL(req.url).origin;
+    return resolveBaseAppOrigin(new URL(req.url).origin);
   } catch {
-    return "";
+    return resolveBaseAppOrigin("");
   }
 }
 

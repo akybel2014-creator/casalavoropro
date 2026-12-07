@@ -3,6 +3,7 @@ import { serverEnv } from "./env.ts";
 
 export const DEFAULT_FROM_EMAIL = "CasaLavoroPRO <info@mail.casalavoropro.com>";
 export const DEFAULT_FROM_ADDRESS = "info@mail.casalavoropro.com";
+export const CANONICAL_APP_ORIGIN = "https://casalavoropro.com";
 
 const TEMP_PASSWORD_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
@@ -60,21 +61,43 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
+function isPagesDevHost(hostname: string): boolean {
+  const host = String(hostname || "").trim().toLowerCase();
+  return host === "casalavoropro.pages.dev" || host.endsWith(".pages.dev");
+}
+
+export function enforceCanonicalAppUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    if (isPagesDevHost(parsed.hostname)) {
+      return `${CANONICAL_APP_ORIGIN}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 export function resolveBaseAppOrigin(reqOriginOrUrl?: string): string {
-  const candidates = [serverEnv.publicAppUrl, reqOriginOrUrl, "https://casalavoropro.com"];
+  const candidates = [serverEnv.publicAppUrl, reqOriginOrUrl, CANONICAL_APP_ORIGIN];
   for (const candidate of candidates) {
     const raw = String(candidate || "").trim();
     if (!raw) continue;
     try {
       const parsed = new URL(raw);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return parsed.origin;
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      if (isPagesDevHost(parsed.hostname)) {
+        return CANONICAL_APP_ORIGIN;
       }
+      return parsed.origin;
     } catch {
       // ignora URL non validi
     }
   }
-  return "https://casalavoropro.com";
+  return CANONICAL_APP_ORIGIN;
 }
 
 export function resolveLoginUrl(reqOriginOrUrl?: string): string {
@@ -228,7 +251,8 @@ export async function sendWelcomeCredentialsEmail(params: {
 }): Promise<EmailSendResult> {
   const to = String(params.to || "").trim().toLowerCase();
   const companyName = String(params.companyName || "la tua azienda").trim();
-  const loginUrl = String(params.loginUrl || "https://casalavoropro.com/login").trim();
+  const loginUrl =
+    enforceCanonicalAppUrl(String(params.loginUrl || "")) || `${CANONICAL_APP_ORIGIN}/login`;
   const temporaryPassword = String(params.temporaryPassword || "").trim();
 
   const subject = `CasaLavoroPRO - Credenziali di accesso per ${companyName}`;
@@ -299,15 +323,7 @@ export async function sendActivationLinkEmail(params: {
   const rawUrl = String(params.activationUrl || "").trim();
   const expiresHours = Math.max(1, Math.round(Number(params.expiresInHours || 48)));
 
-  let safeUrl = "";
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      safeUrl = parsed.toString();
-    }
-  } catch {
-    safeUrl = "";
-  }
+  const safeUrl = enforceCanonicalAppUrl(rawUrl);
   if (!safeUrl) {
     return {
       ok: false,

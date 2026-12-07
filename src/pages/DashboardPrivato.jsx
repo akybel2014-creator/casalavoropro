@@ -5,7 +5,7 @@ import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHea
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, formatApiError } from "@/lib/api";
+import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
 import { Stars, StarInput } from "@/components/StarRating";
@@ -99,7 +99,7 @@ export default function DashboardPrivato() {
     const pagaCaparra = async (id) => {
         setPayingId(id);
         try {
-            const { data } = await api.post(`/prenotazioni/${id}/caparra/checkout`, { origin_url: window.location.origin });
+            const { data } = await api.post(`/prenotazioni/${id}/caparra/checkout`, { origin_url: getCanonicalOrigin() });
             window.location.href = data.checkout_url;
         } catch (e) {
             toast.error(formatApiError(e));

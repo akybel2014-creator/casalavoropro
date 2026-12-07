@@ -48,6 +48,17 @@ api.interceptors.request.use((config) => {
     return config;
 });
 
+export const CANONICAL_SITE_ORIGIN = "https://casalavoropro.com";
+
+export function getCanonicalOrigin() {
+    if (typeof window === "undefined") return CANONICAL_SITE_ORIGIN;
+    const host = String(window.location.hostname || "").toLowerCase();
+    if (!host || host === "casalavoropro.pages.dev" || host.endsWith(".pages.dev")) {
+        return CANONICAL_SITE_ORIGIN;
+    }
+    return window.location.origin;
+}
+
 export function formatApiError(e) {
     const detail = e?.response?.data?.detail;
     if (detail == null) return e?.message || "Qualcosa è andato storto. Riprova.";

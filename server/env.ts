@@ -98,7 +98,7 @@ export const serverEnv = {
     return readEnv("RESEND_API_KEY");
   },
   get resendFromEmail(): string {
-    return readEnv("RESEND_FROM_EMAIL") || "CasaLavoroPRO <info@casalavoropro.com>";
+    return readEnv("RESEND_FROM_EMAIL") || "CasaLavoroPRO <info@mail.casalavoropro.com>";
   },
   get publicAppUrl(): string {
     return readEnv("PUBLIC_APP_URL");

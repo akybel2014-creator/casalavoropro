@@ -853,7 +853,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 });
                 if (responseData?.welcome_email?.requested) {
                     if (responseData.welcome_email.sent) {
-                        toast.success(`Email di benvenuto inviata da info@casalavoropro.com a ${responseData.credentials.email}.`);
+                        toast.success(`Email di benvenuto inviata da info@mail.casalavoropro.com a ${responseData.credentials.email}.`);
                     } else {
                         toast.error(responseData.welcome_email.error || "Scheda salvata, ma invio email di benvenuto non riuscito.");
                     }
@@ -890,7 +890,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 { to: cleanTo, company_name: companyName || "" },
                 { headers: adminHeaders() }
             );
-            const msg = data?.message || `Email di prova inviata da info@casalavoropro.com a ${cleanTo}.`;
+            const msg = data?.message || `Email di prova inviata da info@mail.casalavoropro.com a ${cleanTo}.`;
             setResult({ ok: true, message: msg });
             toast.success(msg);
         } catch (err) {
@@ -933,7 +933,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 }));
             }
             if (data?.welcome_email?.sent) {
-                toast.success(`Email di benvenuto inviata da info@casalavoropro.com a ${savedCredentials.email}.`);
+                toast.success(`Email di benvenuto inviata da info@mail.casalavoropro.com a ${savedCredentials.email}.`);
             }
         } catch (err) {
             const errData = err?.response?.data;
@@ -1123,7 +1123,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                     <div className="flex items-center gap-2 text-xs text-slate-300">
                         <Mail className="h-4 w-4 text-brand shrink-0" />
                         <span>
-                            Verifica invio email da <strong className="text-white">info@casalavoropro.com</strong> (Resend)
+                            Verifica invio email da <strong className="text-white">info@mail.casalavoropro.com</strong> (Resend)
                         </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1257,7 +1257,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                             )}
                             <span>
                                 {savedCredentials.welcome_email.sent
-                                    ? `Email di benvenuto inviata da info@casalavoropro.com a ${savedCredentials.email}.`
+                                    ? `Email di benvenuto inviata da info@mail.casalavoropro.com a ${savedCredentials.email}.`
                                     : `Invio email di benvenuto non riuscito: ${savedCredentials.welcome_email.error || "verifica la configurazione Resend."}`}
                             </span>
                         </div>
@@ -1795,13 +1795,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         </h3>
                                     </div>
                                     <span className="text-[11px] text-slate-400">
-                                        Mittente: info@casalavoropro.com
+                                        Mittente: info@mail.casalavoropro.com
                                     </span>
                                 </div>
 
                                 <div className="space-y-2">
                                     <Label className="text-slate-300 text-xs">
-                                        Verifica invio prima di salvare (email di prova da info@casalavoropro.com)
+                                        Verifica invio prima di salvare (email di prova da info@mail.casalavoropro.com)
                                     </Label>
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Input
@@ -1891,7 +1891,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             className="mt-0.5 h-3.5 w-3.5 accent-[#FF5A1F]"
                                         />
                                         <span>
-                                            Invia email di benvenuto da info@casalavoropro.com al salvataggio (con link di login, email e password temporanea).
+                                            Invia email di benvenuto da info@mail.casalavoropro.com al salvataggio (con link di login, email e password temporanea).
                                         </span>
                                     </label>
 

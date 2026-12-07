@@ -1,10 +1,22 @@
 import crypto from "node:crypto";
 import { serverEnv } from "./env.ts";
 
-export const DEFAULT_FROM_EMAIL = "CasaLavoroPRO <info@casalavoropro.com>";
-export const DEFAULT_FROM_ADDRESS = "info@casalavoropro.com";
+export const DEFAULT_FROM_EMAIL = "CasaLavoroPRO <info@mail.casalavoropro.com>";
+export const DEFAULT_FROM_ADDRESS = "info@mail.casalavoropro.com";
 
 const TEMP_PASSWORD_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+
+export async function sha256Hex(input: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(String(input || ""));
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const hashBuffer = await subtle.digest("SHA-256", data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return crypto.createHash("sha256").update(String(input || ""), "utf8").digest("hex");
+}
 
 export function isValidEmail(raw: unknown): boolean {
   const email = String(raw || "").trim();
@@ -48,7 +60,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-export function resolveLoginUrl(reqOriginOrUrl?: string): string {
+export function resolveBaseAppOrigin(reqOriginOrUrl?: string): string {
   const candidates = [serverEnv.publicAppUrl, reqOriginOrUrl, "https://casalavoropro.com"];
   for (const candidate of candidates) {
     const raw = String(candidate || "").trim();
@@ -56,13 +68,22 @@ export function resolveLoginUrl(reqOriginOrUrl?: string): string {
     try {
       const parsed = new URL(raw);
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return `${parsed.origin}/login`;
+        return parsed.origin;
       }
     } catch {
       // ignora URL non validi
     }
   }
-  return "https://casalavoropro.com/login";
+  return "https://casalavoropro.com";
+}
+
+export function resolveLoginUrl(reqOriginOrUrl?: string): string {
+  return `${resolveBaseAppOrigin(reqOriginOrUrl)}/login`;
+}
+
+export function resolveImpostaPasswordUrl(resetToken: string, reqOriginOrUrl?: string): string {
+  const origin = resolveBaseAppOrigin(reqOriginOrUrl);
+  return `${origin}/imposta-password?token=${encodeURIComponent(String(resetToken || "").trim())}`;
 }
 
 export interface EmailSendResult {
@@ -251,6 +272,86 @@ export async function sendWelcomeCredentialsEmail(params: {
     </div>
     <p style="margin:0 0 14px 0;font-size:13px;line-height:1.5;color:#334155;">
       Al primo accesso verrà richiesto il cambio obbligatorio della password temporanea con una password personale di almeno 8 caratteri.
+    </p>
+    <p style="margin:0;font-size:12px;color:#64748b;">
+      Mittente: ${escapeHtml(DEFAULT_FROM_ADDRESS)}
+    </p>
+  </div>
+</body>
+</html>`;
+
+  return sendResendEmail({
+    to,
+    subject,
+    html,
+    text,
+  });
+}
+
+export async function sendActivationLinkEmail(params: {
+  to: string;
+  companyName: string;
+  activationUrl: string;
+  expiresInHours?: number;
+}): Promise<EmailSendResult> {
+  const to = String(params.to || "").trim().toLowerCase();
+  const companyName = String(params.companyName || "la tua azienda").trim();
+  const rawUrl = String(params.activationUrl || "").trim();
+  const expiresHours = Math.max(1, Math.round(Number(params.expiresInHours || 48)));
+
+  let safeUrl = "";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      safeUrl = parsed.toString();
+    }
+  } catch {
+    safeUrl = "";
+  }
+  if (!safeUrl) {
+    return {
+      ok: false,
+      from: serverEnv.resendFromEmail || DEFAULT_FROM_EMAIL,
+      to,
+      status: 400,
+      error: "URL di attivazione non valido.",
+    };
+  }
+
+  const subject = `CasaLavoroPRO - Attiva il profilo e imposta la password per ${companyName}`;
+
+  const text = [
+    `Gentile titolare di ${companyName},`,
+    "",
+    "La scheda della tua attività è stata inserita su CasaLavoroPRO.",
+    `Per attivare l'accesso e scegliere la tua password personale, apri il seguente link entro ${expiresHours} ore:`,
+    "",
+    safeUrl,
+    "",
+    `Email di riferimento: ${to}`,
+    "",
+    `Per assistenza puoi rispondere a questa email o scrivere a ${DEFAULT_FROM_ADDRESS}.`,
+  ].join("\n");
+
+  const html = `<!DOCTYPE html>
+<html lang="it">
+<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
+    <h2 style="margin:0 0 12px 0;font-size:19px;color:#0f172a;">Attiva la tua scheda su CasaLavoroPRO</h2>
+    <p style="margin:0 0 16px 0;font-size:14px;line-height:1.55;color:#334155;">
+      La scheda per <strong>${escapeHtml(companyName)}</strong> è pronta su CasaLavoroPRO.
+      Clicca sul pulsante qui sotto per impostare la tua password personale e accedere al profilo.
+    </p>
+    <div style="margin:24px 0;text-align:center;">
+      <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background-color:#ea580c;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:12px 24px;border-radius:8px;">
+        Imposta la tua password
+      </a>
+    </div>
+    <p style="margin:0 0 10px 0;font-size:12px;line-height:1.5;color:#475569;">
+      Il link è personale e resterà valido per ${expiresHours} ore. Se il pulsante non si apre, copia questo indirizzo nel browser:
+    </p>
+    <p style="margin:0 0 16px 0;font-size:12px;word-break:break-all;">
+      <a href="${escapeHtml(safeUrl)}" style="color:#ea580c;">${escapeHtml(safeUrl)}</a>
     </p>
     <p style="margin:0;font-size:12px;color:#64748b;">
       Mittente: ${escapeHtml(DEFAULT_FROM_ADDRESS)}

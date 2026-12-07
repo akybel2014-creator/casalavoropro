@@ -66,9 +66,12 @@ import { getAdminImportKey, serverEnv } from "./env.ts";
 import {
   generateTemporaryPassword,
   isValidEmail,
+  resolveImpostaPasswordUrl,
   resolveLoginUrl,
+  sendActivationLinkEmail,
   sendTestEmail,
   sendWelcomeCredentialsEmail,
+  sha256Hex,
 } from "./email.ts";
 
 export const apiRouter = express.Router();
@@ -862,6 +865,101 @@ apiRouter.post("/auth/change-password", requireAuth, async (req: AuthedRequest, 
 function cryptoRandomToken(): string {
   return newId() + newId();
 }
+
+apiRouter.post("/imposta-password", async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  const nuovaPassword = String(req.body?.nuova_password ?? req.body?.password ?? req.body?.new_password ?? "");
+
+  if (!token) {
+    res.status(400).json({ detail: "Token di attivazione mancante." });
+    return;
+  }
+  if (nuovaPassword.length < 8) {
+    res.status(400).json({ detail: "La nuova password deve contenere almeno 8 caratteri." });
+    return;
+  }
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Database Neon non configurato sul server." });
+    return;
+  }
+
+  try {
+    await ensureNeonSchema();
+    const { rows } = await neonQuery(
+      `SELECT id, nome_ditta, email
+       FROM artigiani
+       WHERE reset_token = $1
+         AND reset_token_scadenza IS NOT NULL
+         AND reset_token_scadenza > NOW()
+       LIMIT 1`,
+      [token]
+    );
+    const artigiano = rows[0];
+    if (!artigiano) {
+      res.status(400).json({ detail: "Link non valido o scaduto. Richiedi un nuovo link di attivazione." });
+      return;
+    }
+
+    const sha256PasswordHash = await sha256Hex(nuovaPassword);
+    const updatedArtigianoRes = await neonQuery(
+      `UPDATE artigiani
+       SET password_hash = $1,
+           deve_cambiare_password = FALSE,
+           reset_token = NULL,
+           reset_token_scadenza = NULL
+       WHERE id = $2 AND reset_token = $3
+       RETURNING id, nome_ditta, email, categoria, citta, deve_cambiare_password, creato_il`,
+      [sha256PasswordHash, artigiano.id, token]
+    );
+    if (!updatedArtigianoRes.rows[0]) {
+      res.status(400).json({ detail: "Link già utilizzato o scaduto." });
+      return;
+    }
+
+    const cleanEmail = String(artigiano.email || "").trim().toLowerCase();
+    const bcryptHash = hashPassword(nuovaPassword);
+    const profUpdateRes = await neonQuery(
+      `UPDATE profili
+       SET password_hash = $1, deve_cambiare_password = FALSE, suspended = FALSE
+       WHERE LOWER(email) = $2
+       RETURNING id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+      [bcryptHash, cleanEmail]
+    );
+
+    let mappedUser: any = profUpdateRes.rows[0] ? mapProfiloRow(profUpdateRes.rows[0]) : null;
+    if (mappedUser) {
+      const idx = db.users.findIndex((u) => u.id === mappedUser.id);
+      if (idx >= 0) db.users[idx] = { ...mappedUser, password_hash: bcryptHash };
+      else db.users.push({ ...mappedUser, password_hash: bcryptHash });
+    }
+
+    const azRes = mappedUser
+      ? await neonQuery(
+          `SELECT * FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+          [mappedUser.id, cleanEmail]
+        )
+      : await neonQuery(
+          `SELECT * FROM aziende WHERE LOWER(email) = $1 ORDER BY created_at DESC LIMIT 1`,
+          [cleanEmail]
+        );
+    const mappedAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+
+    const redirectTo = mappedAz?.id ? `/aziende/${mappedAz.id}` : "/dashboard";
+    const tokens = mappedUser ? setAuthCookies(req, res, mappedUser.id, mappedUser.email) : {};
+
+    res.json({
+      ok: true,
+      message: "Password impostata con successo.",
+      redirect_to: redirectTo,
+      artigiano: updatedArtigianoRes.rows[0],
+      user: mappedUser,
+      azienda: mappedAz,
+      ...tokens,
+    });
+  } catch (err: any) {
+    res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'impostazione della password.") });
+  }
+});
 
 // ---------- AZIENDE & GALLERY ----------
 
@@ -3769,7 +3867,7 @@ apiRouter.post("/admin/test-email", requireAdminAccess, async (req, res) => {
     id: result.id || null,
     from: result.from,
     to: result.to,
-    message: `Email di prova inviata da info@casalavoropro.com a ${result.to}.`,
+    message: `Email di prova inviata da info@mail.casalavoropro.com a ${result.to}.`,
   });
 });
 
@@ -5503,13 +5601,54 @@ apiRouter.post("/admin/preview", requireAdminAccess, (req, res) => {
 });
 
 apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
-  const table = String(req.body?.table || "").trim();
-  const format = (req.body?.format || "auto") as "auto" | "json" | "csv";
-  const mode = req.body?.mode === "skip" ? "skip" : "upsert";
-  const rawData = String(req.body?.data || "");
+  const b = req.body || {};
+  const isBulkTableImport = Boolean(b.table && b.data !== undefined);
 
-  if (!isAllowedImportTable(table)) {
-    res.status(400).json({ detail: "Tabella di destinazione non consentita." });
+  if (isBulkTableImport) {
+    const table = String(b.table || "").trim();
+    const format = (b.format || "auto") as "auto" | "json" | "csv";
+    const mode = b.mode === "skip" ? "skip" : "upsert";
+    const rawData = String(b.data || "");
+
+    if (!isAllowedImportTable(table)) {
+      res.status(400).json({ detail: "Tabella di destinazione non consentita." });
+      return;
+    }
+    if (!isNeonConfigured()) {
+      res.status(400).json({ detail: "Database Neon non configurato. Imposta NEON_DATABASE_URL sul server." });
+      return;
+    }
+
+    try {
+      const parsedRows = parseImportPayload(rawData, format);
+      const result = await importRowsIntoNeon(table, parsedRows, mode);
+      res.json({
+        ok: true,
+        table,
+        ...result,
+      });
+    } catch (err: any) {
+      const status = err?.code ? 500 : 400;
+      res.status(status).json({
+        detail: err?.code ? sanitizePgError(err, "Errore durante l'importazione su Neon.") : err?.message || "Errore nei dati da importare.",
+      });
+    }
+    return;
+  }
+
+  // Importazione singola artigiano con link di attivazione (48h) e invio tramite Resend
+  const nomeDitta = String(b.nome_ditta ?? b.nome ?? "").trim();
+  const email = String(b.email || "").trim().toLowerCase();
+  const categoria = String(b.categoria || "").trim();
+  const citta = String(b.citta || "").trim();
+  const recensioni = normalizeJsonb(b.recensioni, [], "array");
+
+  if (!nomeDitta) {
+    res.status(400).json({ detail: "Il nome della ditta è obbligatorio." });
+    return;
+  }
+  if (!isValidEmail(email)) {
+    res.status(400).json({ detail: "Inserisci un indirizzo email valido per l'artigiano." });
     return;
   }
   if (!isNeonConfigured()) {
@@ -5518,17 +5657,180 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
   }
 
   try {
-    const parsedRows = parseImportPayload(rawData, format);
-    const result = await importRowsIntoNeon(table, parsedRows, mode);
-    res.json({
+    await ensureNeonSchema();
+    const schemaMeta = await getNeonSchemaMeta();
+
+    const existingProf = await neonQuery(
+      `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+      [email]
+    );
+    if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
+      res.status(400).json({ detail: "Non è possibile associare o sovrascrivere un account amministratore." });
+      return;
+    }
+
+    const resetToken = crypto.randomUUID();
+    const resetTokenScadenza = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+
+    const artigianoRes = await neonQuery(
+      `INSERT INTO artigiani (
+         nome_ditta, email, categoria, citta, recensioni,
+         deve_cambiare_password, reset_token, reset_token_scadenza
+       ) VALUES (
+         $1, $2, $3, $4, $5::jsonb,
+         TRUE, $6, $7::timestamptz
+       )
+       ON CONFLICT (email) DO UPDATE SET
+         nome_ditta = EXCLUDED.nome_ditta,
+         categoria = EXCLUDED.categoria,
+         citta = EXCLUDED.citta,
+         recensioni = EXCLUDED.recensioni,
+         deve_cambiare_password = TRUE,
+         reset_token = EXCLUDED.reset_token,
+         reset_token_scadenza = EXCLUDED.reset_token_scadenza
+       RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
+      [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
+    );
+
+    // Sincronizza profilo + scheda azienda pubblica per garantire l'accesso al profilo dopo imposta-password
+    const now = nowIso();
+    let profileId = existingProf.rows[0] ? String(existingProf.rows[0].id) : "";
+    if (profileId) {
+      await neonQuery(
+        `UPDATE profili
+         SET deve_cambiare_password = TRUE,
+             name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $1 ELSE name END,
+             role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
+             suspended = FALSE
+         WHERE id::text = $2`,
+        [nomeDitta, profileId]
+      );
+    } else {
+      profileId = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+      const pendingHash = `!pending-activation-${crypto.randomUUID()}`;
+      await neonQuery(
+        `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
+         VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
+        [profileId, email, pendingHash, nomeDitta, now]
+      );
+    }
+
+    const catsArr = categoria
+      ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+      : ["Altri Servizi"];
+    const zonesArr = citta
+      ? citta.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+      : [];
+    const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
+    const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
+
+    const existingAzRes = await neonQuery(
+      `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+      [profileId, email]
+    );
+    let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
+    if (aziendaId) {
+      await neonQuery(
+        `UPDATE aziende
+         SET owner_id = $1,
+             nome = $2,
+             categorie = $3${catParam.cast},
+             zone = $4${zoneParam.cast},
+             indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
+             email = $6,
+             is_claimed = TRUE,
+             verified = TRUE,
+             verificata = TRUE,
+             is_verified = TRUE,
+             verification_status = 'verificata'
+         WHERE id::text = $7`,
+        [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
+      );
+    } else {
+      aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
+      await neonQuery(
+        `INSERT INTO aziende (
+           id, owner_id, nome, categorie, zone, email, indirizzo,
+           verified, verificata, is_claimed, is_verified, verification_status,
+           plan, piano, suspended, created_by_admin, created_at
+         ) VALUES (
+           $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
+           TRUE, TRUE, TRUE, TRUE, 'verificata',
+           'free', 'free', FALSE, FALSE, $8::timestamptz
+         )`,
+        [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
+      );
+    }
+
+    const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+    let syncedReviews = 0;
+    for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
+      const normalized = parseIncomingReviewInput(
+        typeof rawRev === "string"
+          ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
+          : {
+              author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
+              author_meta: rawRev?.author_meta,
+              avatar_url: rawRev?.avatar_url,
+              rating: rawRev?.rating ?? rawRev?.voto ?? 5,
+              comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
+              positiva: rawRev?.positiva,
+              location: rawRev?.location || citta || null,
+              service_category: rawRev?.service_category || catsArr[0] || null,
+              period_label: rawRev?.period_label,
+              is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
+              created_at: rawRev?.created_at,
+            }
+      );
+      if ("data" in normalized && normalized.data) {
+        const rev = normalized.data;
+        if (useAutoReviewId) {
+          await neonQuery(
+            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
+            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+          ).catch(() => {});
+        } else {
+          await neonQuery(
+            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
+            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+          ).catch(() => {});
+        }
+        syncedReviews++;
+      }
+    }
+    if (syncedReviews > 0) {
+      await recomputeAziendaRatingNeon(aziendaId).catch(() => {});
+    }
+
+    const activationUrl = resolveImpostaPasswordUrl(resetToken, getRequestOriginForEmail(req));
+    const emailRes = await sendActivationLinkEmail({
+      to: email,
+      companyName: nomeDitta,
+      activationUrl,
+      expiresInHours: 48,
+    });
+
+    res.status(201).json({
       ok: true,
-      table,
-      ...result,
+      artigiano: artigianoRes.rows[0],
+      azienda_id: aziendaId,
+      profile_id: profileId,
+      activation_url: activationUrl,
+      reset_token_scadenza: resetTokenScadenza,
+      email_sent: emailRes.ok,
+      email_error: emailRes.ok ? null : emailRes.error || "Invio email tramite Resend non riuscito.",
+      welcome_email: {
+        requested: true,
+        sent: emailRes.ok,
+        id: emailRes.id || null,
+        from: emailRes.from,
+        to: emailRes.to,
+        error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+      },
     });
   } catch (err: any) {
-    const status = err?.code ? 500 : 400;
-    res.status(status).json({
-      detail: err?.code ? sanitizePgError(err, "Errore durante l'importazione su Neon.") : err?.message || "Errore nei dati da importare.",
-    });
+    res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'importazione dell'artigiano su Neon.") });
   }
 });

@@ -17,8 +17,13 @@ import {
     FileUp,
     Building2,
     ShoppingBag,
+    Mail,
+    Send,
+    Copy,
+    UserPlus,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
+import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -254,6 +259,20 @@ export default function AdminImport() {
     const [uploadedFileName, setUploadedFileName] = useState("");
     const fileInputRef = useRef(null);
 
+    // Stato tab "Importa Artigiano (Link Attivazione)"
+    const [artisanForm, setArtisanForm] = useState({
+        nome_ditta: "",
+        email: "",
+        categoria: "",
+        citta: "",
+        recensioniText: "",
+    });
+    const [artisanTestEmail, setArtisanTestEmail] = useState("");
+    const [artisanTestBusy, setArtisanTestBusy] = useState(false);
+    const [artisanTestResult, setArtisanTestResult] = useState(null);
+    const [artisanImportBusy, setArtisanImportBusy] = useState(false);
+    const [artisanImportResult, setArtisanImportResult] = useState(null);
+
     const loadStatus = useCallback(async () => {
         setLoadingStatus(true);
         try {
@@ -434,6 +453,92 @@ export default function AdminImport() {
         }
     };
 
+    const handleArtisanTestEmail = async () => {
+        const target = (artisanTestEmail || artisanForm.email || "").trim().toLowerCase();
+        if (!target || !target.includes("@")) {
+            const msg = "Inserisci un indirizzo email valido per l'email di prova.";
+            setArtisanTestResult({ ok: false, message: msg });
+            toast.error(msg);
+            return;
+        }
+        setArtisanTestBusy(true);
+        setArtisanTestResult(null);
+        try {
+            const { data } = await api.post(
+                "/admin/test-email",
+                { to: target, company_name: artisanForm.nome_ditta.trim() },
+                { headers: adminHeaders() }
+            );
+            const msg = data?.message || `Email di prova inviata da info@mail.casalavoropro.com a ${target}.`;
+            setArtisanTestResult({ ok: true, message: msg });
+            toast.success(msg);
+        } catch (err) {
+            const msg = formatApiError(err) || "Errore durante l'invio dell'email di prova.";
+            setArtisanTestResult({ ok: false, message: msg });
+            toast.error(msg);
+            await handleUnauthorizedIfNeeded(err);
+        } finally {
+            setArtisanTestBusy(false);
+        }
+    };
+
+    const handleArtisanSubmit = async (e) => {
+        e.preventDefault();
+        if (!artisanForm.nome_ditta.trim()) {
+            toast.error("Il nome della ditta è obbligatorio.");
+            return;
+        }
+        const cleanEmail = artisanForm.email.trim().toLowerCase();
+        if (!cleanEmail || !cleanEmail.includes("@")) {
+            toast.error("Inserisci un indirizzo email valido per l'artigiano.");
+            return;
+        }
+
+        let parsedRecensioni = [];
+        const rawRec = artisanForm.recensioniText.trim();
+        if (rawRec) {
+            if (rawRec.startsWith("[") || rawRec.startsWith("{")) {
+                try {
+                    const parsed = JSON.parse(rawRec);
+                    parsedRecensioni = Array.isArray(parsed) ? parsed : [parsed];
+                } catch {
+                    toast.error("JSON recensioni non valido: controlla la sintassi o incolla il testo semplice delle recensioni.");
+                    return;
+                }
+            } else {
+                parsedRecensioni = parseBulkReviewsText(rawRec);
+            }
+        }
+
+        setArtisanImportBusy(true);
+        setArtisanImportResult(null);
+        try {
+            const { data } = await api.post(
+                "/admin/import",
+                {
+                    nome_ditta: artisanForm.nome_ditta.trim(),
+                    email: cleanEmail,
+                    categoria: artisanForm.categoria.trim(),
+                    citta: artisanForm.citta.trim(),
+                    recensioni: parsedRecensioni,
+                },
+                { headers: adminHeaders() }
+            );
+            setArtisanImportResult(data);
+            if (data?.email_sent) {
+                toast.success(`Artigiano salvato su Neon e link attivazione inviato a ${cleanEmail}.`);
+            } else {
+                toast.warning(data?.email_error || "Artigiano salvato su Neon, ma invio email Resend non riuscito.");
+            }
+            await loadStatus();
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await handleUnauthorizedIfNeeded(err);
+        } finally {
+            setArtisanImportBusy(false);
+        }
+    };
+
     const previewKeys =
         preview?.preview && preview.preview.length > 0 ? Object.keys(preview.preview[0]) : [];
 
@@ -592,6 +697,19 @@ export default function AdminImport() {
                                 <Upload className="h-4 w-4" />
                                 Importazione CSV / JSON
                             </button>
+                            <button
+                                type="button"
+                                data-testid="admin-tab-artigiano-link"
+                                onClick={() => setActiveTab("artigiano-link")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "artigiano-link"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <UserPlus className="h-4 w-4" />
+                                Importa Artigiano (Link Attivazione)
+                            </button>
                         </div>
 
                         {activeTab === "aziende" && (
@@ -601,6 +719,187 @@ export default function AdminImport() {
                                 onUnauthorized={handleUnauthorizedIfNeeded}
                                 onCountsChanged={loadStatus}
                             />
+                        )}
+
+                        {activeTab === "artigiano-link" && (
+                            <div className="space-y-5" data-testid="admin-artisan-link-panel">
+                                <form
+                                    onSubmit={handleArtisanSubmit}
+                                    className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8 space-y-5"
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div>
+                                            <h2 className="font-display font-bold text-lg text-white flex items-center gap-2">
+                                                <UserPlus className="h-5 w-5 text-brand" />
+                                                Importa Artigiano &amp; Invia Link Attivazione (48h)
+                                            </h2>
+                                            <p className="text-xs text-slate-400 mt-0.5">
+                                                Salva l&apos;artigiano su Neon (<code>deve_cambiare_password = true</code>) e invia via Resend da{" "}
+                                                <strong className="text-slate-200">info@mail.casalavoropro.com</strong> il link diretto{" "}
+                                                <code>/imposta-password?token=...</code>.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="art-nome-ditta" className="text-slate-300">Nome Ditta *</Label>
+                                            <Input
+                                                id="art-nome-ditta"
+                                                required
+                                                value={artisanForm.nome_ditta}
+                                                onChange={(e) => setArtisanForm((p) => ({ ...p, nome_ditta: e.target.value }))}
+                                                placeholder="Es. Termoidraulica Rossi Srl"
+                                                data-testid="artisan-nome-ditta-input"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="art-email" className="text-slate-300">Email Artigiano *</Label>
+                                            <Input
+                                                id="art-email"
+                                                type="email"
+                                                required
+                                                value={artisanForm.email}
+                                                onChange={(e) => setArtisanForm((p) => ({ ...p, email: e.target.value }))}
+                                                placeholder="artigiano@ditta.it"
+                                                data-testid="artisan-email-input"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="art-categoria" className="text-slate-300">Categoria</Label>
+                                            <Input
+                                                id="art-categoria"
+                                                value={artisanForm.categoria}
+                                                onChange={(e) => setArtisanForm((p) => ({ ...p, categoria: e.target.value }))}
+                                                placeholder="Es. Idraulico, Elettricista, Edilizia"
+                                                data-testid="artisan-categoria-input"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="art-citta" className="text-slate-300">Città</Label>
+                                            <Input
+                                                id="art-citta"
+                                                value={artisanForm.citta}
+                                                onChange={(e) => setArtisanForm((p) => ({ ...p, citta: e.target.value }))}
+                                                placeholder="Es. Milano, Vicenza"
+                                                data-testid="artisan-citta-input"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="art-recensioni" className="text-slate-300">
+                                            Recensioni (JSON array oppure testo copiato)
+                                        </Label>
+                                        <Textarea
+                                            id="art-recensioni"
+                                            rows={4}
+                                            value={artisanForm.recensioniText}
+                                            onChange={(e) => setArtisanForm((p) => ({ ...p, recensioniText: e.target.value }))}
+                                            placeholder={`Incolla un array JSON oppure il testo delle recensioni:\nMario Rossi\n★★★★★ 2 mesi fa\nLavoro puntuale e pulito.`}
+                                            data-testid="artisan-recensioni-input"
+                                            className="bg-navy/80 border-white/10 text-white font-mono text-xs"
+                                        />
+                                    </div>
+
+                                    {/* Test Email Resend */}
+                                    <div className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-2.5">
+                                        <div className="flex items-center gap-2 text-xs text-slate-300">
+                                            <Mail className="h-4 w-4 text-brand shrink-0" />
+                                            <span>
+                                                Test rapido invio email tramite Resend da <strong className="text-white">info@mail.casalavoropro.com</strong>
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Input
+                                                type="email"
+                                                value={artisanTestEmail || artisanForm.email}
+                                                onChange={(e) => setArtisanTestEmail(e.target.value)}
+                                                placeholder="Email destinatario per test (es. tua@email.it)"
+                                                data-testid="artisan-test-email-input"
+                                                className="flex-1 min-w-[220px] h-9 bg-navy/80 border-white/10 text-white text-xs"
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                disabled={artisanTestBusy}
+                                                onClick={handleArtisanTestEmail}
+                                                data-testid="artisan-test-email-button"
+                                                className="rounded-xl border-brand/50 text-brand hover:bg-brand/15 h-9 text-xs font-semibold gap-1.5"
+                                            >
+                                                <Send className="h-3.5 w-3.5" />
+                                                {artisanTestBusy ? "Invio…" : "Email di Prova"}
+                                            </Button>
+                                        </div>
+                                        {artisanTestResult && (
+                                            <p
+                                                data-testid="artisan-test-email-result"
+                                                className={`text-xs ${artisanTestResult.ok ? "text-emerald-400" : "text-red-400"}`}
+                                            >
+                                                {artisanTestResult.message}
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                                        <Button
+                                            type="submit"
+                                            disabled={artisanImportBusy || !status.neon_configured}
+                                            data-testid="artisan-submit-button"
+                                            className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold gap-2 shadow-lg shadow-orange-500/20 px-6"
+                                        >
+                                            <Send className="h-4 w-4" />
+                                            {artisanImportBusy ? "Salvataggio e invio…" : "Salva e Invia Link Attivazione"}
+                                        </Button>
+                                    </div>
+                                </form>
+
+                                {artisanImportResult && (
+                                    <div
+                                        className="rounded-3xl border border-brand/40 bg-navy-700/80 p-5 sm:p-6 space-y-3"
+                                        data-testid="artisan-import-result"
+                                    >
+                                        <div className="flex items-center gap-2.5">
+                                            {artisanImportResult.email_sent ? (
+                                                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+                                            ) : (
+                                                <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0" />
+                                            )}
+                                            <div>
+                                                <p className="text-sm font-bold text-white">
+                                                    {artisanImportResult.email_sent
+                                                        ? `Scheda salvata e link di attivazione inviato a ${artisanImportResult.artigiano?.email}`
+                                                        : `Scheda salvata su Neon, ma invio email non riuscito: ${artisanImportResult.email_error || "verifica RESEND_API_KEY"}`}
+                                                </p>
+                                                <p className="text-xs text-slate-400">
+                                                    Scadenza link: 48 ore ({new Date(artisanImportResult.reset_token_scadenza).toLocaleString("it-IT")})
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="rounded-xl border border-white/10 bg-navy/80 p-3 flex flex-wrap items-center justify-between gap-2">
+                                            <code className="text-xs text-brand break-all select-all" data-testid="artisan-activation-url">
+                                                {artisanImportResult.activation_url}
+                                            </code>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => {
+                                                    navigator.clipboard?.writeText(artisanImportResult.activation_url || "");
+                                                    toast.success("Link di attivazione copiato negli appunti.");
+                                                }}
+                                                className="rounded-lg border-white/15 text-slate-200 hover:bg-white/10 h-7 px-2.5 text-xs gap-1 shrink-0"
+                                            >
+                                                <Copy className="h-3.5 w-3.5 text-brand" /> Copia link
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         )}
 
                         {activeTab === "mercatino" && (

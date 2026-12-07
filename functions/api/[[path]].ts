@@ -9,9 +9,12 @@ import {
 import {
   generateTemporaryPassword,
   isValidEmail,
+  resolveImpostaPasswordUrl,
   resolveLoginUrl,
+  sendActivationLinkEmail,
   sendTestEmail,
   sendWelcomeCredentialsEmail,
+  sha256Hex,
 } from "../../server/email.ts";
 import {
   ALLOWED_IMPORT_TABLES,
@@ -677,7 +680,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           id: result.id || null,
           from: result.from,
           to: result.to,
-          message: `Email di prova inviata da info@casalavoropro.com a ${result.to}.`,
+          message: `Email di prova inviata da info@mail.casalavoropro.com a ${result.to}.`,
         });
       }
 
@@ -1788,13 +1791,87 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (method === "POST" && path === "/admin/import") {
         const body = await readJsonBody(req);
-        const table = String(body.table || "").trim();
-        const format = (body.format || "auto") as "auto" | "json" | "csv";
-        const mode = body.mode === "skip" ? "skip" : "upsert";
-        const rawData = String(body.data || "");
+        const isBulkTableImport = Boolean(body.table && body.data !== undefined);
 
-        if (!isAllowedImportTable(table)) {
-          return jsonRes({ detail: "Tabella di destinazione non consentita." }, 400);
+        if (isBulkTableImport) {
+          const table = String(body.table || "").trim();
+          const format = (body.format || "auto") as "auto" | "json" | "csv";
+          const mode = body.mode === "skip" ? "skip" : "upsert";
+          const rawData = String(body.data || "");
+
+          if (!isAllowedImportTable(table)) {
+            return jsonRes({ detail: "Tabella di destinazione non consentita." }, 400);
+          }
+          if (!isNeonConfiguredCore()) {
+            return jsonRes(
+              { detail: "Database Neon non configurato. Imposta NEON_DATABASE_URL o DATABASE_URL sul server." },
+              400
+            );
+          }
+
+          try {
+            const parsedRows = parseImportPayload(rawData, format);
+            if (parsedRows.length === 0) {
+              return jsonRes({ detail: "Nessuna riga valida da importare." }, 400);
+            }
+            if (parsedRows.length > 500) {
+              return jsonRes({ detail: "Massimo 500 righe per singola importazione." }, 400);
+            }
+
+            const normalized = parsedRows.map((r, idx) => {
+              try {
+                return normalizeImportRow(table, r);
+              } catch (e: any) {
+                throw new Error(`Riga ${idx + 1}: ${e?.message || "dati non validi"}`);
+              }
+            });
+
+            const sql = await ensureNeonSchemaEdge();
+            const schemaMeta = await getEdgeSchemaMeta();
+            const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
+            const txResults = await sql.transaction((txn) =>
+              statements.map((stmt) => txn.query(stmt.text, stmt.params))
+            );
+
+            let imported = 0;
+            let skipped = 0;
+            for (const res of txResults) {
+              if ((res.rowCount || 0) > 0) imported++;
+              else skipped++;
+            }
+
+            return jsonRes({
+              ok: true,
+              table,
+              total: normalized.length,
+              imported,
+              skipped,
+            });
+          } catch (err: any) {
+            const status = err?.code ? 500 : 400;
+            return jsonRes(
+              {
+                detail: err?.code
+                  ? sanitizePgError(err, "Errore durante l'importazione su Neon.")
+                  : err?.message || "Errore nei dati da importare.",
+              },
+              status
+            );
+          }
+        }
+
+        // Importazione singola artigiano con reset_token (48h) e invio link via Resend
+        const nomeDitta = String(body.nome_ditta ?? body.nome ?? "").trim();
+        const email = String(body.email || "").trim().toLowerCase();
+        const categoria = String(body.categoria || "").trim();
+        const citta = String(body.citta || "").trim();
+        const recensioni = normalizeJsonb(body.recensioni, [], "array");
+
+        if (!nomeDitta) {
+          return jsonRes({ detail: "Il nome della ditta è obbligatorio." }, 400);
+        }
+        if (!isValidEmail(email)) {
+          return jsonRes({ detail: "Inserisci un indirizzo email valido per l'artigiano." }, 400);
         }
         if (!isNeonConfiguredCore()) {
           return jsonRes(
@@ -1804,53 +1881,182 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         try {
-          const parsedRows = parseImportPayload(rawData, format);
-          if (parsedRows.length === 0) {
-            return jsonRes({ detail: "Nessuna riga valida da importare." }, 400);
-          }
-          if (parsedRows.length > 500) {
-            return jsonRes({ detail: "Massimo 500 righe per singola importazione." }, 400);
-          }
-
-          const normalized = parsedRows.map((r, idx) => {
-            try {
-              return normalizeImportRow(table, r);
-            } catch (e: any) {
-              throw new Error(`Riga ${idx + 1}: ${e?.message || "dati non validi"}`);
-            }
-          });
-
-          const sql = await ensureNeonSchemaEdge();
+          await ensureNeonSchemaEdge();
           const schemaMeta = await getEdgeSchemaMeta();
-          const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
-          const txResults = await sql.transaction((txn) =>
-            statements.map((stmt) => txn.query(stmt.text, stmt.params))
+
+          const existingProf = await edgeQuery(
+            `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+            [email]
+          );
+          if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
+            return jsonRes({ detail: "Non è possibile associare o sovrascrivere un account amministratore." }, 400);
+          }
+
+          const resetToken = crypto.randomUUID();
+          const resetTokenScadenza = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+
+          const artigianoRes = await edgeQuery(
+            `INSERT INTO artigiani (
+               nome_ditta, email, categoria, citta, recensioni,
+               deve_cambiare_password, reset_token, reset_token_scadenza
+             ) VALUES (
+               $1, $2, $3, $4, $5::jsonb,
+               TRUE, $6, $7::timestamptz
+             )
+             ON CONFLICT (email) DO UPDATE SET
+               nome_ditta = EXCLUDED.nome_ditta,
+               categoria = EXCLUDED.categoria,
+               citta = EXCLUDED.citta,
+               recensioni = EXCLUDED.recensioni,
+               deve_cambiare_password = TRUE,
+               reset_token = EXCLUDED.reset_token,
+               reset_token_scadenza = EXCLUDED.reset_token_scadenza
+             RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
+            [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
           );
 
-          let imported = 0;
-          let skipped = 0;
-          for (const res of txResults) {
-            if ((res.rowCount || 0) > 0) imported++;
-            else skipped++;
+          const now = nowIsoCore();
+          let profileId = existingProf.rows[0] ? String(existingProf.rows[0].id) : "";
+          if (profileId) {
+            await edgeQuery(
+              `UPDATE profili
+               SET deve_cambiare_password = TRUE,
+                   name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $1 ELSE name END,
+                   role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
+                   suspended = FALSE
+               WHERE id::text = $2`,
+              [nomeDitta, profileId]
+            );
+          } else {
+            profileId = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+            const pendingHash = `!pending-activation-${crypto.randomUUID()}`;
+            await edgeQuery(
+              `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
+               VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
+              [profileId, email, pendingHash, nomeDitta, now]
+            );
           }
 
-          return jsonRes({
-            ok: true,
-            table,
-            total: normalized.length,
-            imported,
-            skipped,
+          const catsArr = categoria
+            ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+            : ["Altri Servizi"];
+          const zonesArr = citta
+            ? citta.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+            : [];
+          const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
+          const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
+
+          const existingAzRes = await edgeQuery(
+            `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+            [profileId, email]
+          );
+          let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
+          if (aziendaId) {
+            await edgeQuery(
+              `UPDATE aziende
+               SET owner_id = $1,
+                   nome = $2,
+                   categorie = $3${catParam.cast},
+                   zone = $4${zoneParam.cast},
+                   indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
+                   email = $6,
+                   is_claimed = TRUE,
+                   verified = TRUE,
+                   verificata = TRUE,
+                   is_verified = TRUE,
+                   verification_status = 'verificata'
+               WHERE id::text = $7`,
+              [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
+            );
+          } else {
+            aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
+            await edgeQuery(
+              `INSERT INTO aziende (
+                 id, owner_id, nome, categorie, zone, email, indirizzo,
+                 verified, verificata, is_claimed, is_verified, verification_status,
+                 plan, piano, suspended, created_by_admin, created_at
+               ) VALUES (
+                 $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
+                 TRUE, TRUE, TRUE, TRUE, 'verificata',
+                 'free', 'free', FALSE, FALSE, $8::timestamptz
+               )`,
+              [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
+            );
+          }
+
+          const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+          let syncedReviews = 0;
+          for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
+            const normalized = parseIncomingReviewInputEdge(
+              typeof rawRev === "string"
+                ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
+                : {
+                    author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
+                    author_meta: rawRev?.author_meta,
+                    avatar_url: rawRev?.avatar_url,
+                    rating: rawRev?.rating ?? rawRev?.voto ?? 5,
+                    comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
+                    positiva: rawRev?.positiva,
+                    location: rawRev?.location || citta || null,
+                    service_category: rawRev?.service_category || catsArr[0] || null,
+                    period_label: rawRev?.period_label,
+                    is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
+                    created_at: rawRev?.created_at,
+                  }
+            );
+            if ("data" in normalized && normalized.data) {
+              const rev = normalized.data;
+              if (useAutoReviewId) {
+                await edgeQuery(
+                  `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
+                  [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+                ).catch(() => {});
+              } else {
+                await edgeQuery(
+                  `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
+                  [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+                ).catch(() => {});
+              }
+              syncedReviews++;
+            }
+          }
+          if (syncedReviews > 0) {
+            await recomputeAziendaRatingEdge(aziendaId).catch(() => {});
+          }
+
+          const activationUrl = resolveImpostaPasswordUrl(resetToken, getEdgeRequestOrigin(req));
+          const emailRes = await sendActivationLinkEmail({
+            to: email,
+            companyName: nomeDitta,
+            activationUrl,
+            expiresInHours: 48,
           });
-        } catch (err: any) {
-          const status = err?.code ? 500 : 400;
+
           return jsonRes(
             {
-              detail: err?.code
-                ? sanitizePgError(err, "Errore durante l'importazione su Neon.")
-                : err?.message || "Errore nei dati da importare.",
+              ok: true,
+              artigiano: artigianoRes.rows[0],
+              azienda_id: aziendaId,
+              profile_id: profileId,
+              activation_url: activationUrl,
+              reset_token_scadenza: resetTokenScadenza,
+              email_sent: emailRes.ok,
+              email_error: emailRes.ok ? null : emailRes.error || "Invio email tramite Resend non riuscito.",
+              welcome_email: {
+                requested: true,
+                sent: emailRes.ok,
+                id: emailRes.id || null,
+                from: emailRes.from,
+                to: emailRes.to,
+                error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+              },
             },
-            status
+            201
           );
+        } catch (err: any) {
+          return jsonRes({ detail: sanitizePgError(err, "Errore durante l'importazione dell'artigiano su Neon.") }, 500);
         }
       }
     }
@@ -2277,6 +2483,91 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         [newHash, user.id]
       );
       return jsonRes({ ok: true, user: mapProfiloRow(updated.rows[0]) });
+    }
+
+    if (method === "POST" && path === "/imposta-password") {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      }
+      const body = await readJsonBody(req);
+      const token = String(body.token || "").trim();
+      const nuovaPassword = String(body.nuova_password ?? body.password ?? body.new_password ?? "");
+
+      if (!token) {
+        return jsonRes({ detail: "Token di attivazione mancante." }, 400);
+      }
+      if (nuovaPassword.length < 8) {
+        return jsonRes({ detail: "La nuova password deve contenere almeno 8 caratteri." }, 400);
+      }
+
+      await ensureNeonSchemaEdge();
+      const { rows } = await edgeQuery(
+        `SELECT id, nome_ditta, email
+         FROM artigiani
+         WHERE reset_token = $1
+           AND reset_token_scadenza IS NOT NULL
+           AND reset_token_scadenza > NOW()
+         LIMIT 1`,
+        [token]
+      );
+      const artigiano = rows[0];
+      if (!artigiano) {
+        return jsonRes({ detail: "Link non valido o scaduto. Richiedi un nuovo link di attivazione." }, 400);
+      }
+
+      const sha256PasswordHash = await sha256Hex(nuovaPassword);
+      const updatedArtigianoRes = await edgeQuery(
+        `UPDATE artigiani
+         SET password_hash = $1,
+             deve_cambiare_password = FALSE,
+             reset_token = NULL,
+             reset_token_scadenza = NULL
+         WHERE id = $2 AND reset_token = $3
+         RETURNING id, nome_ditta, email, categoria, citta, deve_cambiare_password, creato_il`,
+        [sha256PasswordHash, artigiano.id, token]
+      );
+      if (!updatedArtigianoRes.rows[0]) {
+        return jsonRes({ detail: "Link già utilizzato o scaduto." }, 400);
+      }
+
+      const cleanEmail = String(artigiano.email || "").trim().toLowerCase();
+      const bcryptHash = hashPasswordCore(nuovaPassword);
+      const profUpdateRes = await edgeQuery(
+        `UPDATE profili
+         SET password_hash = $1, deve_cambiare_password = FALSE, suspended = FALSE
+         WHERE LOWER(email) = $2
+         RETURNING id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+        [bcryptHash, cleanEmail]
+      );
+      const mappedUser = profUpdateRes.rows[0] ? mapProfiloRow(profUpdateRes.rows[0]) : null;
+      const azRes = mappedUser
+        ? await edgeQuery(
+            `SELECT * FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+            [mappedUser.id, cleanEmail]
+          )
+        : await edgeQuery(
+            `SELECT * FROM aziende WHERE LOWER(email) = $1 ORDER BY created_at DESC LIMIT 1`,
+            [cleanEmail]
+          );
+      const mappedAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+      const redirectTo = mappedAz?.id ? `/aziende/${mappedAz.id}` : "/dashboard";
+
+      const headers = new Headers();
+      const tokens = mappedUser ? appendAuthCookies(headers, req, mappedUser.id, mappedUser.email) : {};
+
+      return jsonRes(
+        {
+          ok: true,
+          message: "Password impostata con successo.",
+          redirect_to: redirectTo,
+          artigiano: updatedArtigianoRes.rows[0],
+          user: mappedUser,
+          azienda: mappedAz,
+          ...tokens,
+        },
+        200,
+        headers
+      );
     }
 
     // 5. Aziende

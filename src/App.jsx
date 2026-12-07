@@ -24,6 +24,7 @@ const DashboardAzienda = lazy(() => import("@/pages/DashboardAzienda"));
 const AnalisiEnergetica = lazy(() => import("@/pages/AnalisiEnergetica"));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const CambiaPassword = lazy(() => import("@/pages/CambiaPassword"));
+const ImpostaPassword = lazy(() => import("@/pages/ImpostaPassword"));
 const ReportPubblico = lazy(() => import("@/pages/ReportPubblico"));
 const PrivacyPolicy = lazy(() => import("@/pages/PrivacyPolicy"));
 const TerminiServizio = lazy(() => import("@/pages/TerminiServizio"));
@@ -206,6 +207,7 @@ function App() {
                         <Route path="/registrati" element={<Registrati />} />
                         <Route path="/reset-password" element={<ResetPassword />} />
                         <Route path="/cambia-password" element={<CambiaPassword />} />
+                        <Route path="/imposta-password" element={<ImpostaPassword />} />
                         <Route path="/nuova-richiesta" element={<ProtectedRoute roles={["privato"]}><DashLayout><NuovaRichiesta /></DashLayout></ProtectedRoute>} />
                         <Route path="/area-privato" element={<ProtectedRoute roles={["privato"]}><DashLayout><DashboardPrivato /></DashLayout></ProtectedRoute>} />
                         <Route path="/dashboard" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />

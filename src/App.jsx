@@ -187,7 +187,7 @@ function App() {
                             <Route path="/aziende" element={<Aziende />} />
                             <Route path="/aziende/:id" element={<AziendaDettaglio />} />
                             <Route path="/noleggio" element={<Annunci tipo="noleggio" />} />
-                            <Route path="/mercatino" element={<Annunci tipo="usato" />} />
+                            <Route path="/marketplace" element={<Annunci tipo="usato" />} />
                             <Route path="/prezzi" element={<Prezzi />} />
                             <Route path="/annunci/:id" element={<AnnuncioDettaglio />} />
                             <Route path="/r/:token" element={<ReportPubblico />} />

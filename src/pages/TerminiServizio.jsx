@@ -136,11 +136,11 @@ export default function TerminiServizio() {
                         </ul>
                     </section>
 
-                    {/* 5. Noleggio e Mercatino */}
+                    {/* 5. Noleggio e Marketplace */}
                     <section className="scroll-mt-28" id="noleggio-usato">
                         <h2 className="font-display font-bold text-xl text-white mb-3 flex items-center gap-2">
                             <span className="text-brand font-mono text-base">05.</span>
-                            Noleggio Attrezzature e Mercatino dell'Usato
+                            Noleggio Attrezzature e Marketplace dell'Usato
                         </h2>
                         <p>
                             La piattaforma ospita una sezione dedicata al noleggio di macchinari e attrezzatura da cantiere e alla compravendita di beni usati tra privati e aziende.
@@ -260,7 +260,7 @@ export default function TerminiServizio() {
                         </p>
                         <ul className="mt-2 space-y-1.5 list-disc list-inside text-xs text-slate-300">
                             <li>Danni diretti o indiretti derivanti dall'inadempimento, dal ritardo o dalla scorretta esecuzione delle prestazioni artigianali o dei cantieri concordati tra privati e aziende;</li>
-                            <li>Vizi, malfunzionamenti o difetti di conformità dei macchinari e delle attrezzature noleggiate o compravendute tramite gli annunci del mercatino;</li>
+                            <li>Vizi, malfunzionamenti o difetti di conformità dei macchinari e delle attrezzature noleggiate o compravendute tramite gli annunci del marketplace;</li>
                             <li>Interruzioni temporanee del servizio dovute a manutenzione tecnica, guasti di rete o cause di forza maggiore;</li>
                             <li>Informazioni inesatte fornite dagli inserzionisti in merito a prezzi, disponibilità o caratteristiche dei servizi.</li>
                         </ul>

@@ -99,7 +99,7 @@ export default function NoleggioUsato() {
                 </div>
             </section>
 
-            <section id="mercatino-usato" className="relative bg-navy py-16 sm:py-24 lg:py-32" data-testid="section-mercatino">
+            <section id="marketplace-usato" className="relative bg-navy py-16 sm:py-24 lg:py-32" data-testid="section-marketplace">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <BlockHeader
                         eyebrow="Marketplace"
@@ -110,7 +110,7 @@ export default function NoleggioUsato() {
                             { icon: Recycle, label: "Stato dichiarato e foto reali" },
                             { icon: Tag, label: "Fino al 60% in meno del nuovo" },
                         ]}
-                        to="/mercatino" linkLabel="Vedi tutto il Marketplace"
+                        to="/marketplace" linkLabel="Vedi tutto il Marketplace"
                     />
                     <Grid items={usato} emptyText="Nessun articolo usato pubblicato al momento." />
                     <motion.div {...fade} className="mt-10 flex flex-col sm:flex-row sm:items-center gap-4 rounded-2xl border border-brand/30 bg-brand/5 p-6">
@@ -118,7 +118,7 @@ export default function NoleggioUsato() {
                             <span className="font-semibold text-white">Sei un'azienda iscritta?</span> Pubblica dalla tua dashboard i mezzi a noleggio e gli utensili usati: raggiungi privati e imprese della tua provincia.
                         </p>
                         <Button asChild className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold shrink-0">
-                            <Link to="/registrati?ruolo=azienda" data-testid="mercatino-azienda-cta">Pubblica un annuncio <ArrowRight className="h-4 w-4 ml-1.5" /></Link>
+                            <Link to="/registrati?ruolo=azienda" data-testid="marketplace-azienda-cta">Pubblica un annuncio <ArrowRight className="h-4 w-4 ml-1.5" /></Link>
                         </Button>
                     </motion.div>
                 </div>

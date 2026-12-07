@@ -690,10 +690,10 @@ export default function DashboardAzienda() {
                             <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="preferiti-empty">
                                 <Heart className="h-10 w-10 text-slate-500 mx-auto" />
                                 <h3 className="mt-4 font-display font-bold text-white text-lg">Nessun annuncio salvato</h3>
-                                <p className="mt-1 text-sm text-slate-400">Nel Noleggio e nel Mercatino tocca il cuore su un annuncio per salvarlo qui.</p>
+                                <p className="mt-1 text-sm text-slate-400">Nel Noleggio e nel Marketplace tocca il cuore su un annuncio per salvarlo qui.</p>
                                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                                     <Button asChild className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold"><Link to="/noleggio">Vai al Noleggio</Link></Button>
-                                    <Button asChild variant="outline" className="rounded-full border-white/20 text-white hover:bg-white/10"><Link to="/mercatino">Vai al Mercatino</Link></Button>
+                                    <Button asChild variant="outline" className="rounded-full border-white/20 text-white hover:bg-white/10"><Link to="/marketplace">Vai al Marketplace</Link></Button>
                                 </div>
                             </div>
                         )}

@@ -33,7 +33,11 @@ import {
   type FotoEntry,
   type LeadDoc,
 } from "./store.ts";
-import { analyzeBollettaFiles, analyzeMacchinarioImage } from "./gemini.ts";
+import {
+  analyzeAnnuncioPhoto,
+  analyzeBollettaFiles,
+  analyzeMacchinarioImage,
+} from "./gemini.ts";
 import {
   ALLOWED_IMPORT_TABLES,
   REGISTERED_AZIENDA_SQL,
@@ -2369,6 +2373,79 @@ apiRouter.get("/annunci", async (req, res) => {
     res.json({ items: paged, has_more: offset + limit < filtered.length });
   } else {
     res.json(paged);
+  }
+});
+
+const AI_PHOTO_UPLOAD = upload.fields([
+  { name: "file", maxCount: 1 },
+  { name: "image", maxCount: 1 },
+  { name: "foto", maxCount: 1 },
+]);
+
+function normalizeAiPhotoMime(rawMime: string): string {
+  const m = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  if (m === "image/jpg") return "image/jpeg";
+  if (
+    m === "image/jpeg" ||
+    m === "image/png" ||
+    m === "image/webp" ||
+    m === "image/heic" ||
+    m === "image/heif"
+  ) {
+    return m;
+  }
+  return "";
+}
+
+apiRouter.post("/annunci/ai-compila-foto", requireAuth, AI_PHOTO_UPLOAD, async (req: AuthedRequest, res) => {
+  if (!["azienda", "privato", "admin"].includes(req.user!.role)) {
+    res.status(403).json({ detail: "Permesso negato" });
+    return;
+  }
+
+  let imageBuffer: Buffer | null = null;
+  let mimeType = "";
+
+  const filesMap = (req.files && typeof req.files === "object" ? req.files : {}) as Record<
+    string,
+    Express.Multer.File[]
+  >;
+  const uploadedFile =
+    req.file || filesMap.file?.[0] || filesMap.image?.[0] || filesMap.foto?.[0] || null;
+
+  if (uploadedFile) {
+    imageBuffer = uploadedFile.buffer;
+    mimeType = normalizeAiPhotoMime(uploadedFile.mimetype);
+  } else if (req.body && typeof req.body === "object") {
+    const rawDataUrl = String(req.body.image || req.body.dataUrl || req.body.imageBase64 || "").trim();
+    const match = rawDataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+    if (match) {
+      mimeType = normalizeAiPhotoMime(match[1]);
+      imageBuffer = Buffer.from(match[2], "base64");
+    } else if (req.body.imageBase64) {
+      mimeType = normalizeAiPhotoMime(String(req.body.mimeType || "image/jpeg"));
+      imageBuffer = Buffer.from(String(req.body.imageBase64), "base64");
+    }
+  }
+
+  if (!imageBuffer || imageBuffer.length === 0) {
+    res.status(400).json({ detail: "Nessuna immagine caricata. Scatta o seleziona una foto." });
+    return;
+  }
+  if (!mimeType) {
+    res.status(400).json({ detail: "Formato immagine non supportato (usa JPG, PNG o WEBP)." });
+    return;
+  }
+  if (imageBuffer.length > 15 * 1024 * 1024) {
+    res.status(400).json({ detail: "Immagine troppo grande (massimo 15 MB)." });
+    return;
+  }
+
+  try {
+    const result = await analyzeAnnuncioPhoto(imageBuffer, mimeType);
+    res.json(result);
+  } catch (err: any) {
+    res.status(502).json({ detail: formatGeminiErrorMessage(err) });
   }
 });
 

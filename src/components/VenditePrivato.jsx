@@ -171,7 +171,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
             <DialogContent className="bg-navy-700 border-white/10 text-white max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle className="font-display font-black text-xl">{edit ? "Modifica annuncio" : "Vendi un prodotto"}</DialogTitle>
-                    <DialogDescription className="text-slate-400 text-sm">Pubblica un prodotto usato nel Mercatino. Gli acquirenti ti contatteranno al numero indicato.</DialogDescription>
+                    <DialogDescription className="text-slate-400 text-sm">Pubblica un prodotto usato nel Marketplace. Gli acquirenti ti contatteranno al numero indicato.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3 mt-2">
                     <div className="space-y-1.5">
@@ -313,7 +313,7 @@ export function VenditePrivato() {
         try {
             const { data } = await api.put(`/annunci/${a.id}`, { venduto: !a.venduto });
             setItems((prev) => (Array.isArray(prev) ? prev : []).map((x) => (x.id === a.id ? data : x)));
-            toast.success(data.venduto ? "Segnato come venduto: non appare più nel Mercatino." : "Rimesso in vendita.");
+            toast.success(data.venduto ? "Segnato come venduto: non appare più nel Marketplace." : "Rimesso in vendita.");
         } catch (e) { toast.error(formatApiError(e)); }
     };
 
@@ -334,7 +334,7 @@ export function VenditePrivato() {
                 <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="dashboard-vendite-empty">
                     <Tag className="h-10 w-10 text-slate-500 mx-auto" />
                     <h3 className="mt-4 font-display font-bold text-white text-lg">Nessun prodotto in vendita</h3>
-                    <p className="mt-1 text-sm text-slate-400">Pubblica il tuo primo annuncio: è gratuito e lo vedranno tutti nel Mercatino.</p>
+                    <p className="mt-1 text-sm text-slate-400">Pubblica il tuo primo annuncio: è gratuito e lo vedranno tutti nel Marketplace.</p>
                 </div>
             )}
 

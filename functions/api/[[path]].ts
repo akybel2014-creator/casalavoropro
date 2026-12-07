@@ -18,6 +18,11 @@ import {
   sha256Hex,
 } from "../../server/email.ts";
 import {
+  analyzeAnnuncioPhoto,
+  bytesToBase64,
+  formatGeminiErrorMessage,
+} from "../../server/gemini.ts";
+import {
   ALLOWED_IMPORT_TABLES,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
@@ -2858,7 +2863,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       return jsonRes(mapAziendaRow(rows[0], !adminAccess));
     }
 
-    // 6. Annunci / Mercatino
+    // 6. Annunci / Marketplace
     if (method === "GET" && path === "/annunci/meta") {
       return jsonRes({
         categorie: Object.keys(CATEGORIE_ANNUNCI_CORE),
@@ -2866,6 +2871,73 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         unita: [...UNITA_ANNUNCI_CORE],
         stati_usato: [...STATI_USATO_CORE],
       });
+    }
+
+    if (method === "POST" && path === "/annunci/ai-compila-foto") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (!["azienda", "privato", "admin"].includes(user.role)) {
+        return jsonRes({ detail: "Permesso negato" }, 403);
+      }
+
+      const normalizeMime = (raw: string): string => {
+        const m = String(raw || "").split(";")[0].trim().toLowerCase();
+        if (m === "image/jpg") return "image/jpeg";
+        if (
+          m === "image/jpeg" ||
+          m === "image/png" ||
+          m === "image/webp" ||
+          m === "image/heic" ||
+          m === "image/heif"
+        ) {
+          return m;
+        }
+        return "";
+      };
+
+      let base64Image = "";
+      let mimeType = "";
+      const contentType = String(req.headers.get("content-type") || "").toLowerCase();
+
+      if (contentType.includes("multipart/form-data")) {
+        const fd = await req.formData().catch(() => null);
+        const fileEntry = fd?.get("file") || fd?.get("image") || fd?.get("foto");
+        if (fileEntry && typeof fileEntry !== "string") {
+          mimeType = normalizeMime(fileEntry.type || "image/jpeg");
+          const buf = await fileEntry.arrayBuffer();
+          if (buf.byteLength > 15 * 1024 * 1024) {
+            return jsonRes({ detail: "Immagine troppo grande (massimo 15 MB)." }, 400);
+          }
+          if (buf.byteLength > 0) {
+            base64Image = bytesToBase64(buf);
+          }
+        }
+      } else {
+        const body = await readJsonBody(req);
+        const rawDataUrl = String(body.image || body.dataUrl || body.imageBase64 || "").trim();
+        const match = rawDataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+        if (match) {
+          mimeType = normalizeMime(match[1]);
+          base64Image = match[2].trim();
+        } else if (body.imageBase64) {
+          mimeType = normalizeMime(String(body.mimeType || "image/jpeg"));
+          base64Image = String(body.imageBase64).trim();
+        }
+      }
+
+      if (!base64Image) {
+        return jsonRes({ detail: "Nessuna immagine caricata. Scatta o seleziona una foto." }, 400);
+      }
+      if (!mimeType) {
+        return jsonRes({ detail: "Formato immagine non supportato (usa JPG, PNG o WEBP)." }, 400);
+      }
+
+      try {
+        const result = await analyzeAnnuncioPhoto(base64Image, mimeType);
+        return jsonRes(result, 200);
+      } catch (err: any) {
+        return jsonRes({ detail: formatGeminiErrorMessage(err) }, 502);
+      }
     }
 
     if (method === "GET" && path === "/annunci/mine") {

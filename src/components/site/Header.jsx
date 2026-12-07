@@ -12,7 +12,7 @@ export const NAV_ITEMS = [
     { label: "Categorie", to: "/#categorie", id: "header-nav-categorie" },
     { label: "Aziende", to: "/aziende", id: "header-nav-aziende" },
     { label: "Noleggio Attrezzi", to: "/noleggio", id: "header-nav-noleggio" },
-    { label: "Marketplace", to: "/mercatino", id: "header-nav-mercatino" },
+    { label: "Marketplace", to: "/marketplace", id: "header-nav-marketplace" },
     { label: "Per le aziende", to: "/#per-le-aziende", id: "header-nav-per-aziende" },
     { label: "Prezzi", to: "/prezzi", id: "header-nav-prezzi" },
     { label: "Contatti", to: "/#contatti", id: "header-nav-contatti" },

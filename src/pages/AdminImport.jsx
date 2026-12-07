@@ -59,7 +59,7 @@ function adminHeaders() {
 
 const TABLE_LABELS = {
     aziende: "Aziende (directory)",
-    mercatino: "Mercatino (noleggio & usato)",
+    mercatino: "Marketplace (noleggio & usato)",
     profili: "Profili utenti",
     statistiche_sito: "Statistiche sito",
     recensioni: "Recensioni aziende",

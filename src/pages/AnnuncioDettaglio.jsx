@@ -40,7 +40,7 @@ export default function AnnuncioDettaglio() {
     const telefono = a ? (a.contatto_telefono || a.azienda_telefono || a.telefono) : null;
     const comuneRitiro = a ? (a.comune || a.zona) : null;
     const privato = !!a && (a.venditore_privato || (!a.azienda_id && !a.azienda_nome));
-    const back = noleggio ? "/noleggio" : "/mercatino";
+    const back = noleggio ? "/noleggio" : "/marketplace";
 
     const richiedi = () => {
         if (noleggio) {

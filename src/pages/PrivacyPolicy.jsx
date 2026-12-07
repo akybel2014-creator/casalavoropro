@@ -132,7 +132,7 @@ export default function PrivacyPolicy() {
                                 per l'esecuzione dei propri preventivi, sopralluoghi o contratti d'opera.
                             </li>
                             <li>
-                                <strong>Mercatino usato e noleggio attrezzature:</strong> I contratti di locazione operativa o di compravendita
+                                <strong>Marketplace usato e noleggio attrezzature:</strong> I contratti di locazione operativa o di compravendita
                                 di macchinari si concludono direttamente tra gli utenti inserzionisti e i richiedenti; ciascuna parte tratta i recapiti
                                 dell'altra quale autonomo titolare del rapporto commerciale.
                             </li>
@@ -200,7 +200,7 @@ export default function PrivacyPolicy() {
                             <div className="p-4 rounded-xl border border-white/10 bg-white/5">
                                 <h3 className="font-semibold text-white text-sm mb-1.5 flex items-center gap-2">
                                     <span className="h-2 w-2 rounded-full bg-brand" />
-                                    D. Mercatino Noleggio Attrezzature e Usato Edile
+                                    D. Marketplace Noleggio Attrezzature e Usato Edile
                                 </h3>
                                 <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
                                     <li><strong>Dati degli annunci:</strong> fotografie dei macchinari o utensili, marca, modello, stato di conservazione (Nuovo, Ottimo, Buono, Revisionato, Da sistemare), tariffe di locazione o prezzo di cessione, cauzione richiesta.</li>
@@ -278,7 +278,7 @@ export default function PrivacyPolicy() {
                                         <td className="py-2.5">Facoltativo; necessario per ottenere il badge di verifica</td>
                                     </tr>
                                     <tr>
-                                        <td className="py-2.5 pr-4">Pubblicazione e gestione annunci di noleggio, mercatino dell'usato ed esecuzione prenotazioni</td>
+                                        <td className="py-2.5 pr-4">Pubblicazione e gestione annunci di noleggio, marketplace dell'usato ed esecuzione prenotazioni</td>
                                         <td className="py-2.5 pr-4">Art. 6(1)(b) — Esecuzione del servizio contrattuale di intermediazione vetrina</td>
                                         <td className="py-2.5">Obbligatorio per inserzionisti e conduttori</td>
                                     </tr>

@@ -501,7 +501,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                             </Button>
 
                             <Link
-                                to={tipo === "noleggio" ? "/mercatino" : "/noleggio"}
+                                to={tipo === "noleggio" ? "/marketplace" : "/noleggio"}
                                 data-testid="annunci-switch-link"
                                 className="ml-auto inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:text-white transition-colors"
                             >

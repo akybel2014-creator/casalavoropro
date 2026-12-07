@@ -116,6 +116,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     telefono TEXT DEFAULT '',
     avatar_url TEXT,
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `ALTER TABLE profili ADD COLUMN IF NOT EXISTS email TEXT`,
@@ -125,6 +126,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE profili ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT ''`,
   `ALTER TABLE profili ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
   `ALTER TABLE profili ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE`,
   `ALTER TABLE profili ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS aziende (
     id TEXT PRIMARY KEY,
@@ -445,6 +447,7 @@ export function mapProfiloRow(r: any) {
     telefono: r.telefono || "",
     avatar_url: r.avatar_url || null,
     suspended: Boolean(r.suspended),
+    deve_cambiare_password: Boolean(r.deve_cambiare_password),
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
 }
@@ -638,7 +641,7 @@ export type NeonColumnMeta = {
 export type NeonSchemaMeta = Record<string, Record<string, NeonColumnMeta>>;
 
 export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
-  profili: ["id", "email", "password_hash", "name", "role", "telefono", "avatar_url", "suspended", "created_at"],
+  profili: ["id", "email", "password_hash", "name", "role", "telefono", "avatar_url", "suspended", "deve_cambiare_password", "created_at"],
   aziende: [
     "id",
     "owner_id",

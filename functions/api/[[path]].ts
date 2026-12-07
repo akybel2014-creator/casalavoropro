@@ -7,6 +7,13 @@ import {
   serverEnv,
 } from "../../server/env.ts";
 import {
+  generateTemporaryPassword,
+  isValidEmail,
+  resolveLoginUrl,
+  sendTestEmail,
+  sendWelcomeCredentialsEmail,
+} from "../../server/email.ts";
+import {
   ALLOWED_IMPORT_TABLES,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
@@ -184,6 +191,65 @@ async function recomputeAziendaRatingEdge(aziendaId: string | null | undefined) 
   );
 }
 
+async function provisionArtisanProfileEdge(params: {
+  schemaMeta: any;
+  email: string;
+  nome: string;
+  telefono: string;
+}): Promise<{ profileId: string; temporaryPassword: string } | { error: string; status: number }> {
+  const cleanEmail = String(params.email || "").trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    return { error: "Inserisci un indirizzo email valido per generare le credenziali dell'artigiano.", status: 400 };
+  }
+  const temporaryPassword = generateTemporaryPassword(12);
+  const passwordHash = hashPasswordCore(temporaryPassword);
+
+  const existingProfileRes = await edgeQuery(
+    `SELECT id, email, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+    [cleanEmail]
+  );
+  const existingProfile = existingProfileRes.rows[0];
+  if (existingProfile && String(existingProfile.role || "").toLowerCase() === "admin") {
+    return { error: "Non è possibile associare o sovrascrivere un account amministratore.", status: 400 };
+  }
+
+  let profileId = "";
+  if (existingProfile) {
+    profileId = String(existingProfile.id);
+    await edgeQuery(
+      `UPDATE profili
+       SET password_hash = $1,
+           deve_cambiare_password = TRUE,
+           name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $2 ELSE name END,
+           role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
+           telefono = CASE WHEN COALESCE(BTRIM(telefono), '') = '' THEN $3 ELSE telefono END,
+           suspended = FALSE
+       WHERE id::text = $4`,
+      [passwordHash, params.nome, params.telefono, profileId]
+    );
+  } else {
+    profileId = adaptIdForColumn(params.schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+    const createdAt = nowIsoCore();
+    await edgeQuery(
+      `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, deve_cambiare_password, created_at)
+       VALUES ($1, $2, $3, $4, 'azienda', $5, FALSE, TRUE, $6::timestamptz)`,
+      [profileId, cleanEmail, passwordHash, params.nome, params.telefono, createdAt]
+    );
+  }
+
+  return { profileId, temporaryPassword };
+}
+
+function getEdgeRequestOrigin(req: Request): string {
+  const originHdr = String(req.headers.get("origin") || "").trim();
+  if (originHdr) return originHdr;
+  try {
+    return new URL(req.url).origin;
+  } catch {
+    return "";
+  }
+}
+
 // ---------- HTTP / COOKIES / JWT HELPERS ----------
 
 function jsonRes(data: unknown, status = 200, extraHeaders?: Headers): Response {
@@ -303,7 +369,7 @@ async function getAuthedUser(req: Request, url: URL) {
   const payload = verifyJwt(token);
   if (!payload || (payload.type && payload.type !== "access") || !payload.sub) return null;
   const { rows } = await edgeQuery(
-    `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE id::text = $1 LIMIT 1`,
+    `SELECT id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at FROM profili WHERE id::text = $1 LIMIT 1`,
     [String(payload.sub)]
   );
   if (!rows[0] || rows[0].suspended) return null;
@@ -587,6 +653,34 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         });
       }
 
+      if (method === "POST" && path === "/admin/test-email") {
+        const body = await readJsonBody(req);
+        const to = String(body.to || body.email || "").trim().toLowerCase();
+        const companyName = String(body.company_name || "").trim();
+        if (!isValidEmail(to)) {
+          return jsonRes({ ok: false, detail: "Inserisci un indirizzo email valido per il test." }, 400);
+        }
+        const result = await sendTestEmail({ to, companyName });
+        if (!result.ok) {
+          return jsonRes(
+            {
+              ok: false,
+              detail: result.error || "Invio email di prova non riuscito.",
+              from: result.from,
+              to: result.to,
+            },
+            result.status || 502
+          );
+        }
+        return jsonRes({
+          ok: true,
+          id: result.id || null,
+          from: result.from,
+          to: result.to,
+          message: `Email di prova inviata da info@casalavoropro.com a ${result.to}.`,
+        });
+      }
+
       if (method === "POST" && path === "/admin/aziende") {
         if (!isNeonConfiguredCore()) {
           return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
@@ -657,8 +751,40 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const emergenzeTelefono = String(b.emergenze_telefono || "").trim();
         const isPublic = Boolean(b.is_public);
         const createdByAdmin = !isPublic;
-        const isClaimed = isPublic;
+        const shouldCreateAccount =
+          b.create_account !== undefined ? Boolean(b.create_account) : Boolean(email);
+        const sendWelcomeEmail = Boolean(b.send_welcome_email);
         const createdAt = nowIsoCore();
+
+        if (sendWelcomeEmail && !shouldCreateAccount) {
+          return jsonRes(
+            { detail: "Attiva la generazione della password temporanea per inviare l'email di benvenuto." },
+            400
+          );
+        }
+        if (shouldCreateAccount && !isValidEmail(email)) {
+          return jsonRes(
+            { detail: "Inserisci un indirizzo email valido dell'artigiano per generare l'account." },
+            400
+          );
+        }
+
+        let ownerId: string | null = null;
+        let generatedTempPassword = "";
+        if (shouldCreateAccount) {
+          const prov = await provisionArtisanProfileEdge({
+            schemaMeta,
+            email,
+            nome,
+            telefono,
+          });
+          if ("error" in prov) {
+            return jsonRes({ detail: prov.error }, prov.status);
+          }
+          ownerId = prov.profileId;
+          generatedTempPassword = prov.temporaryPassword;
+        }
+        const isClaimed = isPublic || Boolean(ownerId);
 
         const inserted = await edgeQuery(
           `INSERT INTO aziende (
@@ -668,15 +794,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
              emergenze_telefono, suspended, created_by_admin, created_at
            ) VALUES (
-             $1, NULL, $2, $3${catParam.cast}, $4${zoneParam.cast}, $5, $6, $7, $8,
-             $9, $10, $11, $12, $13, $14, $15, $16::jsonb, '[]'::jsonb,
-             $17, $17, $18, $17, $19, $20,
-             $21, $21, $22, $23, $24, $25,
-             $26, $27, $28, $29::timestamptz
+             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
+             $10, $11, $12, $13, $14, $15, $16, $17::jsonb, '[]'::jsonb,
+             $18, $18, $19, $18, $20, $21,
+             $22, $22, $23, $24, $25, $26,
+             $27, $28, $29, $30::timestamptz
            )
            RETURNING *`,
           [
             id,
+            ownerId,
             nome,
             catParam.value,
             zoneParam.value,
@@ -732,10 +859,136 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const refreshed = parsedReviews.length > 0
           ? await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [id])
           : inserted;
+
+        const loginUrl = resolveLoginUrl(getEdgeRequestOrigin(req));
+        let welcomeEmailStatus: any = null;
+        if (shouldCreateAccount && sendWelcomeEmail) {
+          const emailRes = await sendWelcomeCredentialsEmail({
+            to: email,
+            companyName: nome,
+            loginUrl,
+            temporaryPassword: generatedTempPassword,
+          });
+          welcomeEmailStatus = {
+            requested: true,
+            sent: emailRes.ok,
+            id: emailRes.id || null,
+            from: emailRes.from,
+            to: emailRes.to,
+            error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+          };
+        }
+
         return jsonRes(
-          { ok: true, item: mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false), reviews: insertedReviews },
+          {
+            ok: true,
+            item: mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false),
+            reviews: insertedReviews,
+            credentials: shouldCreateAccount
+              ? {
+                  profile_id: ownerId,
+                  email,
+                  temporary_password: generatedTempPassword,
+                  login_url: loginUrl,
+                  deve_cambiare_password: true,
+                }
+              : null,
+            welcome_email: welcomeEmailStatus,
+          },
           201
         );
+      }
+
+      const adminWelcomeMatch = path.match(/^\/admin\/aziende\/([^/]+)\/send-welcome-email$/);
+      if (adminWelcomeMatch && method === "POST") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const aziendaId = decodeURIComponent(adminWelcomeMatch[1]).trim();
+        const b = await readJsonBody(req);
+        const loginUrl = resolveLoginUrl(getEdgeRequestOrigin(req));
+
+        const azRes = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+        const az = azRes.rows[0];
+        if (!az) {
+          return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
+        }
+        const targetEmail = String(b.email || az.email || "").trim().toLowerCase();
+        if (!isValidEmail(targetEmail)) {
+          return jsonRes({ detail: "Inserisci un indirizzo email valido per l'artigiano." }, 400);
+        }
+
+        const providedTempPw = String(b.temporary_password || "").trim();
+        const regenerate = Boolean(b.regenerate_password);
+        let tempPassword = "";
+        let profileId = String(az.owner_id || "");
+
+        if (!regenerate && providedTempPw && profileId) {
+          const profRes = await edgeQuery(
+            `SELECT id, email, password_hash FROM profili WHERE id::text = $1 LIMIT 1`,
+            [profileId]
+          );
+          const prof = profRes.rows[0];
+          if (prof && String(prof.email || "").toLowerCase() === targetEmail && verifyPasswordCore(providedTempPw, prof.password_hash)) {
+            tempPassword = providedTempPw;
+          }
+        }
+
+        if (!tempPassword) {
+          const prov = await provisionArtisanProfileEdge({
+            schemaMeta,
+            email: targetEmail,
+            nome: String(az.nome || "Azienda"),
+            telefono: String(az.telefono || ""),
+          });
+          if ("error" in prov) {
+            return jsonRes({ detail: prov.error }, prov.status);
+          }
+          profileId = prov.profileId;
+          tempPassword = prov.temporaryPassword;
+          await edgeQuery(
+            `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
+            [profileId, targetEmail, aziendaId]
+          );
+        }
+
+        const emailRes = await sendWelcomeCredentialsEmail({
+          to: targetEmail,
+          companyName: String(az.nome || "Azienda"),
+          loginUrl,
+          temporaryPassword: tempPassword,
+        });
+
+        const credentials = {
+          profile_id: profileId,
+          email: targetEmail,
+          temporary_password: tempPassword,
+          login_url: loginUrl,
+          deve_cambiare_password: true,
+        };
+        const welcomeEmail = {
+          requested: true,
+          sent: emailRes.ok,
+          id: emailRes.id || null,
+          from: emailRes.from,
+          to: emailRes.to,
+          error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+        };
+
+        if (!emailRes.ok) {
+          return jsonRes(
+            {
+              ok: false,
+              detail: emailRes.error || "Invio email di benvenuto non riuscito.",
+              credentials,
+              welcome_email: welcomeEmail,
+            },
+            emailRes.status || 502
+          );
+        }
+
+        return jsonRes({ ok: true, credentials, welcome_email: welcomeEmail });
       }
 
       const adminAzMatch = path.match(/^\/admin\/aziende\/([^/]+)$/);
@@ -799,6 +1052,35 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : "free"
             : String(cur.plan || cur.piano || "free");
         const nextPremium = nextPlan === "pro";
+        const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+        const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
+
+        const generateCredentials = Boolean(b.generate_credentials || b.create_account);
+        const sendWelcomeEmail = Boolean(b.send_welcome_email);
+        if (sendWelcomeEmail && !generateCredentials) {
+          return jsonRes(
+            { detail: "Attiva la generazione di una nuova password temporanea per inviare l'email di benvenuto." },
+            400
+          );
+        }
+
+        let nextOwnerId = cur.owner_id || null;
+        let nextIsClaimed = Boolean(cur.is_claimed);
+        let generatedTempPassword = "";
+        if (generateCredentials) {
+          const prov = await provisionArtisanProfileEdge({
+            schemaMeta,
+            email: nextEmail,
+            nome: nextNome,
+            telefono: nextTelefono,
+          });
+          if ("error" in prov) {
+            return jsonRes({ detail: prov.error }, prov.status);
+          }
+          nextOwnerId = prov.profileId;
+          nextIsClaimed = true;
+          generatedTempPassword = prov.temporaryPassword;
+        }
 
         const updated = await edgeQuery(
           `UPDATE aziende SET
@@ -829,8 +1111,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              piano = $22,
              is_premium = $23,
              subscription_status = $24,
-             suspended = $25
-           WHERE id::text = $26
+             suspended = $25,
+             owner_id = $26,
+             is_claimed = $27
+           WHERE id::text = $28
            RETURNING *`,
           [
             nextNome,
@@ -838,9 +1122,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             zoneParam.value,
             b.piva !== undefined ? String(b.piva).trim() : cur.piva || "",
             b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-            b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
+            nextTelefono,
             b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
-            b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || "",
+            nextEmail,
             nextIndirizzo,
             nextIndirizzo2,
             nextIndirizzo3,
@@ -858,13 +1142,48 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextPremium,
             nextPremium ? "active" : "none",
             nextSuspended,
+            nextOwnerId,
+            nextIsClaimed,
             aziendaId,
           ]
         );
         if (b.nome !== undefined) {
           await edgeQuery(`UPDATE company_reviews SET azienda_nome = $1 WHERE azienda_id::text = $2`, [nextNome, aziendaId]).catch(() => {});
         }
-        return jsonRes({ ok: true, item: mapAziendaRow(updated.rows[0], false) });
+
+        const loginUrl = resolveLoginUrl(getEdgeRequestOrigin(req));
+        let welcomeEmailStatus: any = null;
+        if (generateCredentials && sendWelcomeEmail) {
+          const emailRes = await sendWelcomeCredentialsEmail({
+            to: nextEmail,
+            companyName: nextNome,
+            loginUrl,
+            temporaryPassword: generatedTempPassword,
+          });
+          welcomeEmailStatus = {
+            requested: true,
+            sent: emailRes.ok,
+            id: emailRes.id || null,
+            from: emailRes.from,
+            to: emailRes.to,
+            error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+          };
+        }
+
+        return jsonRes({
+          ok: true,
+          item: mapAziendaRow(updated.rows[0], false),
+          credentials: generateCredentials
+            ? {
+                profile_id: nextOwnerId,
+                email: nextEmail,
+                temporary_password: generatedTempPassword,
+                login_url: loginUrl,
+                deve_cambiare_password: true,
+              }
+            : null,
+          welcome_email: welcomeEmailStatus,
+        });
       }
 
       if (adminAzMatch && method === "DELETE") {
@@ -1794,7 +2113,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
       const { rows } = await edgeQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
          FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
         [email]
       );
@@ -1911,12 +2230,53 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!rec || rec.used || Date.now() > Number(rec.expires_at)) {
         return jsonRes({ detail: "Token non valido o scaduto" }, 400);
       }
-      await edgeQuery(`UPDATE profili SET password_hash = $1 WHERE LOWER(email) = $2`, [
+      await edgeQuery(`UPDATE profili SET password_hash = $1, deve_cambiare_password = FALSE WHERE LOWER(email) = $2`, [
         hashPasswordCore(password),
         String(rec.email || "").toLowerCase(),
       ]);
       await edgeQuery(`UPDATE password_reset_tokens SET used = TRUE WHERE token = $1`, [rec.token]);
       return jsonRes({ ok: true });
+    }
+
+    if (method === "POST" && path === "/auth/change-password") {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      }
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+
+      const body = await readJsonBody(req);
+      const newPassword = String(body.new_password || "");
+      const currentPassword = String(body.current_password || "");
+      if (newPassword.length < 8) {
+        return jsonRes({ detail: "La nuova password deve contenere almeno 8 caratteri." }, 400);
+      }
+
+      const { rows } = await edgeQuery(
+        `SELECT id, password_hash, deve_cambiare_password FROM profili WHERE id::text = $1 LIMIT 1`,
+        [user.id]
+      );
+      const row = rows[0];
+      if (!row) {
+        return jsonRes({ detail: "Profilo utente non trovato." }, 404);
+      }
+      if (!row.deve_cambiare_password) {
+        if (!currentPassword || !verifyPasswordCore(currentPassword, row.password_hash)) {
+          return jsonRes({ detail: "La password attuale non è corretta." }, 400);
+        }
+      } else if (verifyPasswordCore(newPassword, row.password_hash)) {
+        return jsonRes({ detail: "Scegli una nuova password diversa dalla password temporanea." }, 400);
+      }
+
+      const newHash = hashPasswordCore(newPassword);
+      const updated = await edgeQuery(
+        `UPDATE profili
+         SET password_hash = $1, deve_cambiare_password = FALSE
+         WHERE id::text = $2
+         RETURNING id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+        [newHash, user.id]
+      );
+      return jsonRes({ ok: true, user: mapProfiloRow(updated.rows[0]) });
     }
 
     // 5. Aziende
@@ -1938,6 +2298,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (user.deve_cambiare_password) {
+        return jsonRes(
+          { detail: "Cambio password obbligatorio al primo accesso.", code: "PASSWORD_CHANGE_REQUIRED" },
+          403
+        );
+      }
 
       if (method === "GET") {
         const { rows } = await edgeQuery(

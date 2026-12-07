@@ -23,6 +23,7 @@ const DashboardPrivato = lazy(() => import("@/pages/DashboardPrivato"));
 const DashboardAzienda = lazy(() => import("@/pages/DashboardAzienda"));
 const AnalisiEnergetica = lazy(() => import("@/pages/AnalisiEnergetica"));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
+const CambiaPassword = lazy(() => import("@/pages/CambiaPassword"));
 const ReportPubblico = lazy(() => import("@/pages/ReportPubblico"));
 const PrivacyPolicy = lazy(() => import("@/pages/PrivacyPolicy"));
 const TerminiServizio = lazy(() => import("@/pages/TerminiServizio"));
@@ -121,6 +122,9 @@ function ProtectedRoute({ roles, children }) {
     if (!user) {
         return <Navigate to="/login" state={{ from: `${location.pathname}${location.search}` }} replace />;
     }
+    if (user.deve_cambiare_password) {
+        return <Navigate to="/cambia-password" replace />;
+    }
     if (roles && !roles.includes(user.role)) {
         return <Navigate to={dashboardPathFor(user.role)} replace />;
     }
@@ -201,6 +205,7 @@ function App() {
                         <Route path="/login" element={<Login />} />
                         <Route path="/registrati" element={<Registrati />} />
                         <Route path="/reset-password" element={<ResetPassword />} />
+                        <Route path="/cambia-password" element={<CambiaPassword />} />
                         <Route path="/nuova-richiesta" element={<ProtectedRoute roles={["privato"]}><DashLayout><NuovaRichiesta /></DashLayout></ProtectedRoute>} />
                         <Route path="/area-privato" element={<ProtectedRoute roles={["privato"]}><DashLayout><DashboardPrivato /></DashLayout></ProtectedRoute>} />
                         <Route path="/dashboard" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />

@@ -63,6 +63,13 @@ import {
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
+import {
+  generateTemporaryPassword,
+  isValidEmail,
+  resolveLoginUrl,
+  sendTestEmail,
+  sendWelcomeCredentialsEmail,
+} from "./email.ts";
 
 export const apiRouter = express.Router();
 
@@ -107,7 +114,7 @@ apiRouter.use(async (req, _res, next) => {
     const existing = db.users.find((u) => u.id === payload.sub);
     if (!existing) {
       const { rows } = await neonQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
          FROM profili WHERE id::text = $1 LIMIT 1`,
         [payload.sub]
       );
@@ -570,7 +577,7 @@ apiRouter.post("/auth/login", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
          FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
         [email]
       );
@@ -585,7 +592,10 @@ apiRouter.post("/auth/login", async (req, res) => {
       }
 
       const cleanU = mapProfiloRow(row)!;
-      if (!db.users.some((u) => u.id === cleanU.id)) {
+      const existingIdx = db.users.findIndex((u) => u.id === cleanU.id);
+      if (existingIdx >= 0) {
+        db.users[existingIdx] = { ...cleanU, password_hash: row.password_hash };
+      } else {
         db.users.push({ ...cleanU, password_hash: row.password_hash });
       }
 
@@ -745,11 +755,16 @@ apiRouter.post("/auth/reset-password", async (req, res) => {
         return;
       }
       const newHash = hashPassword(String(password));
-      await neonQuery(`UPDATE profili SET password_hash = $1 WHERE LOWER(email) = $2`, [
-        newHash,
-        String(rec.email || "").toLowerCase(),
-      ]);
+      await neonQuery(
+        `UPDATE profili SET password_hash = $1, deve_cambiare_password = FALSE WHERE LOWER(email) = $2`,
+        [newHash, String(rec.email || "").toLowerCase()]
+      );
       await neonQuery(`UPDATE password_reset_tokens SET used = TRUE WHERE token = $1`, [rec.token]);
+      const memUser = db.users.find((u) => u.email.toLowerCase() === String(rec.email || "").toLowerCase());
+      if (memUser) {
+        memUser.password_hash = newHash;
+        memUser.deve_cambiare_password = false;
+      }
       res.json({ ok: true });
       return;
     } catch (err: any) {
@@ -766,9 +781,82 @@ apiRouter.post("/auth/reset-password", async (req, res) => {
   const user = db.users.find((u) => u.email === rec.email);
   if (user) {
     user.password_hash = hashPassword(String(password));
+    user.deve_cambiare_password = false;
   }
   rec.used = true;
   res.json({ ok: true });
+});
+
+apiRouter.post("/auth/change-password", requireAuth, async (req: AuthedRequest, res) => {
+  const newPassword = String(req.body?.new_password || "");
+  const currentPassword = String(req.body?.current_password || "");
+  if (newPassword.length < 8) {
+    res.status(400).json({ detail: "La nuova password deve contenere almeno 8 caratteri." });
+    return;
+  }
+
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
+         FROM profili WHERE id::text = $1 LIMIT 1`,
+        [req.user!.id]
+      );
+      const row = rows[0];
+      if (!row) {
+        res.status(404).json({ detail: "Profilo utente non trovato." });
+        return;
+      }
+      if (!row.deve_cambiare_password) {
+        if (!currentPassword || !verifyPassword(currentPassword, row.password_hash)) {
+          res.status(400).json({ detail: "La password attuale non è corretta." });
+          return;
+        }
+      } else if (verifyPassword(newPassword, row.password_hash)) {
+        res.status(400).json({ detail: "Scegli una nuova password diversa dalla password temporanea." });
+        return;
+      }
+
+      const newHash = hashPassword(newPassword);
+      const updated = await neonQuery(
+        `UPDATE profili
+         SET password_hash = $1, deve_cambiare_password = FALSE
+         WHERE id::text = $2
+         RETURNING id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+        [newHash, req.user!.id]
+      );
+      const mapped = mapProfiloRow(updated.rows[0])!;
+      const idx = db.users.findIndex((u) => u.id === mapped.id);
+      if (idx >= 0) {
+        db.users[idx] = { ...mapped, password_hash: newHash };
+      } else {
+        db.users.push({ ...mapped, password_hash: newHash });
+      }
+      res.json({ ok: true, user: mapped });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il cambio password.") });
+      return;
+    }
+  }
+
+  const user = db.users.find((u) => u.id === req.user!.id);
+  if (!user) {
+    res.status(404).json({ detail: "Profilo utente non trovato." });
+    return;
+  }
+  if (!user.deve_cambiare_password) {
+    if (!currentPassword || !verifyPassword(currentPassword, user.password_hash)) {
+      res.status(400).json({ detail: "La password attuale non è corretta." });
+      return;
+    }
+  } else if (verifyPassword(newPassword, user.password_hash)) {
+    res.status(400).json({ detail: "Scegli una nuova password diversa dalla password temporanea." });
+    return;
+  }
+  user.password_hash = hashPassword(newPassword);
+  user.deve_cambiare_password = false;
+  res.json({ ok: true, user: cleanUser(user) });
 });
 
 function cryptoRandomToken(): string {
@@ -794,6 +882,13 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
 });
 
 apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (req.user?.deve_cambiare_password) {
+    res.status(403).json({
+      detail: "Cambio password obbligatorio al primo accesso.",
+      code: "PASSWORD_CHANGE_REQUIRED",
+    });
+    return;
+  }
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(
@@ -818,6 +913,13 @@ apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
 });
 
 apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (req.user?.deve_cambiare_password) {
+    res.status(403).json({
+      detail: "Cambio password obbligatorio al primo accesso.",
+      code: "PASSWORD_CHANGE_REQUIRED",
+    });
+    return;
+  }
   const b = req.body || {};
   if (isNeonConfigured()) {
     try {
@@ -3576,6 +3678,101 @@ function parseIncomingReviewInput(raw: any, index?: number) {
   };
 }
 
+async function provisionArtisanProfileNeon(params: {
+  schemaMeta: any;
+  email: string;
+  nome: string;
+  telefono: string;
+}): Promise<{ profileId: string; temporaryPassword: string } | { error: string; status: number }> {
+  const cleanEmail = String(params.email || "").trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    return { error: "Inserisci un indirizzo email valido per generare le credenziali dell'artigiano.", status: 400 };
+  }
+  const temporaryPassword = generateTemporaryPassword(12);
+  const passwordHash = hashPassword(temporaryPassword);
+
+  const existingProfileRes = await neonQuery(
+    `SELECT id, email, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+    [cleanEmail]
+  );
+  const existingProfile = existingProfileRes.rows[0];
+  if (existingProfile && String(existingProfile.role || "").toLowerCase() === "admin") {
+    return { error: "Non è possibile associare o sovrascrivere un account amministratore.", status: 400 };
+  }
+
+  let profileId = "";
+  if (existingProfile) {
+    profileId = String(existingProfile.id);
+    const updatedRes = await neonQuery(
+      `UPDATE profili
+       SET password_hash = $1,
+           deve_cambiare_password = TRUE,
+           name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $2 ELSE name END,
+           role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
+           telefono = CASE WHEN COALESCE(BTRIM(telefono), '') = '' THEN $3 ELSE telefono END,
+           suspended = FALSE
+       WHERE id::text = $4
+       RETURNING id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+      [passwordHash, params.nome, params.telefono, profileId]
+    );
+    if (updatedRes.rows[0]) {
+      const mapped = mapProfiloRow(updatedRes.rows[0])!;
+      const idx = db.users.findIndex((u) => u.id === mapped.id);
+      if (idx >= 0) db.users[idx] = { ...mapped, password_hash: passwordHash };
+      else db.users.push({ ...mapped, password_hash: passwordHash });
+    }
+  } else {
+    profileId = adaptIdForColumn(params.schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+    const createdAt = nowIso();
+    const insertedRes = await neonQuery(
+      `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, deve_cambiare_password, created_at)
+       VALUES ($1, $2, $3, $4, 'azienda', $5, FALSE, TRUE, $6::timestamptz)
+       RETURNING id, email, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at`,
+      [profileId, cleanEmail, passwordHash, params.nome, params.telefono, createdAt]
+    );
+    if (insertedRes.rows[0]) {
+      const mapped = mapProfiloRow(insertedRes.rows[0])!;
+      db.users.push({ ...mapped, password_hash: passwordHash });
+    }
+  }
+
+  return { profileId, temporaryPassword };
+}
+
+function getRequestOriginForEmail(req: express.Request): string {
+  const originHdr = String(req.headers.origin || "").trim();
+  if (originHdr) return originHdr;
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  return host ? `${proto}://${host}` : "";
+}
+
+apiRouter.post("/admin/test-email", requireAdminAccess, async (req, res) => {
+  const to = String(req.body?.to || req.body?.email || "").trim().toLowerCase();
+  const companyName = String(req.body?.company_name || "").trim();
+  if (!isValidEmail(to)) {
+    res.status(400).json({ ok: false, detail: "Inserisci un indirizzo email valido per il test." });
+    return;
+  }
+  const result = await sendTestEmail({ to, companyName });
+  if (!result.ok) {
+    res.status(result.status || 502).json({
+      ok: false,
+      detail: result.error || "Invio email di prova non riuscito.",
+      from: result.from,
+      to: result.to,
+    });
+    return;
+  }
+  res.json({
+    ok: true,
+    id: result.id || null,
+    from: result.from,
+    to: result.to,
+    message: `Email di prova inviata da info@casalavoropro.com a ${result.to}.`,
+  });
+});
+
 apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const b = req.body || {};
   const nome = String(b.nome || "").trim();
@@ -3646,11 +3843,40 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const emergenzeTelefono = String(b.emergenze_telefono || "").trim();
   const isPublic = Boolean(b.is_public);
   const createdByAdmin = !isPublic;
-  const isClaimed = isPublic;
+  const shouldCreateAccount =
+    b.create_account !== undefined ? Boolean(b.create_account) : Boolean(email);
+  const sendWelcomeEmail = Boolean(b.send_welcome_email);
   const createdAt = nowIso();
+
+  if (sendWelcomeEmail && !shouldCreateAccount) {
+    res.status(400).json({ detail: "Attiva la generazione della password temporanea per inviare l'email di benvenuto." });
+    return;
+  }
+  if (shouldCreateAccount && !isValidEmail(email)) {
+    res.status(400).json({ detail: "Inserisci un indirizzo email valido dell'artigiano per generare l'account." });
+    return;
+  }
 
   if (isNeonConfigured()) {
     try {
+      let ownerId: string | null = null;
+      let generatedTempPassword = "";
+      if (shouldCreateAccount) {
+        const prov = await provisionArtisanProfileNeon({
+          schemaMeta,
+          email,
+          nome,
+          telefono,
+        });
+        if ("error" in prov) {
+          res.status(prov.status).json({ detail: prov.error });
+          return;
+        }
+        ownerId = prov.profileId;
+        generatedTempPassword = prov.temporaryPassword;
+      }
+      const isClaimed = isPublic || Boolean(ownerId);
+
       const inserted = await neonQuery(
         `INSERT INTO aziende (
            id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
@@ -3659,15 +3885,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
            plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
            emergenze_telefono, suspended, created_by_admin, created_at
          ) VALUES (
-           $1, NULL, $2, $3${catParam.cast}, $4${zoneParam.cast}, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, $14, $15, $16::jsonb, '[]'::jsonb,
-           $17, $17, $18, $17, $19, $20,
-           $21, $21, $22, $23, $24, $25,
-           $26, $27, $28, $29::timestamptz
+           $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
+           $10, $11, $12, $13, $14, $15, $16, $17::jsonb, '[]'::jsonb,
+           $18, $18, $19, $18, $20, $21,
+           $22, $22, $23, $24, $25, $26,
+           $27, $28, $29, $30::timestamptz
          )
          RETURNING *`,
         [
           id,
+          ownerId,
           nome,
           catParam.value,
           zoneParam.value,
@@ -3725,7 +3952,41 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         : inserted;
       const mapped = mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false);
       db.aziende.unshift(mapped);
-      res.status(201).json({ ok: true, item: mapped, reviews: insertedReviews });
+
+      const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
+      let welcomeEmailStatus: any = null;
+      if (shouldCreateAccount && sendWelcomeEmail) {
+        const emailRes = await sendWelcomeCredentialsEmail({
+          to: email,
+          companyName: nome,
+          loginUrl,
+          temporaryPassword: generatedTempPassword,
+        });
+        welcomeEmailStatus = {
+          requested: true,
+          sent: emailRes.ok,
+          id: emailRes.id || null,
+          from: emailRes.from,
+          to: emailRes.to,
+          error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+        };
+      }
+
+      res.status(201).json({
+        ok: true,
+        item: mapped,
+        reviews: insertedReviews,
+        credentials: shouldCreateAccount
+          ? {
+              profile_id: ownerId,
+              email,
+              temporary_password: generatedTempPassword,
+              login_url: loginUrl,
+              deve_cambiare_password: true,
+            }
+          : null,
+        welcome_email: welcomeEmailStatus,
+      });
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore durante la creazione dell'azienda.") });
@@ -3733,9 +3994,42 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     }
   }
 
+  let memOwnerId = "";
+  let memTempPassword = "";
+  if (shouldCreateAccount) {
+    const existingMem = db.users.find((u) => u.email.toLowerCase() === email);
+    if (existingMem && existingMem.role === "admin") {
+      res.status(400).json({ detail: "Non è possibile associare o sovrascrivere un account amministratore." });
+      return;
+    }
+    memTempPassword = generateTemporaryPassword(12);
+    const pwHash = hashPassword(memTempPassword);
+    if (existingMem) {
+      memOwnerId = existingMem.id;
+      existingMem.password_hash = pwHash;
+      existingMem.deve_cambiare_password = true;
+      if (existingMem.role === "privato") existingMem.role = "azienda";
+      existingMem.suspended = false;
+    } else {
+      memOwnerId = newId();
+      db.users.push({
+        id: memOwnerId,
+        email,
+        password_hash: pwHash,
+        name: nome,
+        role: "azienda",
+        telefono,
+        suspended: false,
+        deve_cambiare_password: true,
+        created_at: createdAt,
+      });
+    }
+  }
+
+  const isClaimed = isPublic || Boolean(memOwnerId);
   const doc: any = {
     id,
-    owner_id: "",
+    owner_id: memOwnerId,
     nome,
     categorie,
     zone,
@@ -3786,7 +4080,41 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   if (createdReviews.length > 0) {
     recomputeAziendaRating(id);
   }
-  res.status(201).json({ ok: true, item: cleanAzienda(doc, false), reviews: createdReviews });
+
+  const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
+  let welcomeEmailStatus: any = null;
+  if (shouldCreateAccount && sendWelcomeEmail) {
+    const emailRes = await sendWelcomeCredentialsEmail({
+      to: email,
+      companyName: nome,
+      loginUrl,
+      temporaryPassword: memTempPassword,
+    });
+    welcomeEmailStatus = {
+      requested: true,
+      sent: emailRes.ok,
+      id: emailRes.id || null,
+      from: emailRes.from,
+      to: emailRes.to,
+      error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+    };
+  }
+
+  res.status(201).json({
+    ok: true,
+    item: cleanAzienda(doc, false),
+    reviews: createdReviews,
+    credentials: shouldCreateAccount
+      ? {
+          profile_id: memOwnerId,
+          email,
+          temporary_password: memTempPassword,
+          login_url: loginUrl,
+          deve_cambiare_password: true,
+        }
+      : null,
+    welcome_email: welcomeEmailStatus,
+  });
 });
 
 apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {
@@ -3852,6 +4180,34 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
             : "free"
           : String(cur.plan || cur.piano || "free");
       const nextPremium = nextPlan === "pro";
+      const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+      const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
+
+      const generateCredentials = Boolean(b.generate_credentials || b.create_account);
+      const sendWelcomeEmail = Boolean(b.send_welcome_email);
+      if (sendWelcomeEmail && !generateCredentials) {
+        res.status(400).json({ detail: "Attiva la generazione di una nuova password temporanea per inviare l'email di benvenuto." });
+        return;
+      }
+
+      let nextOwnerId = cur.owner_id || null;
+      let nextIsClaimed = Boolean(cur.is_claimed);
+      let generatedTempPassword = "";
+      if (generateCredentials) {
+        const prov = await provisionArtisanProfileNeon({
+          schemaMeta,
+          email: nextEmail,
+          nome: nextNome,
+          telefono: nextTelefono,
+        });
+        if ("error" in prov) {
+          res.status(prov.status).json({ detail: prov.error });
+          return;
+        }
+        nextOwnerId = prov.profileId;
+        nextIsClaimed = true;
+        generatedTempPassword = prov.temporaryPassword;
+      }
 
       const updated = await neonQuery(
         `UPDATE aziende SET
@@ -3882,8 +4238,10 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
            piano = $22,
            is_premium = $23,
            subscription_status = $24,
-           suspended = $25
-         WHERE id::text = $26
+           suspended = $25,
+           owner_id = $26,
+           is_claimed = $27
+         WHERE id::text = $28
          RETURNING *`,
         [
           nextNome,
@@ -3891,9 +4249,9 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           zoneParam.value,
           b.piva !== undefined ? String(b.piva).trim() : cur.piva || "",
           b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-          b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "",
+          nextTelefono,
           b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
-          b.email !== undefined ? String(b.email).trim().toLowerCase() : cur.email || "",
+          nextEmail,
           nextIndirizzo,
           nextIndirizzo2,
           nextIndirizzo3,
@@ -3911,6 +4269,8 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           nextPremium,
           nextPremium ? "active" : "none",
           nextSuspended,
+          nextOwnerId,
+          nextIsClaimed,
           aziendaId,
         ]
       );
@@ -3920,7 +4280,40 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       }
       const idx = db.aziende.findIndex((a) => a.id === aziendaId);
       if (idx >= 0) db.aziende[idx] = mapped;
-      res.json({ ok: true, item: mapped });
+
+      const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
+      let welcomeEmailStatus: any = null;
+      if (generateCredentials && sendWelcomeEmail) {
+        const emailRes = await sendWelcomeCredentialsEmail({
+          to: nextEmail,
+          companyName: nextNome,
+          loginUrl,
+          temporaryPassword: generatedTempPassword,
+        });
+        welcomeEmailStatus = {
+          requested: true,
+          sent: emailRes.ok,
+          id: emailRes.id || null,
+          from: emailRes.from,
+          to: emailRes.to,
+          error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+        };
+      }
+
+      res.json({
+        ok: true,
+        item: mapped,
+        credentials: generateCredentials
+          ? {
+              profile_id: nextOwnerId,
+              email: nextEmail,
+              temporary_password: generatedTempPassword,
+              login_url: loginUrl,
+              deve_cambiare_password: true,
+            }
+          : null,
+        welcome_email: welcomeEmailStatus,
+      });
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento del profilo azienda.") });
@@ -3981,7 +4374,174 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
     az.plan = String(b.plan ?? b.piano).trim().toLowerCase() === "pro" ? "pro" : "free";
     az.subscription_status = az.plan === "pro" ? "active" : "none";
   }
-  res.json({ ok: true, item: cleanAzienda(az, false) });
+  res.json({ ok: true, item: cleanAzienda(az, false), credentials: null, welcome_email: null });
+});
+
+apiRouter.post("/admin/aziende/:azienda_id/send-welcome-email", requireAdminAccess, async (req, res) => {
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  const b = req.body || {};
+  const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
+
+  if (isNeonConfigured()) {
+    try {
+      const schemaMeta = await getNeonSchemaMeta();
+      const azRes = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+      const az = azRes.rows[0];
+      if (!az) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      const targetEmail = String(b.email || az.email || "").trim().toLowerCase();
+      if (!isValidEmail(targetEmail)) {
+        res.status(400).json({ detail: "Inserisci un indirizzo email valido per l'artigiano." });
+        return;
+      }
+
+      const providedTempPw = String(b.temporary_password || "").trim();
+      const regenerate = Boolean(b.regenerate_password);
+      let tempPassword = "";
+      let profileId = String(az.owner_id || "");
+
+      if (!regenerate && providedTempPw && profileId) {
+        const profRes = await neonQuery(
+          `SELECT id, email, password_hash FROM profili WHERE id::text = $1 LIMIT 1`,
+          [profileId]
+        );
+        const prof = profRes.rows[0];
+        if (prof && String(prof.email || "").toLowerCase() === targetEmail && verifyPassword(providedTempPw, prof.password_hash)) {
+          tempPassword = providedTempPw;
+        }
+      }
+
+      if (!tempPassword) {
+        const prov = await provisionArtisanProfileNeon({
+          schemaMeta,
+          email: targetEmail,
+          nome: String(az.nome || "Azienda"),
+          telefono: String(az.telefono || ""),
+        });
+        if ("error" in prov) {
+          res.status(prov.status).json({ detail: prov.error });
+          return;
+        }
+        profileId = prov.profileId;
+        tempPassword = prov.temporaryPassword;
+        await neonQuery(
+          `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
+          [profileId, targetEmail, aziendaId]
+        );
+      }
+
+      const emailRes = await sendWelcomeCredentialsEmail({
+        to: targetEmail,
+        companyName: String(az.nome || "Azienda"),
+        loginUrl,
+        temporaryPassword: tempPassword,
+      });
+
+      const credentials = {
+        profile_id: profileId,
+        email: targetEmail,
+        temporary_password: tempPassword,
+        login_url: loginUrl,
+        deve_cambiare_password: true,
+      };
+      const welcomeEmail = {
+        requested: true,
+        sent: emailRes.ok,
+        id: emailRes.id || null,
+        from: emailRes.from,
+        to: emailRes.to,
+        error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+      };
+
+      if (!emailRes.ok) {
+        res.status(emailRes.status || 502).json({
+          ok: false,
+          detail: emailRes.error || "Invio email di benvenuto non riuscito.",
+          credentials,
+          welcome_email: welcomeEmail,
+        });
+        return;
+      }
+
+      res.json({ ok: true, credentials, welcome_email: welcomeEmail });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'invio dell'email di benvenuto.") });
+      return;
+    }
+  }
+
+  const az = db.aziende.find((a) => a.id === aziendaId);
+  if (!az) {
+    res.status(404).json({ detail: "Profilo azienda non trovato." });
+    return;
+  }
+  const targetEmail = String(b.email || az.email || "").trim().toLowerCase();
+  if (!isValidEmail(targetEmail)) {
+    res.status(400).json({ detail: "Inserisci un indirizzo email valido per l'artigiano." });
+    return;
+  }
+  const providedTempPw = String(b.temporary_password || "").trim();
+  const regenerate = Boolean(b.regenerate_password);
+  let user = db.users.find((u) => u.id === az.owner_id || u.email.toLowerCase() === targetEmail);
+  let tempPassword = "";
+  if (!regenerate && providedTempPw && user && verifyPassword(providedTempPw, user.password_hash)) {
+    tempPassword = providedTempPw;
+  } else {
+    tempPassword = generateTemporaryPassword(12);
+    const pwHash = hashPassword(tempPassword);
+    if (user) {
+      user.password_hash = pwHash;
+      user.deve_cambiare_password = true;
+    } else {
+      user = {
+        id: newId(),
+        email: targetEmail,
+        password_hash: pwHash,
+        name: az.nome,
+        role: "azienda",
+        telefono: az.telefono || "",
+        deve_cambiare_password: true,
+        created_at: nowIso(),
+      };
+      db.users.push(user);
+    }
+    az.owner_id = user.id;
+    az.email = targetEmail;
+  }
+  const emailRes = await sendWelcomeCredentialsEmail({
+    to: targetEmail,
+    companyName: az.nome,
+    loginUrl,
+    temporaryPassword: tempPassword,
+  });
+  const credentials = {
+    profile_id: user.id,
+    email: targetEmail,
+    temporary_password: tempPassword,
+    login_url: loginUrl,
+    deve_cambiare_password: true,
+  };
+  const welcomeEmail = {
+    requested: true,
+    sent: emailRes.ok,
+    id: emailRes.id || null,
+    from: emailRes.from,
+    to: emailRes.to,
+    error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
+  };
+  if (!emailRes.ok) {
+    res.status(emailRes.status || 502).json({
+      ok: false,
+      detail: emailRes.error || "Invio email di benvenuto non riuscito.",
+      credentials,
+      welcome_email: welcomeEmail,
+    });
+    return;
+  }
+  res.json({ ok: true, credentials, welcome_email: welcomeEmail });
 });
 
 apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {

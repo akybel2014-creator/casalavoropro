@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+    AlertTriangle,
     Building2,
     Camera,
     CheckCircle2,
     ClipboardPaste,
+    Copy,
     Eye,
     EyeOff,
     ImagePlus,
+    KeyRound,
     Mail,
     MapPin,
     PauseCircle,
@@ -17,6 +20,7 @@ import {
     Plus,
     RefreshCw,
     Search,
+    Send,
     ShieldAlert,
     ShieldCheck,
     Siren,
@@ -132,6 +136,8 @@ function emptyCompanyForm() {
         emergenze: false,
         plan: "free",
         is_public: false,
+        create_account: true,
+        send_welcome_email: false,
     };
 }
 
@@ -198,6 +204,17 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const itemAvatarInputRef = useRef(null);
     const [itemAvatarTargetId, setItemAvatarTargetId] = useState(null);
     const [dbCategories, setDbCategories] = useState([]);
+
+    const [panelTestEmailTo, setPanelTestEmailTo] = useState("");
+    const [panelTestEmailBusy, setPanelTestEmailBusy] = useState(false);
+    const [panelTestEmailResult, setPanelTestEmailResult] = useState(null);
+
+    const [modalTestEmailTo, setModalTestEmailTo] = useState("");
+    const [modalTestEmailBusy, setModalTestEmailBusy] = useState(false);
+    const [modalTestEmailResult, setModalTestEmailResult] = useState(null);
+
+    const [savedCredentials, setSavedCredentials] = useState(null);
+    const [sendingWelcomeBusy, setSendingWelcomeBusy] = useState(false);
 
     const allCategories = useMemo(() => {
         const seen = new Set();
@@ -307,6 +324,8 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setCompanyReviews([]);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
+        setModalTestEmailTo("");
+        setModalTestEmailResult(null);
         resetPasteBox();
         setReviewsLoading(false);
     };
@@ -357,10 +376,14 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             emergenze: Boolean(company.emergenze),
             plan: company.plan === "pro" ? "pro" : "free",
             is_public: !company.created_by_admin,
+            create_account: false,
+            send_welcome_email: false,
         });
         setCompanyReviews([]);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
+        setModalTestEmailTo(company.email || "");
+        setModalTestEmailResult(null);
         resetPasteBox();
         loadReviewsForCompany(company.id);
     };
@@ -736,6 +759,18 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 })),
         ];
 
+        const cleanEmail = formModal.email.trim().toLowerCase();
+        const wantsAccount = Boolean(formModal.create_account);
+        const wantsWelcome = Boolean(formModal.send_welcome_email);
+        if (wantsAccount && (!cleanEmail || !cleanEmail.includes("@"))) {
+            toast.error("Inserisci un indirizzo email valido per l'artigiano.");
+            return;
+        }
+        if (wantsWelcome && !wantsAccount) {
+            toast.error("Attiva la generazione della password temporanea per inviare l'email di benvenuto.");
+            return;
+        }
+
         setSaving(true);
         try {
             const payload = {
@@ -751,7 +786,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 piva: formModal.piva.trim(),
                 telefono: formModal.telefono.trim(),
                 whatsapp: formModal.whatsapp.trim(),
-                email: formModal.email.trim(),
+                email: cleanEmail,
                 indirizzo: formModal.indirizzo.trim(),
                 indirizzo_2: formModal.indirizzo_2.trim(),
                 indirizzo_3: formModal.indirizzo_3.trim(),
@@ -765,8 +800,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 plan: formModal.plan,
             };
 
+            let responseData = null;
             if (formModal.mode === "create") {
                 payload.is_public = Boolean(formModal.is_public);
+                payload.create_account = wantsAccount;
+                payload.send_welcome_email = wantsAccount && wantsWelcome;
                 const reviewsToCreate = [
                     ...companyReviews.map(({ id: _draftId, ...rest }) => rest),
                     ...parsedPreviewReviews,
@@ -774,16 +812,20 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 if (reviewsToCreate.length > 0) {
                     payload.reviews = reviewsToCreate;
                 }
-                await api.post("/admin/aziende", payload, { headers: adminHeaders() });
+                const { data } = await api.post("/admin/aziende", payload, { headers: adminHeaders() });
+                responseData = data;
                 toast.success(
                     reviewsToCreate.length > 0
                         ? `Nuova azienda e ${reviewsToCreate.length} ${reviewsToCreate.length === 1 ? "recensione" : "recensioni"} salvate su Neon.`
                         : "Nuova azienda inserita nel database Neon."
                 );
             } else {
-                await api.put(`/admin/aziende/${encodeURIComponent(formModal.id)}`, payload, {
+                payload.generate_credentials = wantsAccount;
+                payload.send_welcome_email = wantsAccount && wantsWelcome;
+                const { data } = await api.put(`/admin/aziende/${encodeURIComponent(formModal.id)}`, payload, {
                     headers: adminHeaders(),
                 });
+                responseData = data;
                 for (const rev of parsedPreviewReviews) {
                     await api.post(
                         "/admin/company-reviews",
@@ -801,9 +843,27 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                         : "Profilo azienda aggiornato."
                 );
             }
+
+            if (responseData?.credentials) {
+                setSavedCredentials({
+                    aziendaId: responseData?.item?.id || formModal.id,
+                    aziendaNome: responseData?.item?.nome || payload.nome,
+                    ...responseData.credentials,
+                    welcome_email: responseData?.welcome_email || null,
+                });
+                if (responseData?.welcome_email?.requested) {
+                    if (responseData.welcome_email.sent) {
+                        toast.success(`Email di benvenuto inviata da info@casalavoropro.com a ${responseData.credentials.email}.`);
+                    } else {
+                        toast.error(responseData.welcome_email.error || "Scheda salvata, ma invio email di benvenuto non riuscito.");
+                    }
+                }
+            }
+
             setFormModal(null);
             setCompanyReviews([]);
             setWorkPhotoUrlInput("");
+            setModalTestEmailResult(null);
             resetPasteBox();
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
         } catch (err) {
@@ -811,6 +871,100 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             await onUnauthorized?.(err);
         } finally {
             setSaving(false);
+        }
+    };
+
+    const handleSendTestEmail = async ({ targetEmail, companyName, setBusy, setResult }) => {
+        const cleanTo = String(targetEmail || "").trim().toLowerCase();
+        if (!cleanTo || !cleanTo.includes("@")) {
+            const msg = "Inserisci un indirizzo email valido per inviare la prova.";
+            setResult({ ok: false, message: msg });
+            toast.error(msg);
+            return;
+        }
+        setBusy(true);
+        setResult(null);
+        try {
+            const { data } = await api.post(
+                "/admin/test-email",
+                { to: cleanTo, company_name: companyName || "" },
+                { headers: adminHeaders() }
+            );
+            const msg = data?.message || `Email di prova inviata da info@casalavoropro.com a ${cleanTo}.`;
+            setResult({ ok: true, message: msg });
+            toast.success(msg);
+        } catch (err) {
+            const msg = formatApiError(err) || "Errore durante l'invio dell'email di prova.";
+            setResult({ ok: false, message: msg });
+            toast.error(msg);
+            await onUnauthorized?.(err);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleCopyText = async (value, label) => {
+        try {
+            await navigator.clipboard.writeText(String(value || ""));
+            toast.success(`${label} copiata negli appunti.`);
+        } catch {
+            toast.error("Impossibile copiare automaticamente. Seleziona e copia il testo manualmente.");
+        }
+    };
+
+    const handleSendWelcomeFromCard = async (regeneratePassword = false) => {
+        if (!savedCredentials?.aziendaId) return;
+        setSendingWelcomeBusy(true);
+        try {
+            const { data } = await api.post(
+                `/admin/aziende/${encodeURIComponent(savedCredentials.aziendaId)}/send-welcome-email`,
+                {
+                    email: savedCredentials.email,
+                    temporary_password: regeneratePassword ? undefined : savedCredentials.temporary_password,
+                    regenerate_password: regeneratePassword,
+                },
+                { headers: adminHeaders() }
+            );
+            if (data?.credentials) {
+                setSavedCredentials((prev) => ({
+                    ...prev,
+                    ...data.credentials,
+                    welcome_email: data.welcome_email || null,
+                }));
+            }
+            if (data?.welcome_email?.sent) {
+                toast.success(`Email di benvenuto inviata da info@casalavoropro.com a ${savedCredentials.email}.`);
+            }
+        } catch (err) {
+            const errData = err?.response?.data;
+            if (errData?.credentials) {
+                setSavedCredentials((prev) => ({
+                    ...prev,
+                    ...errData.credentials,
+                    welcome_email: errData.welcome_email || {
+                        requested: true,
+                        sent: false,
+                        error: formatApiError(err),
+                    },
+                }));
+            } else {
+                setSavedCredentials((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              welcome_email: {
+                                  requested: true,
+                                  sent: false,
+                                  error: formatApiError(err),
+                              },
+                          }
+                        : prev
+                );
+            }
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setSendingWelcomeBusy(false);
         }
     };
 
@@ -963,7 +1117,186 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                         Cerca
                     </Button>
                 </form>
+
+                {/* Verifica rapida invio email tramite Resend */}
+                <div className="mt-4 pt-4 border-t border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs text-slate-300">
+                        <Mail className="h-4 w-4 text-brand shrink-0" />
+                        <span>
+                            Verifica invio email da <strong className="text-white">info@casalavoropro.com</strong> (Resend)
+                        </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                            type="email"
+                            value={panelTestEmailTo}
+                            onChange={(e) => setPanelTestEmailTo(e.target.value)}
+                            placeholder="Inserisci email di test (es. tu@esempio.it)"
+                            data-testid="admin-panel-test-email-input"
+                            className="w-64 sm:w-72 h-9 bg-navy/80 border-white/10 text-white text-xs placeholder:text-slate-500"
+                        />
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={panelTestEmailBusy}
+                            onClick={() =>
+                                handleSendTestEmail({
+                                    targetEmail: panelTestEmailTo,
+                                    setBusy: setPanelTestEmailBusy,
+                                    setResult: setPanelTestEmailResult,
+                                })
+                            }
+                            data-testid="admin-panel-test-email-button"
+                            className="rounded-xl border-brand/50 text-brand hover:bg-brand/15 h-9 text-xs font-semibold gap-1.5"
+                        >
+                            <Send className="h-3.5 w-3.5" />
+                            {panelTestEmailBusy ? "Invio in corso…" : "Email di prova"}
+                        </Button>
+                    </div>
+                </div>
+                {panelTestEmailResult && (
+                    <div
+                        data-testid="admin-panel-test-email-result"
+                        className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                            panelTestEmailResult.ok
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                : "border-red-500/30 bg-red-500/10 text-red-300"
+                        }`}
+                    >
+                        {panelTestEmailResult.ok ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                        ) : (
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                        )}
+                        <span>{panelTestEmailResult.message}</span>
+                    </div>
+                )}
             </div>
+
+            {/* Pannello credenziali temporanee appena generate */}
+            {savedCredentials && (
+                <div
+                    className="rounded-3xl border border-brand/40 bg-navy-700/80 p-5 sm:p-6 space-y-4 shadow-xl"
+                    data-testid="admin-generated-credentials"
+                >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                            <div className="h-10 w-10 rounded-xl bg-brand/15 border border-brand/30 flex items-center justify-center text-brand shrink-0">
+                                <KeyRound className="h-5 w-5" />
+                            </div>
+                            <div>
+                                <h3 className="font-display font-bold text-base text-white">
+                                    Credenziali temporanee generate per {savedCredentials.aziendaNome}
+                                </h3>
+                                <p className="text-xs text-slate-300 mt-0.5">
+                                    Password salvata su Neon come hash sicuro con blocco cambio password al primo accesso (
+                                    <code className="text-brand">deve_cambiare_password = true</code>).
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setSavedCredentials(null)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+                            aria-label="Chiudi riepilogo credenziali"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="rounded-xl border border-white/10 bg-navy/70 p-3 space-y-1">
+                            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Email artigiano</p>
+                            <p className="text-sm text-white font-medium break-all" data-testid="admin-credentials-email">
+                                {savedCredentials.email}
+                            </p>
+                        </div>
+                        <div className="rounded-xl border border-white/10 bg-navy/70 p-3 space-y-1">
+                            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Link di login</p>
+                            <p className="text-xs text-slate-200 break-all" data-testid="admin-credentials-login-url">
+                                {savedCredentials.login_url}
+                            </p>
+                        </div>
+                        <div className="rounded-xl border border-brand/35 bg-navy/90 p-3 space-y-1.5">
+                            <p className="text-[11px] uppercase tracking-wider text-brand font-semibold">Password temporanea</p>
+                            <div className="flex items-center justify-between gap-2">
+                                <code
+                                    className="text-sm font-mono font-bold text-white select-all"
+                                    data-testid="admin-credentials-temp-password"
+                                >
+                                    {savedCredentials.temporary_password}
+                                </code>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleCopyText(savedCredentials.temporary_password, "Password temporanea")}
+                                    data-testid="admin-credentials-copy-password"
+                                    className="rounded-lg border-white/15 text-slate-200 hover:bg-white/10 h-7 px-2 text-xs gap-1 shrink-0"
+                                >
+                                    <Copy className="h-3.5 w-3.5 text-brand" /> Copia
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {savedCredentials.welcome_email && (
+                        <div
+                            data-testid="admin-credentials-welcome-status"
+                            className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
+                                savedCredentials.welcome_email.sent
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-red-500/30 bg-red-500/10 text-red-300"
+                            }`}
+                        >
+                            {savedCredentials.welcome_email.sent ? (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                            ) : (
+                                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                            )}
+                            <span>
+                                {savedCredentials.welcome_email.sent
+                                    ? `Email di benvenuto inviata da info@casalavoropro.com a ${savedCredentials.email}.`
+                                    : `Invio email di benvenuto non riuscito: ${savedCredentials.welcome_email.error || "verifica la configurazione Resend."}`}
+                            </span>
+                        </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={sendingWelcomeBusy}
+                            onClick={() => handleSendWelcomeFromCard(false)}
+                            data-testid="admin-credentials-send-welcome"
+                            className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold gap-1.5"
+                        >
+                            <Send className="h-3.5 w-3.5" />
+                            {sendingWelcomeBusy
+                                ? "Invio in corso…"
+                                : savedCredentials.welcome_email?.sent
+                                  ? "Reinvia email di benvenuto"
+                                  : "Invia email di benvenuto"}
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                                handleCopyText(
+                                    `Accesso CasaLavoroPRO\nLink: ${savedCredentials.login_url}\nEmail: ${savedCredentials.email}\nPassword temporanea: ${savedCredentials.temporary_password}`,
+                                    "Credenziali complete"
+                                )
+                            }
+                            data-testid="admin-credentials-copy-all"
+                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5"
+                        >
+                            <Copy className="h-3.5 w-3.5 text-brand" /> Copia email, link e password
+                        </Button>
+                    </div>
+                </div>
+            )}
 
             {/* Companies Table */}
             {loading && aziendeList.length === 0 ? (
@@ -1421,12 +1754,20 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Email</Label>
+                                    <Label className="text-slate-300">
+                                        Email artigiano {formModal.create_account ? "*" : ""}
+                                    </Label>
                                     <Input
                                         type="email"
+                                        required={Boolean(formModal.create_account)}
                                         value={formModal.email}
-                                        onChange={(e) => setFormModal((p) => ({ ...p, email: e.target.value }))}
-                                        placeholder="info@azienda.it"
+                                        onChange={(e) => {
+                                            const nextEmail = e.target.value;
+                                            setFormModal((p) => ({ ...p, email: nextEmail }));
+                                            setModalTestEmailTo(nextEmail);
+                                        }}
+                                        placeholder="artigiano@azienda.it"
+                                        data-testid="admin-azienda-input-email"
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
                                 </div>
@@ -1438,6 +1779,127 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         placeholder="https://www.azienda.it"
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
+                                </div>
+                            </div>
+
+                            {/* Accesso artigiano, email di prova e password temporanea */}
+                            <div
+                                className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3"
+                                data-testid="admin-azienda-auth-email-section"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <KeyRound className="h-4 w-4 text-brand" />
+                                        <h3 className="font-display font-bold text-sm text-white">
+                                            Accesso Artigiano &amp; Invio Email (Resend)
+                                        </h3>
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">
+                                        Mittente: info@casalavoropro.com
+                                    </span>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label className="text-slate-300 text-xs">
+                                        Verifica invio prima di salvare (email di prova da info@casalavoropro.com)
+                                    </Label>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Input
+                                            type="email"
+                                            value={modalTestEmailTo || formModal.email}
+                                            onChange={(e) => setModalTestEmailTo(e.target.value)}
+                                            placeholder="Email destinatario per test (es. artigiano@azienda.it)"
+                                            data-testid="admin-azienda-test-email-input"
+                                            className="flex-1 min-w-[200px] h-9 bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={modalTestEmailBusy}
+                                            onClick={() =>
+                                                handleSendTestEmail({
+                                                    targetEmail: modalTestEmailTo || formModal.email,
+                                                    companyName: formModal.nome,
+                                                    setBusy: setModalTestEmailBusy,
+                                                    setResult: setModalTestEmailResult,
+                                                })
+                                            }
+                                            data-testid="admin-azienda-test-email-button"
+                                            className="rounded-xl border-brand/50 text-brand hover:bg-brand/15 h-9 text-xs font-semibold gap-1.5"
+                                        >
+                                            <Send className="h-3.5 w-3.5" />
+                                            {modalTestEmailBusy ? "Invio…" : "Email di prova"}
+                                        </Button>
+                                    </div>
+                                    {modalTestEmailResult && (
+                                        <div
+                                            data-testid="admin-azienda-test-email-result"
+                                            className={`rounded-xl border px-3 py-2 text-xs flex items-center gap-2 ${
+                                                modalTestEmailResult.ok
+                                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                                    : "border-red-500/30 bg-red-500/10 text-red-300"
+                                            }`}
+                                        >
+                                            {modalTestEmailResult.ok ? (
+                                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                                            ) : (
+                                                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                                            )}
+                                            <span>{modalTestEmailResult.message}</span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="pt-2 border-t border-white/10 space-y-2">
+                                    <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(formModal.create_account)}
+                                            onChange={(e) =>
+                                                setFormModal((p) => ({
+                                                    ...p,
+                                                    create_account: e.target.checked,
+                                                    send_welcome_email: e.target.checked ? p.send_welcome_email : false,
+                                                }))
+                                            }
+                                            data-testid="admin-azienda-create-account-checkbox"
+                                            className="mt-0.5 h-3.5 w-3.5 accent-[#FF5A1F]"
+                                        />
+                                        <span>
+                                            {formModal.mode === "create"
+                                                ? "Genera password temporanea su Neon e imposta il cambio password obbligatorio al primo accesso (deve_cambiare_password = true)."
+                                                : "Genera una nuova password temporanea su Neon e imposta il cambio password obbligatorio al primo accesso (deve_cambiare_password = true)."}
+                                        </span>
+                                    </label>
+
+                                    <label
+                                        className={`flex items-start gap-2.5 text-xs ${
+                                            formModal.create_account
+                                                ? "text-slate-200 cursor-pointer"
+                                                : "text-slate-500 cursor-not-allowed"
+                                        }`}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            disabled={!formModal.create_account}
+                                            checked={Boolean(formModal.create_account && formModal.send_welcome_email)}
+                                            onChange={(e) =>
+                                                setFormModal((p) => ({ ...p, send_welcome_email: e.target.checked }))
+                                            }
+                                            data-testid="admin-azienda-send-welcome-checkbox"
+                                            className="mt-0.5 h-3.5 w-3.5 accent-[#FF5A1F]"
+                                        />
+                                        <span>
+                                            Invia email di benvenuto da info@casalavoropro.com al salvataggio (con link di login, email e password temporanea).
+                                        </span>
+                                    </label>
+
+                                    {formModal.create_account && (
+                                        <p className="text-[11px] text-slate-400">
+                                            Dopo il salvataggio la password temporanea generata verrà mostrata a schermo per poterla copiare.
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 

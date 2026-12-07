@@ -66,6 +66,7 @@ export interface UserDoc {
   name: string;
   role: "privato" | "azienda" | "admin";
   suspended?: boolean;
+  deve_cambiare_password?: boolean;
   telefono?: string;
   avatar_url?: string | null;
   created_at: string;
@@ -366,7 +367,10 @@ export const db = {
 
 export function cleanUser(u: UserDoc) {
   const { password_hash, extra_passwords, ...rest } = u;
-  return rest;
+  return {
+    ...rest,
+    deve_cambiare_password: Boolean(u.deve_cambiare_password),
+  };
 }
 
 export function isRegisteredAziendaDoc(a: any): boolean {

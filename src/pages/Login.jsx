@@ -29,6 +29,11 @@ export default function Login() {
         setError("");
         try {
             const { user } = await login(email, password);
+            if (user?.deve_cambiare_password) {
+                toast.info("Primo accesso: imposta una nuova password personale per continuare.");
+                navigate("/cambia-password", { replace: true });
+                return;
+            }
             toast.success(`Bentornato, ${user.name}!`);
             const rawFrom = location.state?.from;
             const safeFrom =

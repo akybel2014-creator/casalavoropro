@@ -94,4 +94,13 @@ export const serverEnv = {
   get backendOrigin(): string {
     return readEnv("BACKEND_ORIGIN");
   },
+  get resendApiKey(): string {
+    return readEnv("RESEND_API_KEY");
+  },
+  get resendFromEmail(): string {
+    return readEnv("RESEND_FROM_EMAIL") || "CasaLavoroPRO <info@casalavoropro.com>";
+  },
+  get publicAppUrl(): string {
+    return readEnv("PUBLIC_APP_URL");
+  },
 };

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, MapPin, Truck, Recycle, Tag, ShieldCheck, MessageSquare, Star, MessageSquareHeart, Phone, MessageCircle, ShieldAlert } from "lucide-react";
+import { ArrowLeft, MapPin, Truck, Recycle, Tag, ShieldCheck, MessageSquare, Star, MessageSquareHeart, Phone, MessageCircle, ShieldAlert, Mail } from "lucide-react";
 import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -36,8 +36,9 @@ export default function AnnuncioDettaglio() {
     }, [id]);
 
     const images = a ? (a.foto?.length ? a.foto.map((f) => resolveFotoPath(f.path)).filter(Boolean) : [annuncioImg(a)]) : [];
-    const noleggio = a?.tipo === "noleggio" || a?.tipo !== "vendita" && a?.tipo !== "usato";
+    const noleggio = !!a && !["vendita", "usato", "marketplace"].includes(a.tipo);
     const telefono = a ? (a.contatto_telefono || a.azienda_telefono || a.telefono) : null;
+    const emailVenditore = a ? (a.azienda_email || a.email || "") : "";
     const comuneRitiro = a ? (a.comune || a.zona) : null;
     const privato = !!a && (a.venditore_privato || (!a.azienda_id && !a.azienda_nome));
     const back = noleggio ? "/noleggio" : "/marketplace";
@@ -126,7 +127,7 @@ export default function AnnuncioDettaglio() {
                             <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8">
                                 <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : "bg-emerald-500 text-navy"}`}>
                                     {noleggio ? <Truck className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
-                                    {noleggio ? "Noleggio" : `Usato · ${a.stato || "Buono"}`}
+                                    {noleggio ? "Noleggio" : a.tipo === "marketplace" ? `Catalogo · ${a.stato || "Nuovo"}` : `Usato · ${a.stato || "Buono"}`}
                                 </span>
                                 {a.venduto && (
                                     <span data-testid="annuncio-venduto-badge" className="ml-2 inline-flex items-center gap-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/40 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
@@ -181,6 +182,14 @@ export default function AnnuncioDettaglio() {
                                                 className="mt-3 w-full rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500 hover:text-white font-semibold">
                                                 <a href={waLink(telefono, `Ciao, ho visto il tuo annuncio "${a.titolo}" su CasaLavoroPRO e sono interessato.`)} target="_blank" rel="noopener noreferrer">
                                                     <MessageCircle className="h-4 w-4 mr-2" /> Scrivi su WhatsApp
+                                                </a>
+                                            </Button>
+                                        )}
+                                        {emailVenditore && (
+                                            <Button asChild data-testid="annuncio-email-button"
+                                                className="mt-3 w-full rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold">
+                                                <a href={`mailto:${emailVenditore}?subject=${encodeURIComponent(`Richiesta informazioni: ${a.titolo}`)}`}>
+                                                    <Mail className="h-4 w-4 mr-2" /> Scrivi a {emailVenditore}
                                                 </a>
                                             </Button>
                                         )}

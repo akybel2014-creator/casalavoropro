@@ -386,6 +386,26 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS reset_token_scadenza TIMESTAMP WITH TIME ZONE`,
   `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_artigiani_reset_token ON artigiani (reset_token) WHERE reset_token IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS prodotti_marketplace (
+    id SERIAL PRIMARY KEY,
+    artigiano_id INTEGER REFERENCES artigiani(id) ON DELETE CASCADE,
+    titolo TEXT NOT NULL,
+    categoria TEXT DEFAULT 'Colori e Vernici',
+    descrizione TEXT,
+    prezzo NUMERIC(10,2),
+    disponibilita BOOLEAN DEFAULT TRUE,
+    immagine_url TEXT,
+    creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  )`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS artigiano_id INTEGER`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici'`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS descrizione TEXT`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS prezzo NUMERIC(10,2)`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS disponibilita BOOLEAN DEFAULT TRUE`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS immagine_url TEXT`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
+  `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_artigiano ON prodotti_marketplace (artigiano_id, creato_il DESC)`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
   `DO $$
    DECLARE r RECORD;
@@ -577,6 +597,7 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     azienda_verified: Boolean(r.azienda_verified),
     azienda_telefono: r.azienda_telefono || r.contatto_telefono || "",
     contatto_telefono: r.contatto_telefono || r.azienda_telefono || "",
+    azienda_email: r.azienda_email || "",
     venditore_privato: Boolean(r.venditore_privato),
     immagine_url: r.immagine_url || null,
     foto: Array.isArray(r.foto) ? r.foto : [],
@@ -589,6 +610,121 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     out.created_by_admin = Boolean(r.created_by_admin);
   }
   return out;
+}
+
+export type NormalizedMarketplaceProduct = {
+  titolo: string;
+  categoria: string;
+  descrizione: string | null;
+  prezzo: number | null;
+  disponibilita: boolean;
+  immagine_url: string | null;
+};
+
+export function normalizeMarketplaceProductInput(raw: any): NormalizedMarketplaceProduct | null {
+  if (!raw || typeof raw !== "object") return null;
+  const titolo = String(
+    raw.titolo ?? raw.nome ?? raw.name ?? raw.title ?? raw.prodotto ?? ""
+  ).trim();
+  if (!titolo) return null;
+
+  const categoria =
+    String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || "Colori e Vernici";
+  const descrizioneRaw = String(
+    raw.descrizione ?? raw.description ?? raw.note ?? raw.dettagli ?? ""
+  ).trim();
+  const skuRaw = String(raw.sku ?? raw.codice ?? raw.code ?? "").trim();
+  const descrizione = descrizioneRaw
+    ? skuRaw && !descrizioneRaw.toLowerCase().includes(skuRaw.toLowerCase())
+      ? `${descrizioneRaw}\nCodice SKU: ${skuRaw}`
+      : descrizioneRaw
+    : skuRaw
+      ? `Codice SKU: ${skuRaw}`
+      : null;
+
+  const rawPrezzo = raw.prezzo ?? raw.price ?? raw.costo;
+  let prezzo: number | null = null;
+  if (rawPrezzo !== undefined && rawPrezzo !== null && String(rawPrezzo).trim() !== "") {
+    if (typeof rawPrezzo === "number") {
+      if (Number.isFinite(rawPrezzo) && rawPrezzo >= 0) prezzo = Math.round(rawPrezzo * 100) / 100;
+    } else {
+      let cleaned = String(rawPrezzo).replace(/[€$\s]/g, "").trim();
+      if (cleaned.includes(",") && cleaned.includes(".")) {
+        if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+          cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+        } else {
+          cleaned = cleaned.replace(/,/g, "");
+        }
+      } else if (cleaned.includes(",")) {
+        cleaned = cleaned.replace(",", ".");
+      }
+      const parsed = Number(cleaned);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        prezzo = Math.round(parsed * 100) / 100;
+      }
+    }
+  }
+
+  const rawDisp = raw.disponibilita ?? raw.disponibile ?? raw.in_stock ?? raw.attivo;
+  const disponibilita = rawDisp === undefined || rawDisp === null || rawDisp === ""
+    ? true
+    : normalizeBoolean(rawDisp, true);
+
+  const imgRaw = String(
+    raw.immagine_url ?? raw.immagine ?? raw.image_url ?? raw.image ?? raw.foto ?? ""
+  ).trim();
+
+  return {
+    titolo,
+    categoria,
+    descrizione,
+    prezzo,
+    disponibilita,
+    immagine_url: imgRaw || null,
+  };
+}
+
+export function mapProdottoMarketplaceRow(r: any) {
+  if (!r) return null;
+  const rawId = String(r.id ?? "").trim();
+  const id = rawId.startsWith("pm-") ? rawId : `pm-${rawId}`;
+  const img = r.immagine_url ? String(r.immagine_url).trim() : null;
+  return {
+    id,
+    source_table: "prodotti_marketplace",
+    tipo: "marketplace",
+    titolo: String(r.titolo || ""),
+    descrizione: r.descrizione || "",
+    categoria: String(r.categoria || "Colori e Vernici"),
+    sottocategoria: null,
+    comune: r.comune || r.citta || r.zona || "",
+    zona: r.zona || r.citta || r.comune || "",
+    prezzo: r.prezzo !== null && r.prezzo !== undefined ? Number(r.prezzo) : null,
+    unita: "fisso",
+    unita_misura: "fisso",
+    stato: "Nuovo",
+    cauzione: null,
+    disponibile: r.disponibilita !== false,
+    attivo: true,
+    venduto: false,
+    azienda_id: r.azienda_id ? String(r.azienda_id) : "",
+    azienda_nome: String(r.azienda_nome || r.nome_ditta || ""),
+    azienda_verified: r.azienda_verified !== undefined ? Boolean(r.azienda_verified) : true,
+    azienda_telefono: r.azienda_telefono || r.contatto_telefono || "",
+    contatto_telefono: r.contatto_telefono || r.azienda_telefono || "",
+    azienda_email: r.azienda_email || r.email || "",
+    venditore_privato: false,
+    immagine_url: img,
+    foto: img ? [{ id: `${id}-img`, path: img, filename: "prodotto.jpg" }] : [],
+    rating: Number(r.rating) || 0,
+    recensioni: Number(r.recensioni) || 0,
+    created_at:
+      r.creato_il instanceof Date
+        ? r.creato_il.toISOString()
+        : r.created_at instanceof Date
+          ? r.created_at.toISOString()
+          : String(r.creato_il || r.created_at || nowIsoCore()),
+  };
 }
 
 export function mapCompanyReviewRow(r: any) {
@@ -736,6 +872,17 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "period_label",
     "is_active",
     "created_at",
+  ],
+  prodotti_marketplace: [
+    "id",
+    "artigiano_id",
+    "titolo",
+    "categoria",
+    "descrizione",
+    "prezzo",
+    "disponibilita",
+    "immagine_url",
+    "creato_il",
   ],
 };
 

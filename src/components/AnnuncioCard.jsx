@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Truck, Recycle, MapPin, Phone, ArrowRight, Star, MessageCircle, Heart, ShieldAlert } from "lucide-react";
+import { Truck, Recycle, MapPin, Phone, ArrowRight, Star, MessageCircle, Heart, ShieldAlert, Building2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VerifiedBadge } from "@/components/AziendaUi";
 import { BlurImage } from "@/components/BlurImage";
@@ -32,7 +32,7 @@ export function prezzoLabel(a) {
     if (!a || a.prezzo === undefined || a.prezzo === null) return "Trattativa privata";
     const n = Number(a.prezzo);
     const nStr = isNaN(n) ? "0" : n.toLocaleString("it-IT", { maximumFractionDigits: 2 });
-    const isVendita = a.tipo === "vendita" || a.tipo === "usato";
+    const isVendita = a.tipo === "vendita" || a.tipo === "usato" || a.tipo === "marketplace";
     const unita = a.unita_misura || a.unita;
 
     if (isVendita || unita === "fisso" || (!unita && isVendita)) {
@@ -55,8 +55,9 @@ export function waLink(phone, text) {
 
 export function AnnuncioCard({ a, index = 0, fav = null }) {
     if (!a) return null;
-    const isNoleggio = a.tipo !== "vendita" && a.tipo !== "usato";
+    const isNoleggio = a.tipo !== "vendita" && a.tipo !== "usato" && a.tipo !== "marketplace";
     const telefono = a.contatto_telefono || a.azienda_telefono || a.telefono;
+    const emailVenditore = a.azienda_email || a.email || "";
     const comuneRitiro = a.comune || a.zona;
     const haCauzione = a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0;
     const itemId = a.id || `item-${index}`;
@@ -87,7 +88,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                     }`}
                 >
                     {isNoleggio ? <Truck className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
-                    {a.categoria || (isNoleggio ? "Noleggio" : `Usato · ${a.stato || "Buono"}`)}
+                    {a.categoria || (isNoleggio ? "Noleggio" : a.tipo === "marketplace" ? "Prodotto" : `Usato · ${a.stato || "Buono"}`)}
                 </span>
 
                 {fav?.active && (
@@ -185,11 +186,31 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                     )}
                 </div>
 
+                {!a.venditore_privato && a.azienda_nome && (
+                    <div className="mt-2.5 flex items-center gap-1.5 text-xs">
+                        <Building2 className="h-3.5 w-3.5 text-brand shrink-0" />
+                        {a.azienda_id ? (
+                            <Link
+                                to={`/aziende/${a.azienda_id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                data-testid={`annuncio-seller-link-${itemId}`}
+                                className="font-medium text-slate-200 hover:text-brand transition-colors truncate"
+                            >
+                                {a.azienda_nome}
+                            </Link>
+                        ) : (
+                            <span className="font-medium text-slate-300 truncate">{a.azienda_nome}</span>
+                        )}
+                    </div>
+                )}
+
                 {/* Prezzo e Pulsanti Rapidi di Contatto */}
                 <div className="mt-auto pt-4 flex flex-col gap-3 border-t border-white/5">
                     <div className="flex items-baseline justify-between gap-2">
                         <div>
-                            <span className="text-[10px] uppercase font-bold text-slate-500 block">Tariffa</span>
+                            <span className="text-[10px] uppercase font-bold text-slate-500 block">
+                                {isNoleggio ? "Tariffa" : "Prezzo"}
+                            </span>
                             <span
                                 className="font-display font-black text-brand text-lg whitespace-nowrap"
                                 data-testid={`annuncio-price-${a.id}`}
@@ -241,6 +262,28 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                                 <MessageCircle className="h-3.5 w-3.5" />
                             </a>
                         )}
+                        {/* Pulsante rapido Email o Profilo se manca il telefono */}
+                        {!telefono && emailVenditore && (
+                            <a
+                                href={`mailto:${emailVenditore}`}
+                                data-testid={`annuncio-email-${a.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                title={`Scrivi a ${emailVenditore}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
+                            >
+                                <Mail className="h-3.5 w-3.5" /> Email
+                            </a>
+                        )}
+                        {!telefono && !emailVenditore && a.azienda_id && (
+                            <Link
+                                to={`/aziende/${a.azienda_id}`}
+                                data-testid={`annuncio-profile-cta-${a.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-brand/40 hover:text-brand transition-colors whitespace-nowrap"
+                            >
+                                <Building2 className="h-3.5 w-3.5" /> Profilo
+                            </Link>
+                        )}
                     </div>
                 </div>
             </div>
@@ -250,6 +293,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
 
 export function ContattoAzienda({ a }) {
     const telefono = a.contatto_telefono || a.azienda_telefono || a.telefono;
+    const emailVenditore = a.azienda_email || a.email || "";
     const comuneRitiro = a.comune || a.zona;
     const privato = a.venditore_privato || (!a.azienda_id && !a.azienda_nome);
 
@@ -262,6 +306,16 @@ export function ContattoAzienda({ a }) {
                         {a.tipo === "noleggio" ? "Noleggiatore" : "Venditore"}
                     </span>
                 </span>
+            ) : a.azienda_id ? (
+                <Link
+                    to={`/aziende/${a.azienda_id}`}
+                    data-testid="annuncio-azienda-link"
+                    className="inline-flex items-center gap-2 text-white hover:text-brand font-semibold transition-colors"
+                >
+                    <Building2 className="h-4 w-4 text-brand shrink-0" />
+                    <span>{a.azienda_nome}</span>
+                    {a.azienda_verified && <VerifiedBadge verified={a.azienda_verified} />}
+                </Link>
             ) : (
                 <span
                     data-testid="annuncio-azienda-link"
@@ -273,7 +327,7 @@ export function ContattoAzienda({ a }) {
 
             {comuneRitiro && (
                 <span className="flex items-center gap-2 text-slate-300 text-xs">
-                    <MapPin className="h-3.5 w-3.5 text-brand" /> Comune di ritiro: {comuneRitiro}
+                    <MapPin className="h-3.5 w-3.5 text-brand" /> Comune / Zona: {comuneRitiro}
                 </span>
             )}
 
@@ -285,6 +339,26 @@ export function ContattoAzienda({ a }) {
                 >
                     <Phone className="h-3.5 w-3.5 text-brand" /> {telefono}
                 </a>
+            )}
+
+            {emailVenditore && (
+                <a
+                    href={`mailto:${emailVenditore}`}
+                    data-testid="annuncio-email-link"
+                    className="flex items-center gap-2 text-slate-300 hover:text-brand transition-colors text-xs font-semibold break-all"
+                >
+                    <Mail className="h-3.5 w-3.5 text-brand shrink-0" /> {emailVenditore}
+                </a>
+            )}
+
+            {!privato && a.azienda_id && (
+                <Link
+                    to={`/aziende/${a.azienda_id}`}
+                    data-testid="annuncio-azienda-profile-link"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline mt-0.5"
+                >
+                    Vedi scheda azienda e recensioni <ArrowRight className="h-3 w-3" />
+                </Link>
             )}
         </div>
     );

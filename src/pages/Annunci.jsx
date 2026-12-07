@@ -273,7 +273,8 @@ export default function Annunci({ tipo = "noleggio" }) {
                 const matchDesc = String(item.descrizione || "").toLowerCase().includes(queryText);
                 const matchCat = String(item.categoria || "").toLowerCase().includes(queryText);
                 const matchCom = String(item.comune || item.zona || "").toLowerCase().includes(queryText);
-                if (!matchTitle && !matchDesc && !matchCat && !matchCom) {
+                const matchSeller = String(item.azienda_nome || "").toLowerCase().includes(queryText);
+                if (!matchTitle && !matchDesc && !matchCat && !matchCom && !matchSeller) {
                     return false;
                 }
             }

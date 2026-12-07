@@ -28,6 +28,7 @@ import {
   CATEGORY_SYNONYMS_SERVER,
   NEON_SCHEMA_STATEMENTS,
   type NeonSchemaMeta,
+  type NormalizedMarketplaceProduct,
   REGISTERED_AZIENDA_SQL,
   REQUIRED_SCHEMA_COLUMNS,
   STATI_USATO_CORE,
@@ -48,10 +49,12 @@ import {
   mapAziendaRow,
   mapCompanyReviewRow,
   mapMercatinoRow,
+  mapProdottoMarketplaceRow,
   mapProfiloRow,
   newUuidOrHex,
   normalizeImportRow,
   normalizeJsonb,
+  normalizeMarketplaceProductInput,
   normalizeNeonConnectionString,
   normalizeNullableId,
   normalizeReviewCreatedAt,
@@ -1873,6 +1876,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const citta = String(body.citta || "").trim();
         const recensioni = normalizeJsonb(body.recensioni, [], "array");
 
+        let rawProdotti: any[] = [];
+        if (Array.isArray(body.prodotti)) {
+          rawProdotti = body.prodotti;
+        } else if (Array.isArray(body.catalogo)) {
+          rawProdotti = body.catalogo;
+        } else if (typeof body.prodotti === "string" && body.prodotti.trim()) {
+          try {
+            rawProdotti = parseImportPayload(body.prodotti, "auto");
+          } catch (parseErr: any) {
+            return jsonRes({ detail: parseErr?.message || "Formato catalogo prodotti non valido." }, 400);
+          }
+        }
+        const prodottiNormalizzati: NormalizedMarketplaceProduct[] = rawProdotti
+          .map((p) => normalizeMarketplaceProductInput(p))
+          .filter((p): p is NormalizedMarketplaceProduct => Boolean(p));
+
+        if (prodottiNormalizzati.length > 1000) {
+          return jsonRes({ detail: "Massimo 1000 prodotti per singola importazione." }, 400);
+        }
+
         if (!nomeDitta) {
           return jsonRes({ detail: "Il nome della ditta è obbligatorio." }, 400);
         }
@@ -1920,6 +1943,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
             [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
           );
+          const artigianoId = Number(artigianoRes.rows[0].id);
 
           const now = nowIsoCore();
           let profileId = existingProf.rows[0] ? String(existingProf.rows[0].id) : "";
@@ -1990,6 +2014,36 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             );
           }
 
+          let prodottiImportati = 0;
+          const BATCH_SIZE = 200;
+          for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
+            const batch = prodottiNormalizzati.slice(i, i + BATCH_SIZE);
+            const placeholders: string[] = [];
+            const batchParams: any[] = [];
+            let idx = 1;
+            for (const prod of batch) {
+              placeholders.push(
+                `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+              );
+              batchParams.push(
+                artigianoId,
+                prod.titolo,
+                prod.categoria,
+                prod.descrizione,
+                prod.prezzo,
+                prod.disponibilita,
+                prod.immagine_url
+              );
+            }
+            await edgeQuery(
+              `INSERT INTO prodotti_marketplace (
+                 artigiano_id, titolo, categoria, descrizione, prezzo, disponibilita, immagine_url
+               ) VALUES ${placeholders.join(", ")}`,
+              batchParams
+            );
+            prodottiImportati += batch.length;
+          }
+
           const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
           let syncedReviews = 0;
           for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
@@ -2046,6 +2100,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               artigiano: artigianoRes.rows[0],
               azienda_id: aziendaId,
               profile_id: profileId,
+              prodotti_importati: prodottiImportati,
               activation_url: activationUrl,
               reset_token_scadenza: resetTokenScadenza,
               email_sent: emailRes.ok,
@@ -2970,57 +3025,139 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes(paginated ? { items: [], has_more: false } : []);
       }
 
-      const conditions: string[] = [
-        `COALESCE(disponibile, true) = true`,
-        `COALESCE(attivo, true) = true`,
-        `COALESCE(venduto, false) = false`,
+      const includeMarketplaceProducts = tipo !== "noleggio" && !sottocategoria;
+      const mercConditions: string[] = [
+        `COALESCE(m.disponibile, true) = true`,
+        `COALESCE(m.attivo, true) = true`,
+        `COALESCE(m.venduto, false) = false`,
       ];
-      const params: any[] = [];
-      let pIdx = 1;
-
       if (tipo === "usato" || tipo === "vendita" || tipo === "marketplace") {
-        conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+        mercConditions.push(`m.tipo IN ('vendita', 'usato', 'marketplace')`);
       } else if (tipo === "noleggio") {
-        conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
-      }
-      if (categoria && categoria !== "Tutti") {
-        conditions.push(`categoria ILIKE $${pIdx++}`);
-        params.push(`%${categoria}%`);
+        mercConditions.push(`(m.tipo = 'noleggio' OR m.tipo IS NULL OR m.tipo = '')`);
       }
       if (sottocategoria) {
-        conditions.push(`sottocategoria = $${pIdx++}`);
+        mercConditions.push(`m.sottocategoria = $1`);
+      }
+
+      const outerConditions: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+      if (sottocategoria) {
         params.push(sottocategoria);
+        pIdx++;
+      }
+
+      if (categoria && categoria !== "Tutti") {
+        outerConditions.push(`categoria ILIKE $${pIdx++}`);
+        params.push(`%${categoria}%`);
       }
       if (zona) {
-        conditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
+        outerConditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
-        conditions.push(
+        outerConditions.push(
           `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
       }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
-        conditions.push(`prezzo >= $${pIdx++}`);
+        outerConditions.push(`prezzo >= $${pIdx++}`);
         params.push(prezzoMin);
       }
       if (prezzoMax !== null && !Number.isNaN(prezzoMax)) {
-        conditions.push(`prezzo <= $${pIdx++}`);
+        outerConditions.push(`prezzo <= $${pIdx++}`);
         params.push(prezzoMax);
       }
 
-      const sql = `
+      const mercSelect = `
         SELECT
-          id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
-          prezzo, unita, unita_misura, stato, cauzione, immagine_url, foto,
-          disponibile, attivo, venduto, contatto_telefono, azienda_telefono,
-          azienda_id, azienda_nome, azienda_verified, venditore_privato,
-          rating, recensioni, created_at
-        FROM mercatino
-        WHERE ${conditions.join(" AND ")}
+          m.id::text AS id,
+          m.tipo::text AS tipo,
+          m.titolo::text AS titolo,
+          COALESCE(m.descrizione, '')::text AS descrizione,
+          COALESCE(m.categoria, 'Altro')::text AS categoria,
+          m.sottocategoria::text AS sottocategoria,
+          COALESCE(m.comune, '')::text AS comune,
+          COALESCE(m.zona, '')::text AS zona,
+          COALESCE(m.prezzo, 0)::numeric AS prezzo,
+          COALESCE(m.unita, 'giorno')::text AS unita,
+          COALESCE(m.unita_misura, 'giorno')::text AS unita_misura,
+          m.stato::text AS stato,
+          m.cauzione::numeric AS cauzione,
+          m.immagine_url::text AS immagine_url,
+          COALESCE(m.foto, '[]'::jsonb) AS foto,
+          COALESCE(m.disponibile, TRUE) AS disponibile,
+          COALESCE(m.attivo, TRUE) AS attivo,
+          COALESCE(m.venduto, FALSE) AS venduto,
+          COALESCE(m.contatto_telefono, '')::text AS contatto_telefono,
+          COALESCE(m.azienda_telefono, '')::text AS azienda_telefono,
+          m.azienda_id::text AS azienda_id,
+          COALESCE(m.azienda_nome, '')::text AS azienda_nome,
+          COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
+          COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
+          ''::text AS azienda_email,
+          COALESCE(m.rating, 0)::numeric AS rating,
+          COALESCE(m.recensioni, 0)::int AS recensioni,
+          m.created_at AS created_at
+        FROM mercatino m
+        WHERE ${mercConditions.join(" AND ")}
+      `;
+
+      const prodottiSelect = `
+        UNION ALL
+        SELECT
+          ('pm-' || pm.id::text) AS id,
+          'marketplace'::text AS tipo,
+          pm.titolo::text AS titolo,
+          COALESCE(pm.descrizione, '')::text AS descrizione,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Colori e Vernici')::text AS categoria,
+          NULL::text AS sottocategoria,
+          COALESCE(a.citta, '')::text AS comune,
+          COALESCE(a.citta, '')::text AS zona,
+          pm.prezzo::numeric AS prezzo,
+          'fisso'::text AS unita,
+          'fisso'::text AS unita_misura,
+          'Nuovo'::text AS stato,
+          NULL::numeric AS cauzione,
+          pm.immagine_url::text AS immagine_url,
+          '[]'::jsonb AS foto,
+          COALESCE(pm.disponibilita, TRUE) AS disponibile,
+          TRUE AS attivo,
+          FALSE AS venduto,
+          COALESCE(az.telefono, '')::text AS contatto_telefono,
+          COALESCE(az.telefono, '')::text AS azienda_telefono,
+          az.id::text AS azienda_id,
+          COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
+          COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+          FALSE AS venditore_privato,
+          COALESCE(a.email, '')::text AS azienda_email,
+          COALESCE(az.rating, 0)::numeric AS rating,
+          COALESCE(az.recensioni_count, 0)::int AS recensioni,
+          COALESCE(pm.creato_il, NOW()) AS created_at
+        FROM prodotti_marketplace pm
+        JOIN artigiani a ON a.id = pm.artigiano_id
+        LEFT JOIN LATERAL (
+          SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+          FROM aziende
+          WHERE LOWER(email) = LOWER(a.email)
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) az ON TRUE
+        WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
+          AND COALESCE(az.suspended, FALSE) = FALSE
+      `;
+
+      const whereOuter = outerConditions.length > 0 ? `WHERE ${outerConditions.join(" AND ")}` : "";
+      const sql = `
+        SELECT * FROM (
+          ${mercSelect}
+          ${includeMarketplaceProducts ? prodottiSelect : ""}
+        ) combined
+        ${whereOuter}
         ORDER BY created_at DESC
         LIMIT $${pIdx++} OFFSET $${pIdx++}
       `;
@@ -3028,7 +3165,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       const { rows } = await edgeQuery(sql, params);
       const hasMore = rows.length > limit;
-      const items = rows.slice(0, limit).map((r: any) => mapMercatinoRow(r, true));
+      const items = rows
+        .slice(0, limit)
+        .map((r: any) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)));
 
       return jsonRes(paginated ? { items, has_more: hasMore } : items);
     }
@@ -3143,6 +3282,37 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const annuncioId = decodeURIComponent(annuncioDetailMatch[1]);
       if (method === "GET") {
         if (!isNeonConfiguredCore()) return jsonRes({ detail: "Annuncio non trovato" }, 404);
+        if (annuncioId.startsWith("pm-")) {
+          const pmNumId = Number(annuncioId.slice(3));
+          if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+            return jsonRes({ detail: "Annuncio non trovato" }, 404);
+          }
+          const { rows: pmRows } = await edgeQuery(
+            `SELECT
+               pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.prezzo,
+               pm.disponibilita, pm.immagine_url, pm.creato_il,
+               a.nome_ditta, a.email AS azienda_email, a.citta,
+               az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+               COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+               COALESCE(az.rating, 0) AS rating,
+               COALESCE(az.recensioni_count, 0) AS recensioni
+             FROM prodotti_marketplace pm
+             JOIN artigiani a ON a.id = pm.artigiano_id
+             LEFT JOIN LATERAL (
+               SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+               FROM aziende
+               WHERE LOWER(email) = LOWER(a.email)
+               ORDER BY created_at DESC
+               LIMIT 1
+             ) az ON TRUE
+             WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
+             LIMIT 1`,
+            [pmNumId]
+          );
+          if (!pmRows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
+          return jsonRes(mapProdottoMarketplaceRow(pmRows[0]));
+        }
+
         const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
         if (!rows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
         return jsonRes(mapMercatinoRow(rows[0], true));

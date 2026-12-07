@@ -21,6 +21,8 @@ import {
     Send,
     Copy,
     UserPlus,
+    Package,
+    Trash2,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
@@ -238,6 +240,170 @@ function renderPreviewValue(val) {
     return <span className="text-slate-200 break-words max-w-xs block truncate">{String(val)}</span>;
 }
 
+function parseCatalogCsvRows(text) {
+    const cleaned = String(text || "").replace(/^\uFEFF/, "").trim();
+    if (!cleaned) return [];
+
+    const firstNewline = cleaned.search(/\r?\n/);
+    const headerLine = firstNewline === -1 ? cleaned : cleaned.slice(0, firstNewline);
+    const commaCount = (headerLine.match(/,/g) || []).length;
+    const semiCount = (headerLine.match(/;/g) || []).length;
+    const tabCount = (headerLine.match(/\t/g) || []).length;
+    const delimiter = tabCount > semiCount && tabCount > commaCount ? "\t" : semiCount > commaCount ? ";" : ",";
+
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        const next = cleaned[i + 1];
+        if (inQuotes) {
+            if (ch === '"' && next === '"') {
+                field += '"';
+                i++;
+            } else if (ch === '"') {
+                inQuotes = false;
+            } else {
+                field += ch;
+            }
+        } else if (ch === '"') {
+            inQuotes = true;
+        } else if (ch === delimiter) {
+            row.push(field.trim());
+            field = "";
+        } else if (ch === "\r" && next === "\n") {
+            row.push(field.trim());
+            if (row.some((c) => c !== "")) rows.push(row);
+            row = [];
+            field = "";
+            i++;
+        } else if (ch === "\n" || ch === "\r") {
+            row.push(field.trim());
+            if (row.some((c) => c !== "")) rows.push(row);
+            row = [];
+            field = "";
+        } else {
+            field += ch;
+        }
+    }
+    row.push(field.trim());
+    if (row.some((c) => c !== "")) rows.push(row);
+
+    if (rows.length < 2) {
+        throw new Error("Il CSV deve contenere una riga di intestazione e almeno un prodotto.");
+    }
+
+    const headers = rows[0].map((h) => h.trim());
+    return rows.slice(1).map((cells) => {
+        const obj = {};
+        headers.forEach((key, idx) => {
+            if (key) obj[key] = cells[idx] ?? "";
+        });
+        return obj;
+    });
+}
+
+function normalizeCatalogPrice(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+    if (typeof raw === "number") return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : null;
+    let cleaned = String(raw).replace(/[€$\s]/g, "").trim();
+    if (cleaned.includes(",") && cleaned.includes(".")) {
+        if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+            cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+        } else {
+            cleaned = cleaned.replace(/,/g, "");
+        }
+    } else if (cleaned.includes(",")) {
+        cleaned = cleaned.replace(",", ".");
+    }
+    const n = Number(cleaned);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+function normalizeCatalogBool(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === "") return true;
+    if (typeof raw === "boolean") return raw;
+    const s = String(raw).trim().toLowerCase();
+    if (["false", "0", "no", "non disponibile", "esaurito"].includes(s)) return false;
+    return true;
+}
+
+function parseProductsCatalogFile(text, fileName = "") {
+    const cleaned = String(text || "").replace(/^\uFEFF/, "").trim();
+    if (!cleaned) {
+        throw new Error("Il file selezionato è vuoto.");
+    }
+
+    const lower = fileName.toLowerCase();
+    let rawRows = [];
+
+    if (lower.endsWith(".json") || lower.endsWith(".ndjson") || cleaned.startsWith("[") || cleaned.startsWith("{")) {
+        try {
+            const parsed = JSON.parse(cleaned);
+            if (Array.isArray(parsed)) {
+                rawRows = parsed;
+            } else if (parsed && typeof parsed === "object") {
+                const candidate = parsed.prodotti || parsed.products || parsed.catalogo || parsed.items || parsed.data;
+                rawRows = Array.isArray(candidate) ? candidate : [parsed];
+            }
+        } catch {
+            const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            if (lines.length > 0 && lines.every((l) => l.startsWith("{") && l.endsWith("}"))) {
+                rawRows = lines.map((l) => JSON.parse(l));
+            } else {
+                throw new Error("File JSON non valido: controlla la sintassi.");
+            }
+        }
+    } else {
+        rawRows = parseCatalogCsvRows(cleaned);
+    }
+
+    let skipped = 0;
+    const normalized = [];
+    for (const row of rawRows) {
+        if (!row || typeof row !== "object") {
+            skipped++;
+            continue;
+        }
+        const entries = {};
+        for (const [k, v] of Object.entries(row)) {
+            entries[String(k).trim().toLowerCase()] = v;
+        }
+        const titolo = String(
+            entries.titolo ?? entries.nome ?? entries.name ?? entries.title ?? entries.prodotto ?? entries.articolo ?? ""
+        ).trim();
+        if (!titolo) {
+            skipped++;
+            continue;
+        }
+        const sku = String(entries.sku ?? entries.codice ?? entries.code ?? entries.id ?? "").trim();
+        const categoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Colori e Vernici";
+        const descrizione = String(entries.descrizione ?? entries.description ?? entries.note ?? entries.dettagli ?? "").trim();
+        const prezzo = normalizeCatalogPrice(entries.prezzo ?? entries.price ?? entries.costo);
+        const disponibilita = normalizeCatalogBool(entries.disponibilita ?? entries.disponibile ?? entries.in_stock ?? entries.attivo);
+        const immagine_url = String(
+            entries.immagine_url ?? entries.immagine ?? entries.image_url ?? entries.image ?? entries.foto ?? ""
+        ).trim();
+
+        normalized.push({
+            sku,
+            titolo,
+            categoria,
+            descrizione,
+            prezzo,
+            disponibilita,
+            immagine_url,
+        });
+    }
+
+    if (normalized.length === 0) {
+        throw new Error("Nessun prodotto valido trovato nel file (verifica la colonna titolo/nome).");
+    }
+    return { products: normalized, skipped };
+}
+
 export default function AdminImport() {
     const { user } = useAuth();
     const [status, setStatus] = useState(null);
@@ -272,6 +438,10 @@ export default function AdminImport() {
     const [artisanTestResult, setArtisanTestResult] = useState(null);
     const [artisanImportBusy, setArtisanImportBusy] = useState(false);
     const [artisanImportResult, setArtisanImportResult] = useState(null);
+    const [artisanProducts, setArtisanProducts] = useState([]);
+    const [artisanProductsFileName, setArtisanProductsFileName] = useState("");
+    const [artisanProductsSkipped, setArtisanProductsSkipped] = useState(0);
+    const artisanProductsInputRef = useRef(null);
 
     const loadStatus = useCallback(async () => {
         setLoadingStatus(true);
@@ -513,20 +683,29 @@ export default function AdminImport() {
         setArtisanImportBusy(true);
         setArtisanImportResult(null);
         try {
+            const payload = {
+                nome_ditta: artisanForm.nome_ditta.trim(),
+                email: cleanEmail,
+                categoria: artisanForm.categoria.trim(),
+                citta: artisanForm.citta.trim(),
+                recensioni: parsedRecensioni,
+            };
+            if (artisanProducts.length > 0) {
+                payload.prodotti = artisanProducts;
+            }
             const { data } = await api.post(
                 "/admin/import",
-                {
-                    nome_ditta: artisanForm.nome_ditta.trim(),
-                    email: cleanEmail,
-                    categoria: artisanForm.categoria.trim(),
-                    citta: artisanForm.citta.trim(),
-                    recensioni: parsedRecensioni,
-                },
+                payload,
                 { headers: adminHeaders() }
             );
             setArtisanImportResult(data);
+            const importedProductsCount = Number(data?.prodotti_importati || 0);
             if (data?.email_sent) {
-                toast.success(`Artigiano salvato su Neon e link attivazione inviato a ${cleanEmail}.`);
+                toast.success(
+                    importedProductsCount > 0
+                        ? `Artigiano e ${importedProductsCount} prodotti salvati su Neon; link inviato a ${cleanEmail}.`
+                        : `Artigiano salvato su Neon e link attivazione inviato a ${cleanEmail}.`
+                );
             } else {
                 toast.warning(data?.email_error || "Artigiano salvato su Neon, ma invio email Resend non riuscito.");
             }
@@ -806,6 +985,138 @@ export default function AdminImport() {
                                         />
                                     </div>
 
+                                    {/* Sezione opzionale: Catalogo Prodotti Marketplace (CSV / JSON) */}
+                                    <div
+                                        className="rounded-2xl border border-white/10 bg-navy/50 p-4 sm:p-5 space-y-3"
+                                        data-testid="artisan-products-section"
+                                    >
+                                        <div className="flex flex-wrap items-start justify-between gap-3">
+                                            <div>
+                                                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                                                    <Package className="h-4 w-4 text-brand shrink-0" />
+                                                    Importa Catalogo Prodotti per Marketplace
+                                                    <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                                                        Opzionale
+                                                    </span>
+                                                </h3>
+                                                <p className="text-xs text-slate-400 mt-1">
+                                                    Carica un file CSV o JSON (colonne supportate: <code>sku/id</code>,{" "}
+                                                    <code>titolo</code>, <code>prezzo</code>, <code>categoria</code>,{" "}
+                                                    <code>descrizione</code>, <code>immagine_url</code>,{" "}
+                                                    <code>disponibilita</code>) per pubblicare i prodotti su{" "}
+                                                    <strong className="text-slate-200">/marketplace</strong> collegati a questa ditta.
+                                                </p>
+                                            </div>
+                                            {artisanProducts.length > 0 && (
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => {
+                                                        setArtisanProducts([]);
+                                                        setArtisanProductsFileName("");
+                                                        setArtisanProductsSkipped(0);
+                                                    }}
+                                                    data-testid="artisan-products-clear-button"
+                                                    className="text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 h-8 px-2.5 gap-1"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" /> Rimuovi catalogo
+                                                </Button>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-3">
+                                            <input
+                                                ref={artisanProductsInputRef}
+                                                id="art-prodotti-file"
+                                                type="file"
+                                                accept=".csv,.json"
+                                                onChange={async (e) => {
+                                                    const file = e.target.files?.[0];
+                                                    if (!file) return;
+                                                    try {
+                                                        const text = await file.text();
+                                                        const { products, skipped } = parseProductsCatalogFile(text, file.name);
+                                                        if (products.length > 1000) {
+                                                            toast.warning(`Rilevati ${products.length} prodotti: verranno importati i primi 1000.`);
+                                                            setArtisanProducts(products.slice(0, 1000));
+                                                        } else {
+                                                            setArtisanProducts(products);
+                                                        }
+                                                        setArtisanProductsFileName(file.name);
+                                                        setArtisanProductsSkipped(skipped);
+                                                        toast.success(`Catalogo caricato: ${Math.min(products.length, 1000)} prodotti rilevati.`);
+                                                    } catch (err) {
+                                                        setArtisanProducts([]);
+                                                        setArtisanProductsFileName("");
+                                                        setArtisanProductsSkipped(0);
+                                                        toast.error(err?.message || "Impossibile leggere il catalogo prodotti selezionato.");
+                                                    } finally {
+                                                        e.target.value = "";
+                                                    }
+                                                }}
+                                                data-testid="artisan-products-file-input"
+                                                className="block w-full max-w-md text-xs text-slate-300 file:mr-3 file:rounded-xl file:border file:border-brand/40 file:bg-brand/15 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-brand hover:file:bg-brand/25 cursor-pointer"
+                                            />
+                                        </div>
+
+                                        {artisanProducts.length > 0 && (
+                                            <div
+                                                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2.5"
+                                                data-testid="artisan-products-preview"
+                                            >
+                                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                                                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                                                        Rilevati {artisanProducts.length} {artisanProducts.length === 1 ? "prodotto" : "prodotti"} da{" "}
+                                                        <span className="text-white">{artisanProductsFileName}</span>
+                                                    </span>
+                                                    {artisanProductsSkipped > 0 && (
+                                                        <span className="text-amber-300">
+                                                            ({artisanProductsSkipped} righe senza titolo ignorate)
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                <div className="overflow-x-auto rounded-lg border border-white/10 bg-navy/80">
+                                                    <table className="w-full text-left text-xs">
+                                                        <thead className="border-b border-white/10 text-[11px] uppercase tracking-wider text-slate-400">
+                                                            <tr>
+                                                                <th className="px-3 py-2">Titolo</th>
+                                                                <th className="px-3 py-2">Categoria</th>
+                                                                <th className="px-3 py-2">Prezzo</th>
+                                                                <th className="px-3 py-2">Stato</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-white/5 text-slate-200">
+                                                            {artisanProducts.slice(0, 5).map((prod, idx) => (
+                                                                <tr key={`${prod.titolo}-${idx}`}>
+                                                                    <td className="px-3 py-1.5 font-medium max-w-[240px] truncate">{prod.titolo}</td>
+                                                                    <td className="px-3 py-1.5 text-slate-300">{prod.categoria}</td>
+                                                                    <td className="px-3 py-1.5 whitespace-nowrap text-brand font-semibold">
+                                                                        {prod.prezzo !== null
+                                                                            ? `${prod.prezzo.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+                                                                            : "Da concordare"}
+                                                                    </td>
+                                                                    <td className="px-3 py-1.5">
+                                                                        <span className={prod.disponibilita ? "text-emerald-400" : "text-slate-400"}>
+                                                                            {prod.disponibilita ? "Disponibile" : "Non disp."}
+                                                                        </span>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                {artisanProducts.length > 5 && (
+                                                    <p className="text-[11px] text-slate-400">
+                                                        … e altri {artisanProducts.length - 5} prodotti pronti per il salvataggio.
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
                                     {/* Test Email Resend */}
                                     <div className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-2.5">
                                         <div className="flex items-center gap-2 text-xs text-slate-300">
@@ -853,7 +1164,7 @@ export default function AdminImport() {
                                             className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold gap-2 shadow-lg shadow-orange-500/20 px-6"
                                         >
                                             <Send className="h-4 w-4" />
-                                            {artisanImportBusy ? "Salvataggio e invio…" : "Salva e Invia Link Attivazione"}
+                                            {artisanImportBusy ? "Salvataggio e invio…" : "Salva Scheda, Catalogo e Invia Link"}
                                         </Button>
                                     </div>
                                 </form>
@@ -877,6 +1188,17 @@ export default function AdminImport() {
                                                 </p>
                                                 <p className="text-xs text-slate-400">
                                                     Scadenza link: 48 ore ({new Date(artisanImportResult.reset_token_scadenza).toLocaleString("it-IT")})
+                                                    {Number(artisanImportResult.prodotti_importati || 0) > 0 && (
+                                                        <>
+                                                            {" "}· Prodotti pubblicati nel Marketplace:{" "}
+                                                            <strong className="text-emerald-400">{artisanImportResult.prodotti_importati}</strong>{" "}
+                                                            (
+                                                            <Link to="/marketplace" className="text-brand underline hover:text-brand-light">
+                                                                Apri Marketplace
+                                                            </Link>
+                                                            )
+                                                        </>
+                                                    )}
                                                 </p>
                                             </div>
                                         </div>

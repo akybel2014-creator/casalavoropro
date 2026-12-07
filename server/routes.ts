@@ -54,16 +54,19 @@ import {
   mapAziendaRow,
   mapCompanyReviewRow,
   mapMercatinoRow,
+  mapProdottoMarketplaceRow,
   mapProfiloRow,
   neonQuery,
   newUuidOrHex,
   normalizeImportRow,
   normalizeJsonb,
+  normalizeMarketplaceProductInput,
   normalizeNullableId,
   normalizeReviewCreatedAt,
   normalizeTextArray,
   parseImportPayload,
   sanitizePgError,
+  type NormalizedMarketplaceProduct,
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
@@ -2271,57 +2274,139 @@ apiRouter.get("/annunci", async (req, res) => {
 
   if (isNeonConfigured()) {
     try {
-      const conditions: string[] = [
-        `COALESCE(disponibile, true) = true`,
-        `COALESCE(attivo, true) = true`,
-        `COALESCE(venduto, false) = false`,
+      const includeMarketplaceProducts = tipo !== "noleggio" && !sottocategoria;
+      const mercConditions: string[] = [
+        `COALESCE(m.disponibile, true) = true`,
+        `COALESCE(m.attivo, true) = true`,
+        `COALESCE(m.venduto, false) = false`,
       ];
-      const params: any[] = [];
-      let pIdx = 1;
-
       if (tipo === "usato" || tipo === "vendita" || tipo === "marketplace") {
-        conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+        mercConditions.push(`m.tipo IN ('vendita', 'usato', 'marketplace')`);
       } else if (tipo === "noleggio") {
-        conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
-      }
-      if (categoria && categoria !== "Tutti") {
-        conditions.push(`categoria ILIKE $${pIdx++}`);
-        params.push(`%${categoria}%`);
+        mercConditions.push(`(m.tipo = 'noleggio' OR m.tipo IS NULL OR m.tipo = '')`);
       }
       if (sottocategoria) {
-        conditions.push(`sottocategoria = $${pIdx++}`);
+        mercConditions.push(`m.sottocategoria = $1`);
+      }
+
+      const outerConditions: string[] = [];
+      const params: any[] = [];
+      let pIdx = 1;
+      if (sottocategoria) {
         params.push(sottocategoria);
+        pIdx++;
+      }
+
+      if (categoria && categoria !== "Tutti") {
+        outerConditions.push(`categoria ILIKE $${pIdx++}`);
+        params.push(`%${categoria}%`);
       }
       if (zona) {
-        conditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
+        outerConditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
         params.push(`%${zona}%`);
         pIdx++;
       }
       if (q) {
-        conditions.push(
+        outerConditions.push(
           `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
       }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
-        conditions.push(`prezzo >= $${pIdx++}`);
+        outerConditions.push(`prezzo >= $${pIdx++}`);
         params.push(prezzoMin);
       }
       if (prezzoMax !== null && !Number.isNaN(prezzoMax)) {
-        conditions.push(`prezzo <= $${pIdx++}`);
+        outerConditions.push(`prezzo <= $${pIdx++}`);
         params.push(prezzoMax);
       }
 
-      const sql = `
+      const mercSelect = `
         SELECT
-          id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
-          prezzo, unita, unita_misura, stato, cauzione, immagine_url, foto,
-          disponibile, attivo, venduto, contatto_telefono, azienda_telefono,
-          azienda_id, azienda_nome, azienda_verified, venditore_privato,
-          rating, recensioni, created_at
-        FROM mercatino
-        WHERE ${conditions.join(" AND ")}
+          m.id::text AS id,
+          m.tipo::text AS tipo,
+          m.titolo::text AS titolo,
+          COALESCE(m.descrizione, '')::text AS descrizione,
+          COALESCE(m.categoria, 'Altro')::text AS categoria,
+          m.sottocategoria::text AS sottocategoria,
+          COALESCE(m.comune, '')::text AS comune,
+          COALESCE(m.zona, '')::text AS zona,
+          COALESCE(m.prezzo, 0)::numeric AS prezzo,
+          COALESCE(m.unita, 'giorno')::text AS unita,
+          COALESCE(m.unita_misura, 'giorno')::text AS unita_misura,
+          m.stato::text AS stato,
+          m.cauzione::numeric AS cauzione,
+          m.immagine_url::text AS immagine_url,
+          COALESCE(m.foto, '[]'::jsonb) AS foto,
+          COALESCE(m.disponibile, TRUE) AS disponibile,
+          COALESCE(m.attivo, TRUE) AS attivo,
+          COALESCE(m.venduto, FALSE) AS venduto,
+          COALESCE(m.contatto_telefono, '')::text AS contatto_telefono,
+          COALESCE(m.azienda_telefono, '')::text AS azienda_telefono,
+          m.azienda_id::text AS azienda_id,
+          COALESCE(m.azienda_nome, '')::text AS azienda_nome,
+          COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
+          COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
+          ''::text AS azienda_email,
+          COALESCE(m.rating, 0)::numeric AS rating,
+          COALESCE(m.recensioni, 0)::int AS recensioni,
+          m.created_at AS created_at
+        FROM mercatino m
+        WHERE ${mercConditions.join(" AND ")}
+      `;
+
+      const prodottiSelect = `
+        UNION ALL
+        SELECT
+          ('pm-' || pm.id::text) AS id,
+          'marketplace'::text AS tipo,
+          pm.titolo::text AS titolo,
+          COALESCE(pm.descrizione, '')::text AS descrizione,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Colori e Vernici')::text AS categoria,
+          NULL::text AS sottocategoria,
+          COALESCE(a.citta, '')::text AS comune,
+          COALESCE(a.citta, '')::text AS zona,
+          pm.prezzo::numeric AS prezzo,
+          'fisso'::text AS unita,
+          'fisso'::text AS unita_misura,
+          'Nuovo'::text AS stato,
+          NULL::numeric AS cauzione,
+          pm.immagine_url::text AS immagine_url,
+          '[]'::jsonb AS foto,
+          COALESCE(pm.disponibilita, TRUE) AS disponibile,
+          TRUE AS attivo,
+          FALSE AS venduto,
+          COALESCE(az.telefono, '')::text AS contatto_telefono,
+          COALESCE(az.telefono, '')::text AS azienda_telefono,
+          az.id::text AS azienda_id,
+          COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
+          COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+          FALSE AS venditore_privato,
+          COALESCE(a.email, '')::text AS azienda_email,
+          COALESCE(az.rating, 0)::numeric AS rating,
+          COALESCE(az.recensioni_count, 0)::int AS recensioni,
+          COALESCE(pm.creato_il, NOW()) AS created_at
+        FROM prodotti_marketplace pm
+        JOIN artigiani a ON a.id = pm.artigiano_id
+        LEFT JOIN LATERAL (
+          SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+          FROM aziende
+          WHERE LOWER(email) = LOWER(a.email)
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) az ON TRUE
+        WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
+          AND COALESCE(az.suspended, FALSE) = FALSE
+      `;
+
+      const whereOuter = outerConditions.length > 0 ? `WHERE ${outerConditions.join(" AND ")}` : "";
+      const sql = `
+        SELECT * FROM (
+          ${mercSelect}
+          ${includeMarketplaceProducts ? prodottiSelect : ""}
+        ) combined
+        ${whereOuter}
         ORDER BY created_at DESC
         LIMIT $${pIdx++} OFFSET $${pIdx++}
       `;
@@ -2329,7 +2414,9 @@ apiRouter.get("/annunci", async (req, res) => {
 
       const { rows } = await neonQuery(sql, params);
       const hasMore = rows.length > limit;
-      const items = rows.slice(0, limit).map((r) => mapMercatinoRow(r, true));
+      const items = rows
+        .slice(0, limit)
+        .map((r) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)));
 
       if (paginated) {
         res.json({ items, has_more: hasMore });
@@ -2623,7 +2710,44 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
 apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
   if (isNeonConfigured()) {
     try {
-      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [req.params.annuncio_id]);
+      const rawId = String(req.params.annuncio_id || "").trim();
+      if (rawId.startsWith("pm-")) {
+        const pmNumId = Number(rawId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          res.status(404).json({ detail: "Annuncio non trovato" });
+          return;
+        }
+        const { rows: pmRows } = await neonQuery(
+          `SELECT
+             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.prezzo,
+             pm.disponibilita, pm.immagine_url, pm.creato_il,
+             a.nome_ditta, a.email AS azienda_email, a.citta,
+             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+             COALESCE(az.rating, 0) AS rating,
+             COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
+           LIMIT 1`,
+          [pmNumId]
+        );
+        if (!pmRows[0]) {
+          res.status(404).json({ detail: "Annuncio non trovato" });
+          return;
+        }
+        res.json(mapProdottoMarketplaceRow(pmRows[0]));
+        return;
+      }
+
+      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [rawId]);
       if (!rows[0]) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
@@ -5721,6 +5845,28 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
   const citta = String(b.citta || "").trim();
   const recensioni = normalizeJsonb(b.recensioni, [], "array");
 
+  let rawProdotti: any[] = [];
+  if (Array.isArray(b.prodotti)) {
+    rawProdotti = b.prodotti;
+  } else if (Array.isArray(b.catalogo)) {
+    rawProdotti = b.catalogo;
+  } else if (typeof b.prodotti === "string" && b.prodotti.trim()) {
+    try {
+      rawProdotti = parseImportPayload(b.prodotti, "auto");
+    } catch (parseErr: any) {
+      res.status(400).json({ detail: parseErr?.message || "Formato catalogo prodotti non valido." });
+      return;
+    }
+  }
+  const prodottiNormalizzati: NormalizedMarketplaceProduct[] = rawProdotti
+    .map((p) => normalizeMarketplaceProductInput(p))
+    .filter((p): p is NormalizedMarketplaceProduct => Boolean(p));
+
+  if (prodottiNormalizzati.length > 1000) {
+    res.status(400).json({ detail: "Massimo 1000 prodotti per singola importazione." });
+    return;
+  }
+
   if (!nomeDitta) {
     res.status(400).json({ detail: "Il nome della ditta è obbligatorio." });
     return;
@@ -5738,148 +5884,186 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     await ensureNeonSchema();
     const schemaMeta = await getNeonSchemaMeta();
 
-    const existingProf = await neonQuery(
-      `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
-      [email]
-    );
-    if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
-      res.status(400).json({ detail: "Non è possibile associare o sovrascrivere un account amministratore." });
-      return;
-    }
-
     const resetToken = crypto.randomUUID();
     const resetTokenScadenza = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
-    const artigianoRes = await neonQuery(
-      `INSERT INTO artigiani (
-         nome_ditta, email, categoria, citta, recensioni,
-         deve_cambiare_password, reset_token, reset_token_scadenza
-       ) VALUES (
-         $1, $2, $3, $4, $5::jsonb,
-         TRUE, $6, $7::timestamptz
-       )
-       ON CONFLICT (email) DO UPDATE SET
-         nome_ditta = EXCLUDED.nome_ditta,
-         categoria = EXCLUDED.categoria,
-         citta = EXCLUDED.citta,
-         recensioni = EXCLUDED.recensioni,
-         deve_cambiare_password = TRUE,
-         reset_token = EXCLUDED.reset_token,
-         reset_token_scadenza = EXCLUDED.reset_token_scadenza
-       RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
-      [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
-    );
-
-    // Sincronizza profilo + scheda azienda pubblica per garantire l'accesso al profilo dopo imposta-password
-    const now = nowIso();
-    let profileId = existingProf.rows[0] ? String(existingProf.rows[0].id) : "";
-    if (profileId) {
-      await neonQuery(
-        `UPDATE profili
-         SET deve_cambiare_password = TRUE,
-             name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $1 ELSE name END,
-             role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
-             suspended = FALSE
-         WHERE id::text = $2`,
-        [nomeDitta, profileId]
+    const txResult = await withNeonTransaction(async (client) => {
+      const existingProf = await client.query(
+        `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+        [email]
       );
-    } else {
-      profileId = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
-      const pendingHash = `!pending-activation-${crypto.randomUUID()}`;
-      await neonQuery(
-        `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
-         VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
-        [profileId, email, pendingHash, nomeDitta, now]
-      );
-    }
-
-    const catsArr = categoria
-      ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
-      : ["Altri Servizi"];
-    const zonesArr = citta
-      ? citta.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
-      : [];
-    const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
-    const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
-
-    const existingAzRes = await neonQuery(
-      `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
-      [profileId, email]
-    );
-    let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
-    if (aziendaId) {
-      await neonQuery(
-        `UPDATE aziende
-         SET owner_id = $1,
-             nome = $2,
-             categorie = $3${catParam.cast},
-             zone = $4${zoneParam.cast},
-             indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
-             email = $6,
-             is_claimed = TRUE,
-             verified = TRUE,
-             verificata = TRUE,
-             is_verified = TRUE,
-             verification_status = 'verificata'
-         WHERE id::text = $7`,
-        [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
-      );
-    } else {
-      aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
-      await neonQuery(
-        `INSERT INTO aziende (
-           id, owner_id, nome, categorie, zone, email, indirizzo,
-           verified, verificata, is_claimed, is_verified, verification_status,
-           plan, piano, suspended, created_by_admin, created_at
-         ) VALUES (
-           $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
-           TRUE, TRUE, TRUE, TRUE, 'verificata',
-           'free', 'free', FALSE, FALSE, $8::timestamptz
-         )`,
-        [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
-      );
-    }
-
-    const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
-    let syncedReviews = 0;
-    for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
-      const normalized = parseIncomingReviewInput(
-        typeof rawRev === "string"
-          ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
-          : {
-              author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
-              author_meta: rawRev?.author_meta,
-              avatar_url: rawRev?.avatar_url,
-              rating: rawRev?.rating ?? rawRev?.voto ?? 5,
-              comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
-              positiva: rawRev?.positiva,
-              location: rawRev?.location || citta || null,
-              service_category: rawRev?.service_category || catsArr[0] || null,
-              period_label: rawRev?.period_label,
-              is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
-              created_at: rawRev?.created_at,
-            }
-      );
-      if ("data" in normalized && normalized.data) {
-        const rev = normalized.data;
-        if (useAutoReviewId) {
-          await neonQuery(
-            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
-            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          ).catch(() => {});
-        } else {
-          await neonQuery(
-            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
-            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          ).catch(() => {});
-        }
-        syncedReviews++;
+      if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
+        throw Object.assign(new Error("Non è possibile associare o sovrascrivere un account amministratore."), {
+          statusCode: 400,
+        });
       }
-    }
-    if (syncedReviews > 0) {
-      await recomputeAziendaRatingNeon(aziendaId).catch(() => {});
+
+      const artigianoRes = await client.query(
+        `INSERT INTO artigiani (
+           nome_ditta, email, categoria, citta, recensioni,
+           deve_cambiare_password, reset_token, reset_token_scadenza
+         ) VALUES (
+           $1, $2, $3, $4, $5::jsonb,
+           TRUE, $6, $7::timestamptz
+         )
+         ON CONFLICT (email) DO UPDATE SET
+           nome_ditta = EXCLUDED.nome_ditta,
+           categoria = EXCLUDED.categoria,
+           citta = EXCLUDED.citta,
+           recensioni = EXCLUDED.recensioni,
+           deve_cambiare_password = TRUE,
+           reset_token = EXCLUDED.reset_token,
+           reset_token_scadenza = EXCLUDED.reset_token_scadenza
+         RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
+        [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
+      );
+
+      const artigianoRow = artigianoRes.rows[0];
+      const artigianoId = Number(artigianoRow.id);
+
+      const now = nowIso();
+      let profileId = existingProf.rows[0] ? String(existingProf.rows[0].id) : "";
+      if (profileId) {
+        await client.query(
+          `UPDATE profili
+           SET deve_cambiare_password = TRUE,
+               name = CASE WHEN COALESCE(BTRIM(name), '') = '' THEN $1 ELSE name END,
+               role = CASE WHEN role = 'privato' THEN 'azienda' ELSE role END,
+               suspended = FALSE
+           WHERE id::text = $2`,
+          [nomeDitta, profileId]
+        );
+      } else {
+        profileId = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+        const pendingHash = `!pending-activation-${crypto.randomUUID()}`;
+        await client.query(
+          `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
+           VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
+          [profileId, email, pendingHash, nomeDitta, now]
+        );
+      }
+
+      const catsArr = categoria
+        ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+        : ["Altri Servizi"];
+      const zonesArr = citta
+        ? citta.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+        : [];
+      const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
+      const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
+
+      const existingAzRes = await client.query(
+        `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+        [profileId, email]
+      );
+      let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
+      if (aziendaId) {
+        await client.query(
+          `UPDATE aziende
+           SET owner_id = $1,
+               nome = $2,
+               categorie = $3${catParam.cast},
+               zone = $4${zoneParam.cast},
+               indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
+               email = $6,
+               is_claimed = TRUE,
+               verified = TRUE,
+               verificata = TRUE,
+               is_verified = TRUE,
+               verification_status = 'verificata'
+           WHERE id::text = $7`,
+          [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
+        );
+      } else {
+        aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
+        await client.query(
+          `INSERT INTO aziende (
+             id, owner_id, nome, categorie, zone, email, indirizzo,
+             verified, verificata, is_claimed, is_verified, verification_status,
+             plan, piano, suspended, created_by_admin, created_at
+           ) VALUES (
+             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
+             TRUE, TRUE, TRUE, TRUE, 'verificata',
+             'free', 'free', FALSE, FALSE, $8::timestamptz
+           )`,
+          [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
+        );
+      }
+
+      let prodottiImportati = 0;
+      const BATCH_SIZE = 200;
+      for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
+        const batch = prodottiNormalizzati.slice(i, i + BATCH_SIZE);
+        const placeholders: string[] = [];
+        const batchParams: any[] = [];
+        let idx = 1;
+        for (const prod of batch) {
+          placeholders.push(
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+          );
+          batchParams.push(
+            artigianoId,
+            prod.titolo,
+            prod.categoria,
+            prod.descrizione,
+            prod.prezzo,
+            prod.disponibilita,
+            prod.immagine_url
+          );
+        }
+        await client.query(
+          `INSERT INTO prodotti_marketplace (
+             artigiano_id, titolo, categoria, descrizione, prezzo, disponibilita, immagine_url
+           ) VALUES ${placeholders.join(", ")}`,
+          batchParams
+        );
+        prodottiImportati += batch.length;
+      }
+
+      const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      let syncedReviews = 0;
+      for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
+        const normalized = parseIncomingReviewInput(
+          typeof rawRev === "string"
+            ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
+            : {
+                author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
+                author_meta: rawRev?.author_meta,
+                avatar_url: rawRev?.avatar_url,
+                rating: rawRev?.rating ?? rawRev?.voto ?? 5,
+                comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
+                positiva: rawRev?.positiva,
+                location: rawRev?.location || citta || null,
+                service_category: rawRev?.service_category || catsArr[0] || null,
+                period_label: rawRev?.period_label,
+                is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
+                created_at: rawRev?.created_at,
+              }
+        );
+        if ("data" in normalized && normalized.data) {
+          const rev = normalized.data;
+          if (useAutoReviewId) {
+            await client.query(
+              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
+              [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            );
+          } else {
+            await client.query(
+              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
+              [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            );
+          }
+          syncedReviews++;
+        }
+      }
+
+      return { artigianoRow, aziendaId, profileId, prodottiImportati, syncedReviews };
+    });
+
+    if (txResult.syncedReviews > 0) {
+      await recomputeAziendaRatingNeon(txResult.aziendaId).catch(() => {});
     }
 
     const activationUrl = resolveImpostaPasswordUrl(resetToken, getRequestOriginForEmail(req));
@@ -5892,9 +6076,10 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
     res.status(201).json({
       ok: true,
-      artigiano: artigianoRes.rows[0],
-      azienda_id: aziendaId,
-      profile_id: profileId,
+      artigiano: txResult.artigianoRow,
+      azienda_id: txResult.aziendaId,
+      profile_id: txResult.profileId,
+      prodotti_importati: txResult.prodottiImportati,
       activation_url: activationUrl,
       reset_token_scadenza: resetTokenScadenza,
       email_sent: emailRes.ok,
@@ -5909,6 +6094,10 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
       },
     });
   } catch (err: any) {
+    if (err?.statusCode === 400) {
+      res.status(400).json({ detail: err.message });
+      return;
+    }
     res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'importazione dell'artigiano su Neon.") });
   }
 });

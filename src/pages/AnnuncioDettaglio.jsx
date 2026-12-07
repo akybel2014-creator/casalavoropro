@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, MapPin, Truck, Recycle, Tag, ShieldCheck, MessageSquare, Star, MessageSquareHeart, Phone, MessageCircle, ShieldAlert, Mail } from "lucide-react";
+import { ArrowLeft, MapPin, Truck, Recycle, Package, Tag, ShieldCheck, MessageSquare, Star, MessageSquareHeart, Phone, MessageCircle, ShieldAlert, Mail } from "lucide-react";
 import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,8 @@ export default function AnnuncioDettaglio() {
     }, [id]);
 
     const images = a ? (a.foto?.length ? a.foto.map((f) => resolveFotoPath(f.path)).filter(Boolean) : [annuncioImg(a)]) : [];
-    const noleggio = !!a && !["vendita", "usato", "marketplace"].includes(a.tipo);
+    const noleggio = !!a && !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
+    const isNuovo = !!a && !noleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
     const telefono = a ? (a.contatto_telefono || a.azienda_telefono || a.telefono) : null;
     const emailVenditore = a ? (a.azienda_email || a.email || "") : "";
     const comuneRitiro = a ? (a.comune || a.zona) : null;
@@ -56,7 +57,7 @@ export default function AnnuncioDettaglio() {
         if (user.role === "privato") {
             const q = new URLSearchParams({
                 categoria: "Altri Servizi", zona: a.zona,
-                titolo: `${noleggio ? "Noleggio" : "Acquisto usato"}: ${a.titolo}`,
+                titolo: `${noleggio ? "Noleggio" : isNuovo ? "Acquisto prodotto" : "Acquisto usato"}: ${a.titolo}`,
                 descrizione: `Salve ${a.azienda_nome}, sono interessato all'annuncio "${a.titolo}" (${prezzoLabel(a)}). Potete indicarmi disponibilità e condizioni?`,
             });
             navigate(`/nuova-richiesta?${q.toString()}`);
@@ -125,9 +126,9 @@ export default function AnnuncioDettaglio() {
 
                         <aside className="lg:col-span-5">
                             <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8">
-                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : "bg-emerald-500 text-navy"}`}>
-                                    {noleggio ? <Truck className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
-                                    {noleggio ? "Noleggio" : a.tipo === "marketplace" ? `Catalogo · ${a.stato || "Nuovo"}` : `Usato · ${a.stato || "Buono"}`}
+                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : isNuovo ? "bg-sky-400 text-navy" : "bg-emerald-500 text-navy"}`}>
+                                    {noleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
+                                    {noleggio ? "Noleggio" : isNuovo ? "Nuovo · Marketplace" : `Usato · ${a.stato || "Buono"}`}
                                 </span>
                                 {a.venduto && (
                                     <span data-testid="annuncio-venduto-badge" className="ml-2 inline-flex items-center gap-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/40 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
@@ -148,7 +149,10 @@ export default function AnnuncioDettaglio() {
                                         <span className="flex items-center gap-1.5"><MapPin className="h-4 w-4 text-brand" /> {comuneRitiro}</span>
                                     )}
                                     {a.categoria && (
-                                        <span className="flex items-center gap-1.5"><Tag className="h-4 w-4 text-brand" /> {a.categoria}</span>
+                                        <span className="flex items-center gap-1.5">
+                                            <Tag className="h-4 w-4 text-brand" />
+                                            {a.categoria}{a.sottocategoria ? ` / ${a.sottocategoria}` : ""}
+                                        </span>
                                     )}
                                     {a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0 && (
                                         <span className="flex items-center gap-1.5 text-amber-300 font-medium">

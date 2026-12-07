@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Truck, Recycle, MapPin, Phone, ArrowRight, Star, MessageCircle, Heart, ShieldAlert, Building2, Mail } from "lucide-react";
+import { Truck, Recycle, Package, MapPin, Phone, ArrowRight, Star, MessageCircle, Heart, ShieldAlert, Building2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VerifiedBadge } from "@/components/AziendaUi";
 import { BlurImage } from "@/components/BlurImage";
@@ -32,7 +32,7 @@ export function prezzoLabel(a) {
     if (!a || a.prezzo === undefined || a.prezzo === null) return "Trattativa privata";
     const n = Number(a.prezzo);
     const nStr = isNaN(n) ? "0" : n.toLocaleString("it-IT", { maximumFractionDigits: 2 });
-    const isVendita = a.tipo === "vendita" || a.tipo === "usato" || a.tipo === "marketplace";
+    const isVendita = ["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
     const unita = a.unita_misura || a.unita;
 
     if (isVendita || unita === "fisso" || (!unita && isVendita)) {
@@ -55,7 +55,8 @@ export function waLink(phone, text) {
 
 export function AnnuncioCard({ a, index = 0, fav = null }) {
     if (!a) return null;
-    const isNoleggio = a.tipo !== "vendita" && a.tipo !== "usato" && a.tipo !== "marketplace";
+    const isNoleggio = !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
+    const isNuovo = !isNoleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
     const telefono = a.contatto_telefono || a.azienda_telefono || a.telefono;
     const emailVenditore = a.azienda_email || a.email || "";
     const comuneRitiro = a.comune || a.zona;
@@ -81,14 +82,18 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-navy via-navy/20 to-transparent" aria-hidden="true" />
                 
-                {/* Badge tipologia / categoria principale */}
+                {/* Badge tipologia / condizione */}
                 <span
                     className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-md ${
-                        isNoleggio ? "bg-brand text-white" : "bg-emerald-500 text-navy"
+                        isNoleggio ? "bg-brand text-white" : isNuovo ? "bg-sky-400 text-navy" : "bg-emerald-500 text-navy"
                     }`}
                 >
-                    {isNoleggio ? <Truck className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
-                    {a.categoria || (isNoleggio ? "Noleggio" : a.tipo === "marketplace" ? "Prodotto" : `Usato · ${a.stato || "Buono"}`)}
+                    {isNoleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
+                    {isNoleggio
+                        ? a.categoria || "Noleggio"
+                        : isNuovo
+                          ? `Nuovo${a.categoria ? ` · ${a.categoria}` : ""}`
+                          : `Usato${a.categoria ? ` · ${a.categoria}` : ""}`}
                 </span>
 
                 {fav?.active && (

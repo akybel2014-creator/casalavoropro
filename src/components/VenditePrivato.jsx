@@ -25,23 +25,26 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     const [staged, setStaged] = useState([]);   // foto in coda (prima della pubblicazione)
     const [urlInput, setUrlInput] = useState("");
     const [currentId, setCurrentId] = useState(null);
+    const [customSubMode, setCustomSubMode] = useState(false);
 
     useEffect(() => {
         if (open) {
             if (record) {
+                const subList = Array.isArray(meta?.sottocategorie?.[record.categoria]) ? meta.sottocategorie[record.categoria] : [];
                 setF({
                     titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: record.categoria || "",
                     sottocategoria: record.sottocategoria || "", zona: record.zona || "", prezzo: record.prezzo ?? "",
                     stato: record.stato || "Buono", telefono: record.azienda_telefono || "",
                 });
+                setCustomSubMode(Boolean(record.sottocategoria) && !subList.includes(record.sottocategoria));
                 setFoto(Array.isArray(record.foto) ? record.foto : []);
                 setCurrentId(record.id);
             } else {
-                setF(EMPTY); setFoto([]); setCurrentId(null);
+                setF(EMPTY); setFoto([]); setCurrentId(null); setCustomSubMode(false);
             }
             setStaged([]); setUrlInput("");
         }
-    }, [open, record]);
+    }, [open, record, meta]);
 
     const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
     const sottocats = Array.isArray(meta?.sottocategorie?.[f.categoria]) ? meta.sottocategorie[f.categoria] : [];
@@ -185,7 +188,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Categoria</Label>
-                            <Select value={f.categoria} onValueChange={(v) => { set("categoria", v); set("sottocategoria", ""); }}>
+                            <Select value={f.categoria} onValueChange={(v) => { setCustomSubMode(false); set("categoria", v); set("sottocategoria", ""); }}>
                                 <SelectTrigger data-testid="vendi-categoria" className={inputCls}><SelectValue placeholder="Scegli" /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {(Array.isArray(meta?.categorie) ? meta.categorie : []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
@@ -194,12 +197,33 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         </div>
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Sottocategoria</Label>
-                            <Select value={f.sottocategoria} onValueChange={(v) => set("sottocategoria", v)} disabled={!sottocats.length}>
+                            <Select
+                                value={customSubMode ? "__custom__" : sottocats.includes(f.sottocategoria) ? f.sottocategoria : undefined}
+                                onValueChange={(v) => {
+                                    if (v === "__custom__") {
+                                        setCustomSubMode(true);
+                                        set("sottocategoria", "");
+                                    } else {
+                                        setCustomSubMode(false);
+                                        set("sottocategoria", v);
+                                    }
+                                }}
+                                disabled={!f.categoria}
+                            >
                                 <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="(facoltativa)" /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                                    <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
                                 </SelectContent>
                             </Select>
+                            {customSubMode && (
+                                <Input
+                                    value={f.sottocategoria}
+                                    onChange={(e) => set("sottocategoria", e.target.value)}
+                                    placeholder="Inserisci sottocategoria"
+                                    className={`${inputCls} mt-2`}
+                                />
+                            )}
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

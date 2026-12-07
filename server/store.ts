@@ -3,26 +3,16 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
 import { serverEnv } from "./env.ts";
+import { CATEGORIE_ANNUNCI_CORE, TIPI_ANNUNCI_CORE } from "./neon-core.ts";
 
 export const JWT_SECRET = serverEnv.jwtSecret;
 export const PRO_UPSELL =
   "Funzione riservata alle aziende con profilo attivo.";
 export const PRO_ACTIVE_STATES = ["active"] as const;
 
-export const CATEGORIE_ANNUNCI: Record<string, string[]> = {
-  "Movimento terra": ["Escavatori", "Miniescavatori", "Pale e terne", "Rulli compattatori", "Dumper"],
-  "Edilizia e betoniere": ["Betoniere", "Impastatrici", "Vibratori per calcestruzzo", "Montacarichi", "Puntelli e casseforme"],
-  "Ponteggi e facciate": ["Ponteggi", "Trabattelli", "Piattaforme di facciata", "Reti e teli"],
-  "Lavori in quota": ["Piattaforme aeree", "Sollevatori telescopici", "Scale e ponti su ruote"],
-  Elettroutensili: ["Trapani e avvitatori", "Smerigliatrici", "Seghe circolari", "Martelli demolitori", "Generatori"],
-  Giardinaggio: ["Tagliaerba", "Decespugliatori", "Motoseghe", "Biotrituratori", "Soffiatori"],
-  "Idraulica e riscaldamento": ["Pompe", "Disgorgatrici", "Saldatrici per tubi", "Riscaldatori"],
-  "Trasporto e sollevamento": ["Transpallet", "Carrelli elevatori", "Gru", "Argani", "Rimorchi"],
-  "Pulizia industriale": ["Idropulitrici", "Aspiratori industriali", "Lavasciuga pavimenti", "Generatori di vapore"],
-  Altro: ["Altro"],
-};
+export const CATEGORIE_ANNUNCI: Record<string, string[]> = CATEGORIE_ANNUNCI_CORE;
 
-export const TIPI_ANNUNCI = ["noleggio", "usato"] as const;
+export const TIPI_ANNUNCI = TIPI_ANNUNCI_CORE;
 export const UNITA_ANNUNCI = ["giorno", "settimana", "mese", "fisso"] as const;
 export const STATI_USATO = ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"] as const;
 export const TIPI_CONTRATTO = ["Full-time", "Part-time", "Stagionale", "Apprendistato", "A chiamata", "Tirocinio"] as const;
@@ -209,7 +199,7 @@ export interface NotificaDoc {
 
 export interface AnnuncioDoc {
   id: string;
-  tipo: "noleggio" | "usato";
+  tipo: "noleggio" | "usato" | "nuovo" | "marketplace";
   titolo: string;
   descrizione: string;
   categoria: string;
@@ -218,6 +208,7 @@ export interface AnnuncioDoc {
   prezzo: number;
   unita: string;
   stato?: string | null;
+  condizione?: "nuovo" | "usato" | null;
   attivo: boolean;
   venduto?: boolean;
   azienda_id: string;

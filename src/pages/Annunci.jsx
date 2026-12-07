@@ -33,20 +33,23 @@ const COPY = {
     usato: {
         eyebrow: "Marketplace",
         icon: Recycle,
-        title: "Attrezzatura professionale di seconda mano",
-        text: "Utensili e macchinari venduti da imprese verificate: disponibilità in tempo reale, stato dichiarato e ritiro rapido.",
+        title: "Prodotti nuovi e attrezzatura usata",
+        text: "Catalogo aggiornato su PostgreSQL: materiali nuovi, utensili e attrezzature professionali venduti da imprese e professionisti verificati.",
         empty: "Nessun articolo del marketplace con questi filtri.",
     },
 };
 
 export const PRESET_CATEGORIES = [
     "Tutti",
-    "Demolizione & Carotaggio",
-    "Termoidraulica & Clima",
-    "Elettroutensili & Scanalatura",
-    "Lavori in Quota & Ponteggi",
-    "Diagnostica & Strumenti di Misura",
-    "Movimentazione & Generatori",
+    "Edilizia e Cantiere",
+    "Colori e Vernici",
+    "Idraulica e Termoidraulica",
+    "Elettricità e Illuminazione",
+    "Serramenti e Infissi",
+    "Ferramenta e Fissaggi",
+    "Giardinaggio e Esterni",
+    "Mezzi e Attrezzature",
+    "Altro",
 ];
 
 const inputWrap = "flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-navy/80 border border-white/10";
@@ -86,6 +89,8 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [q, setQ] = useState(params.get("q") || "");
     const [comune, setComune] = useState(params.get("comune") || params.get("zona") || "");
     const [categoria, setCategoria] = useState(params.get("categoria") || "Tutti");
+    const [sottocategoria, setSottocategoria] = useState(params.get("sottocategoria") || "Tutti");
+    const [condizione, setCondizione] = useState(params.get("condizione") || "tutti");
     const [min, setMin] = useState(params.get("min") || "");
     const [max, setMax] = useState(params.get("max") || "");
     const [debouncedFilters, setDebouncedFilters] = useState({
@@ -94,6 +99,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         min: params.get("min") || "",
         max: params.get("max") || "",
     });
+    const [metaInfo, setMetaInfo] = useState({ categorie: [], sottocategorie: {} });
 
     const [items, setItems] = useState([]);
     const [page, setPage] = useState(0);
@@ -103,6 +109,19 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [savedIds, setSavedIds] = useState(new Set());
+
+    useEffect(() => {
+        api.get("/annunci/meta")
+            .then(({ data }) => {
+                if (data && typeof data === "object") {
+                    setMetaInfo({
+                        categorie: Array.isArray(data.categorie) ? data.categorie : [],
+                        sottocategorie: data.sottocategorie && typeof data.sottocategorie === "object" ? data.sottocategorie : {},
+                    });
+                }
+            })
+            .catch(() => {});
+    }, []);
 
 
 
@@ -161,9 +180,13 @@ export default function Annunci({ tipo = "noleggio" }) {
             query.set("limit", String(PAGE_SIZE));
             query.set("offset", String(targetPage * PAGE_SIZE));
             query.set("paginated", "1");
+            if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) {
+                query.set("condizione", condizione);
+            }
             if (debouncedFilters.q.trim()) query.set("q", debouncedFilters.q.trim());
             if (debouncedFilters.comune.trim()) query.set("zona", debouncedFilters.comune.trim());
             if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
+            if (sottocategoria && sottocategoria !== "Tutti") query.set("sottocategoria", sottocategoria);
             if (debouncedFilters.min) query.set("prezzo_min", debouncedFilters.min);
             if (debouncedFilters.max) query.set("prezzo_max", debouncedFilters.max);
 
@@ -189,7 +212,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             setLoading(false);
             setLoadingMore(false);
         }
-    }, [tipo, categoria, debouncedFilters]);
+    }, [tipo, condizione, categoria, sottocategoria, debouncedFilters]);
 
     useEffect(() => {
         setPage(0);
@@ -205,6 +228,8 @@ export default function Annunci({ tipo = "noleggio" }) {
         setQ(nextQ);
         setComune(nextComune);
         setCategoria(params.get("categoria") || "Tutti");
+        setSottocategoria(params.get("sottocategoria") || "Tutti");
+        setCondizione(params.get("condizione") || "tutti");
         setMin(nextMin);
         setMax(nextMax);
         setDebouncedFilters({ q: nextQ, comune: nextComune, min: nextMin, max: nextMax });
@@ -231,19 +256,46 @@ export default function Annunci({ tipo = "noleggio" }) {
         return list;
     }, [items]);
 
+    const availableSubcategories = useMemo(() => {
+        const set = new Set();
+        if (categoria && categoria !== "Tutti" && Array.isArray(metaInfo.sottocategorie?.[categoria])) {
+            metaInfo.sottocategorie[categoria].forEach((s) => {
+                if (s) set.add(s);
+            });
+        }
+        const listaSicura = Array.isArray(items) ? items : [];
+        listaSicura.forEach((item) => {
+            if (item?.sottocategoria && typeof item.sottocategoria === "string") {
+                const sTrim = item.sottocategoria.trim();
+                if (sTrim && (categoria === "Tutti" || String(item.categoria || "").toLowerCase().includes(categoria.toLowerCase()))) {
+                    set.add(sTrim);
+                }
+            }
+        });
+        return ["Tutti", ...Array.from(set)];
+    }, [metaInfo, items, categoria]);
+
     // Filtraggio dinamico degli elementi
     const filteredItems = useMemo(() => {
         const listaSicura = Array.isArray(items) ? items : [];
         return listaSicura.filter((item) => {
             if (!item) return false;
 
-            // Filtro per tipologia: se l'annuncio specifica un tipo ('noleggio' o 'vendita'/'usato')
             if (item.tipo) {
                 const tLower = String(item.tipo).toLowerCase();
-                if (tipo === "noleggio" && (tLower === "vendita" || tLower === "usato")) {
+                if (tipo === "noleggio" && ["vendita", "usato", "marketplace", "nuovo"].includes(tLower)) {
                     return false;
                 }
                 if (tipo === "usato" && tLower === "noleggio") {
+                    return false;
+                }
+            }
+
+            if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) {
+                const itemCond =
+                    item.condizione ||
+                    (item.tipo === "nuovo" || item.stato === "Nuovo" ? "nuovo" : "usato");
+                if (String(itemCond).toLowerCase() !== condizione) {
                     return false;
                 }
             }
@@ -257,6 +309,12 @@ export default function Annunci({ tipo = "noleggio" }) {
                 }
             }
 
+            if (sottocategoria && sottocategoria !== "Tutti") {
+                if (String(item.sottocategoria || "").toLowerCase() !== sottocategoria.toLowerCase()) {
+                    return false;
+                }
+            }
+
             // Filtro comune / zona di ritiro
             if (comune) {
                 const searchComune = comune.toLowerCase();
@@ -266,15 +324,16 @@ export default function Annunci({ tipo = "noleggio" }) {
                 }
             }
 
-            // Filtro testuale di ricerca (titolo, descrizione, comune, categoria)
+            // Filtro testuale di ricerca (titolo, descrizione, comune, categoria, sottocategoria)
             if (q) {
                 const queryText = q.toLowerCase();
                 const matchTitle = String(item.titolo || "").toLowerCase().includes(queryText);
                 const matchDesc = String(item.descrizione || "").toLowerCase().includes(queryText);
                 const matchCat = String(item.categoria || "").toLowerCase().includes(queryText);
+                const matchSub = String(item.sottocategoria || "").toLowerCase().includes(queryText);
                 const matchCom = String(item.comune || item.zona || "").toLowerCase().includes(queryText);
                 const matchSeller = String(item.azienda_nome || "").toLowerCase().includes(queryText);
-                if (!matchTitle && !matchDesc && !matchCat && !matchCom && !matchSeller) {
+                if (!matchTitle && !matchDesc && !matchCat && !matchSub && !matchCom && !matchSeller) {
                     return false;
                 }
             }
@@ -297,7 +356,7 @@ export default function Annunci({ tipo = "noleggio" }) {
 
             return true;
         });
-    }, [items, tipo, categoria, comune, q, min, max]);
+    }, [items, tipo, condizione, categoria, sottocategoria, comune, q, min, max]);
 
     const applyFilters = (e) => {
         e?.preventDefault();
@@ -307,6 +366,8 @@ export default function Annunci({ tipo = "noleggio" }) {
         if (q) query.set("q", q);
         if (comune) query.set("comune", comune);
         if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
+        if (sottocategoria && sottocategoria !== "Tutti") query.set("sottocategoria", sottocategoria);
+        if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) query.set("condizione", condizione);
         if (min) query.set("min", min);
         if (max) query.set("max", max);
         setParams(query);
@@ -314,8 +375,10 @@ export default function Annunci({ tipo = "noleggio" }) {
 
     const handleSelectCategory = (cat) => {
         setCategoria(cat);
+        setSottocategoria("Tutti");
         setPage(0);
         const query = new URLSearchParams(params);
+        query.delete("sottocategoria");
         if (cat === "Tutti" || !cat) {
             query.delete("categoria");
         } else {
@@ -324,10 +387,36 @@ export default function Annunci({ tipo = "noleggio" }) {
         setParams(query);
     };
 
+    const handleSelectSubcategory = (sub) => {
+        setSottocategoria(sub);
+        setPage(0);
+        const query = new URLSearchParams(params);
+        if (sub === "Tutti" || !sub) {
+            query.delete("sottocategoria");
+        } else {
+            query.set("sottocategoria", sub);
+        }
+        setParams(query);
+    };
+
+    const handleSelectCondizione = (nextCond) => {
+        setCondizione(nextCond);
+        setPage(0);
+        const query = new URLSearchParams(params);
+        if (nextCond === "nuovo" || nextCond === "usato") {
+            query.set("condizione", nextCond);
+        } else {
+            query.delete("condizione");
+        }
+        setParams(query);
+    };
+
     const resetFilters = () => {
         setQ("");
         setComune("");
         setCategoria("Tutti");
+        setSottocategoria("Tutti");
+        setCondizione("tutti");
         setMin("");
         setMax("");
         setDebouncedFilters({ q: "", comune: "", min: "", max: "" });
@@ -341,9 +430,11 @@ export default function Annunci({ tipo = "noleggio" }) {
         fetchItems(nextPage, true);
     };
 
-
-
-    const hasFilters = [...params.keys()].length > 0 || (categoria && categoria !== "Tutti");
+    const hasFilters =
+        [...params.keys()].length > 0 ||
+        (categoria && categoria !== "Tutti") ||
+        (sottocategoria && sottocategoria !== "Tutti") ||
+        (tipo !== "noleggio" && condizione !== "tutti");
 
     return (
         <div className="bg-navy min-h-screen" data-testid={`annunci-page-${tipo}`}>
@@ -390,30 +481,57 @@ export default function Annunci({ tipo = "noleggio" }) {
                         })}
                     </div>
 
+                    {tipo !== "noleggio" && (
+                        <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
+                            <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
+                                Condizione:
+                            </span>
+                            {[
+                                { v: "tutti", l: "Tutti (Nuovo e Usato)" },
+                                { v: "nuovo", l: "Solo Nuovo" },
+                                { v: "usato", l: "Solo Usato" },
+                            ].map((opt) => (
+                                <button
+                                    key={opt.v}
+                                    type="button"
+                                    onClick={() => handleSelectCondizione(opt.v)}
+                                    data-testid={`condizione-filter-${opt.v}`}
+                                    className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border ${
+                                        condizione === opt.v
+                                            ? "bg-sky-400 text-navy border-sky-400 shadow-md shadow-sky-400/20"
+                                            : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
+                                    }`}
+                                >
+                                    {opt.l}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
                     {/* Form di ricerca avanzata */}
                     <form
                         onSubmit={applyFilters}
                         data-testid="annunci-filters"
                         className="mt-4 grid grid-cols-1 md:grid-cols-12 gap-2"
                     >
-                        <label className={`${inputWrap} md:col-span-4`}>
+                        <label className={`${inputWrap} md:col-span-3`}>
                             <Search className="h-4 w-4 text-brand shrink-0" />
                             <Input
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
                                 data-testid="annunci-q-input"
-                                placeholder="Cerca per attrezzo, modello o marca"
+                                placeholder="Cerca prodotto, modello o marca"
                                 className={inputCls}
                             />
                         </label>
 
-                        <label className={`${inputWrap} md:col-span-3`}>
+                        <label className={`${inputWrap} md:col-span-2`}>
                             <MapPin className="h-4 w-4 text-brand shrink-0" />
                             <Input
                                 value={comune}
                                 onChange={(e) => setComune(e.target.value)}
                                 data-testid="annunci-zona-input"
-                                placeholder="Comune di ritiro"
+                                placeholder="Comune / zona"
                                 className={inputCls}
                             />
                         </label>
@@ -433,6 +551,27 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     {availableCategories.map((x) => (
                                         <SelectItem key={x} value={x}>
                                             {x}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="md:col-span-2">
+                            <Select
+                                value={sottocategoria || "Tutti"}
+                                onValueChange={(v) => handleSelectSubcategory(v)}
+                            >
+                                <SelectTrigger
+                                    data-testid="annunci-sottocategoria-select"
+                                    className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                >
+                                    <SelectValue placeholder="Sottocategoria" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    {availableSubcategories.map((s) => (
+                                        <SelectItem key={s} value={s}>
+                                            {s === "Tutti" ? "Tutte le sottocategorie" : s}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -506,7 +645,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 data-testid="annunci-switch-link"
                                 className="ml-auto inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:text-white transition-colors"
                             >
-                                {tipo === "noleggio" ? "Vai al Marketplace Usato" : "Vai al Noleggio Attrezzi"}
+                                {tipo === "noleggio" ? "Vai al Marketplace" : "Vai al Noleggio Attrezzi"}
                                 <ArrowRight className="h-4 w-4" />
                             </Link>
                         </div>

@@ -80,18 +80,96 @@ export const TIPI_CONTRATTO_CORE = [
 ] as const;
 
 export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
-  "Movimento terra": ["Escavatori", "Miniescavatori", "Pale e terne", "Rulli compattatori", "Dumper"],
-  "Edilizia e betoniere": ["Betoniere", "Impastatrici", "Vibratori per calcestruzzo", "Montacarichi", "Puntelli e casseforme"],
-  "Ponteggi e facciate": ["Ponteggi", "Trabattelli", "Piattaforme di facciata", "Reti e teli"],
-  "Lavori in quota": ["Piattaforme aeree", "Sollevatori telescopici", "Scale e ponti su ruote"],
-  Elettroutensili: ["Trapani e avvitatori", "Smerigliatrici", "Seghe circolari", "Martelli demolitori", "Generatori"],
-  Giardinaggio: ["Tagliaerba", "Decespugliatori", "Motoseghe", "Biotrituratori", "Soffiatori"],
-  "Idraulica e riscaldamento": ["Pompe", "Disgorgatrici", "Saldatrici per tubi", "Riscaldatori"],
-  "Trasporto e sollevamento": ["Transpallet", "Carrelli elevatori", "Gru", "Argani", "Rimorchi"],
-  "Pulizia industriale": ["Idropulitrici", "Aspiratori industriali", "Lavasciuga pavimenti", "Generatori di vapore"],
+  "Edilizia e Cantiere": [
+    "Utensili manuali",
+    "Elettroutensili",
+    "Ponteggi e Scale",
+    "Sicurezza e DPI",
+    "Materiali edili",
+    "Betoniere e Impastatrici",
+  ],
+  "Colori e Vernici": [
+    "Idropitture",
+    "Smalti e Lacche",
+    "Fondi e Primer",
+    "Stucchi e Rasanti",
+    "Pennelli e Rulli",
+    "Nastri e Coperture",
+  ],
+  "Idraulica e Termoidraulica": [
+    "Tubi e Raccordi",
+    "Rubinetteria e Sanitari",
+    "Caldaie e Scaldabagni",
+    "Climatizzazione e Pompe di Calore",
+    "Pompe e Disgorgatrici",
+  ],
+  "Elettricità e Illuminazione": [
+    "Cavi e Canalizzazioni",
+    "Quadri e Interruttori",
+    "Illuminazione LED",
+    "Domotica e Sicurezza",
+    "Strumenti di misura",
+  ],
+  "Serramenti e Infissi": [
+    "Finestre e Portefinestre",
+    "Porte interne e Blindate",
+    "Tapparelle e Persiane",
+    "Zanzariere e Tende",
+    "Accessori e Maniglie",
+  ],
+  "Ferramenta e Fissaggi": [
+    "Viteria e Bulloneria",
+    "Tasselli e Ancoraggi",
+    "Serrature e Cerniere",
+    "Colle e Sigillanti",
+    "Dischi e Punte",
+  ],
+  "Giardinaggio e Esterni": [
+    "Tagliaerba e Decespugliatori",
+    "Potatura e Motoseghe",
+    "Irrigazione",
+    "Arredo e Recinzioni",
+    "Terricci e Concimi",
+  ],
+  "Mezzi e Attrezzature": [
+    "Escavatori e Miniescavatori",
+    "Piattaforme aeree",
+    "Carrelli elevatori e Transpallet",
+    "Generatori e Compressori",
+    "Idropulitrici e Pulizia industriale",
+  ],
   Altro: ["Altro"],
 };
 
+export const LEGACY_CATEGORIE_ANNUNCI_KEYS: readonly string[] = [
+  "Movimento terra",
+  "Edilizia e betoniere",
+  "Ponteggi e facciate",
+  "Lavori in quota",
+  "Elettroutensili",
+  "Giardinaggio",
+  "Idraulica e riscaldamento",
+  "Trasporto e sollevamento",
+  "Pulizia industriale",
+] as const;
+
+export function isValidAnnuncioCategory(cat: unknown): boolean {
+  const s = String(cat || "").trim();
+  if (!s) return false;
+  return Boolean(CATEGORIE_ANNUNCI_CORE[s]) || LEGACY_CATEGORIE_ANNUNCI_KEYS.includes(s);
+}
+
+export function normalizeProductCondizione(raw: unknown, fallback: "nuovo" | "usato" = "nuovo"): "nuovo" | "usato" {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return fallback;
+  if (s === "nuovo" || s === "new" || s.includes("nuov")) return "nuovo";
+  if (s === "usato" || s === "used" || ["ottimo", "buono", "revisionato", "da sistemare"].includes(s) || s.includes("usat")) {
+    return "usato";
+  }
+  return fallback;
+}
+
+export const TIPI_ANNUNCI_CORE = ["noleggio", "usato", "nuovo", "marketplace"] as const;
 export const UNITA_ANNUNCI_CORE = ["giorno", "settimana", "mese", "fisso"] as const;
 export const STATI_USATO_CORE = ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"] as const;
 
@@ -257,6 +335,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita TEXT NOT NULL DEFAULT 'giorno'`,
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno'`,
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS stato TEXT`,
+  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS condizione TEXT`,
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2)`,
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS disponibile BOOLEAN NOT NULL DEFAULT TRUE`,
   `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE`,
@@ -391,6 +470,9 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     artigiano_id INTEGER REFERENCES artigiani(id) ON DELETE CASCADE,
     titolo TEXT NOT NULL,
     categoria TEXT DEFAULT 'Colori e Vernici',
+    sottocategoria TEXT,
+    condizione TEXT NOT NULL DEFAULT 'nuovo',
+    stato_prodotto TEXT NOT NULL DEFAULT 'nuovo',
     descrizione TEXT,
     prezzo NUMERIC(10,2),
     disponibilita BOOLEAN DEFAULT TRUE,
@@ -400,12 +482,16 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS artigiano_id INTEGER`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici'`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS sottocategoria TEXT`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS condizione TEXT DEFAULT 'nuovo'`,
+  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS stato_prodotto TEXT DEFAULT 'nuovo'`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS descrizione TEXT`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS prezzo NUMERIC(10,2)`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS disponibilita BOOLEAN DEFAULT TRUE`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS immagine_url TEXT`,
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_artigiano ON prodotti_marketplace (artigiano_id, creato_il DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_cat_sub ON prodotti_marketplace (categoria, sottocategoria, condizione)`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
   `DO $$
    DECLARE r RECORD;
@@ -588,6 +674,13 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     unita: r.unita || r.unita_misura || "giorno",
     unita_misura: r.unita_misura || r.unita || "giorno",
     stato: r.stato || null,
+    condizione:
+      r.condizione ||
+      (String(r.tipo || "").toLowerCase() === "nuovo" || String(r.stato || "").toLowerCase() === "nuovo"
+        ? "nuovo"
+        : String(r.tipo || "").toLowerCase() === "noleggio"
+          ? null
+          : "usato"),
     cauzione: r.cauzione !== null && r.cauzione !== undefined ? Number(r.cauzione) : null,
     disponibile: r.disponibile !== false,
     attivo: r.attivo !== false,
@@ -615,21 +708,42 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
 export type NormalizedMarketplaceProduct = {
   titolo: string;
   categoria: string;
+  sottocategoria: string | null;
+  condizione: "nuovo" | "usato";
+  stato_prodotto: "nuovo" | "usato";
   descrizione: string | null;
   prezzo: number | null;
   disponibilita: boolean;
   immagine_url: string | null;
 };
 
-export function normalizeMarketplaceProductInput(raw: any): NormalizedMarketplaceProduct | null {
+export function normalizeMarketplaceProductInput(
+  raw: any,
+  defaults: {
+    categoria?: string;
+    sottocategoria?: string | null;
+    condizione?: "nuovo" | "usato";
+  } = {}
+): NormalizedMarketplaceProduct | null {
   if (!raw || typeof raw !== "object") return null;
   const titolo = String(
-    raw.titolo ?? raw.nome ?? raw.name ?? raw.title ?? raw.prodotto ?? ""
+    raw.titolo ?? raw.nome ?? raw.name ?? raw.title ?? raw.prodotto ?? raw.articolo ?? ""
   ).trim();
   if (!titolo) return null;
 
+  const fallbackCat = String(defaults.categoria || "").trim() || "Colori e Vernici";
   const categoria =
-    String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || "Colori e Vernici";
+    String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || fallbackCat;
+  const fallbackSub = String(defaults.sottocategoria || "").trim() || null;
+  const sottocategoria =
+    String(raw.sottocategoria ?? raw.subcategory ?? raw.sotto_categoria ?? "").trim() || fallbackSub;
+
+  const fallbackCond = defaults.condizione === "usato" ? "usato" : "nuovo";
+  const condizione = normalizeProductCondizione(
+    raw.condizione ?? raw.stato_prodotto ?? raw.stato ?? raw.condition ?? raw.modalita,
+    fallbackCond
+  );
+
   const descrizioneRaw = String(
     raw.descrizione ?? raw.description ?? raw.note ?? raw.dettagli ?? ""
   ).trim();
@@ -677,6 +791,9 @@ export function normalizeMarketplaceProductInput(raw: any): NormalizedMarketplac
   return {
     titolo,
     categoria,
+    sottocategoria,
+    condizione,
+    stato_prodotto: condizione,
     descrizione,
     prezzo,
     disponibilita,
@@ -689,23 +806,26 @@ export function mapProdottoMarketplaceRow(r: any) {
   const rawId = String(r.id ?? "").trim();
   const id = rawId.startsWith("pm-") ? rawId : `pm-${rawId}`;
   const img = r.immagine_url ? String(r.immagine_url).trim() : null;
+  const condizione = normalizeProductCondizione(r.condizione ?? r.stato_prodotto ?? r.stato, "nuovo");
   return {
     id,
     source_table: "prodotti_marketplace",
-    tipo: "marketplace",
+    tipo: condizione === "usato" ? "usato" : "nuovo",
     titolo: String(r.titolo || ""),
     descrizione: r.descrizione || "",
     categoria: String(r.categoria || "Colori e Vernici"),
-    sottocategoria: null,
+    sottocategoria: r.sottocategoria ? String(r.sottocategoria).trim() : null,
     comune: r.comune || r.citta || r.zona || "",
     zona: r.zona || r.citta || r.comune || "",
     prezzo: r.prezzo !== null && r.prezzo !== undefined ? Number(r.prezzo) : null,
     unita: "fisso",
     unita_misura: "fisso",
-    stato: "Nuovo",
+    stato: condizione === "usato" ? "Buono" : "Nuovo",
+    condizione,
+    stato_prodotto: condizione,
     cauzione: null,
     disponibile: r.disponibilita !== false,
-    attivo: true,
+    attivo: r.disponibilita !== false,
     venduto: false,
     azienda_id: r.azienda_id ? String(r.azienda_id) : "",
     azienda_nome: String(r.azienda_nome || r.nome_ditta || ""),
@@ -878,6 +998,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "artigiano_id",
     "titolo",
     "categoria",
+    "sottocategoria",
+    "condizione",
+    "stato_prodotto",
     "descrizione",
     "prezzo",
     "disponibilita",

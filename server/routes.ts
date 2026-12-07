@@ -51,6 +51,7 @@ import {
   isIntegerColumn,
   isJsonColumn,
   isNeonConfigured,
+  isValidAnnuncioCategory,
   mapAziendaRow,
   mapCompanyReviewRow,
   mapMercatinoRow,
@@ -62,6 +63,7 @@ import {
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNullableId,
+  normalizeProductCondizione,
   normalizeReviewCreatedAt,
   normalizeTextArray,
   parseImportPayload,
@@ -2228,7 +2230,7 @@ apiRouter.delete("/preferiti-annunci/:annuncio_id", requireRoles("azienda"), asy
   res.json({ ok: true, saved: false });
 });
 
-// ---------- ANNUNCI (NOLEGGIO & MERCATINO USATO) ----------
+// ---------- ANNUNCI (NOLEGGIO & MARKETPLACE) ----------
 
 apiRouter.get("/annunci/meta", (_req, res) => {
   res.json({
@@ -2236,17 +2238,54 @@ apiRouter.get("/annunci/meta", (_req, res) => {
     sottocategorie: CATEGORIE_ANNUNCI,
     unita: [...UNITA_ANNUNCI],
     stati_usato: [...STATI_USATO],
+    condizioni: ["nuovo", "usato"],
   });
 });
 
-apiRouter.get("/annunci/mine", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
-      const { rows } = await neonQuery(
-        `SELECT * FROM mercatino WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 100`,
+      const { rows: mercRows } = await neonQuery(
+        `SELECT * FROM mercatino WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 150`,
         [req.user!.id]
       );
-      res.json(rows.map((r) => mapMercatinoRow(r, false)));
+      const mercItems = mercRows.map((r) => mapMercatinoRow(r, false));
+
+      let pmItems: any[] = [];
+      if (req.user!.role === "azienda" || req.user!.role === "admin") {
+        const userEmail = String(req.user!.email || "").trim().toLowerCase();
+        const { rows: pmRows } = await neonQuery(
+          `SELECT
+             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+             pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
+             pm.immagine_url, pm.creato_il,
+             a.nome_ditta, a.email AS azienda_email, a.citta,
+             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+             COALESCE(az.rating, 0) AS rating,
+             COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, owner_id
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE LOWER(a.email) = $1
+              OR az.owner_id::text = $2
+           ORDER BY pm.creato_il DESC
+           LIMIT 300`,
+          [userEmail, req.user!.id]
+        );
+        pmItems = pmRows.map((r) => mapProdottoMarketplaceRow(r)).filter(Boolean);
+      }
+
+      const combined = [...mercItems, ...pmItems].sort((a, b) =>
+        String(b?.created_at || "").localeCompare(String(a?.created_at || ""))
+      );
+      res.json(combined);
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dei tuoi annunci.") });
@@ -2261,7 +2300,8 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato"), async (req: A
 });
 
 apiRouter.get("/annunci", async (req, res) => {
-  const tipo = String(req.query.tipo || "").trim();
+  const tipo = String(req.query.tipo || "").trim().toLowerCase();
+  const condizioneParam = String(req.query.condizione || "").trim().toLowerCase();
   const categoria = String(req.query.categoria || "").trim();
   const sottocategoria = String(req.query.sottocategoria || "").trim();
   const zona = String(req.query.zona || req.query.comune || "").trim();
@@ -2271,32 +2311,48 @@ apiRouter.get("/annunci", async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
   const offset = Math.max(0, Number(req.query.offset || 0));
   const paginated = req.query.paginated === "1" || req.query.paginated === "true";
+  const effectiveCondizione =
+    condizioneParam === "nuovo" || condizioneParam === "usato"
+      ? condizioneParam
+      : tipo === "nuovo"
+        ? "nuovo"
+        : "";
 
   if (isNeonConfigured()) {
     try {
-      const includeMarketplaceProducts = tipo !== "noleggio" && !sottocategoria;
+      const includeMarketplaceProducts = tipo !== "noleggio";
       const mercConditions: string[] = [
         `COALESCE(m.disponibile, true) = true`,
         `COALESCE(m.attivo, true) = true`,
         `COALESCE(m.venduto, false) = false`,
       ];
       if (tipo === "usato" || tipo === "vendita" || tipo === "marketplace") {
-        mercConditions.push(`m.tipo IN ('vendita', 'usato', 'marketplace')`);
+        mercConditions.push(`m.tipo IN ('vendita', 'usato', 'marketplace', 'nuovo')`);
+      } else if (tipo === "nuovo") {
+        mercConditions.push(
+          `(m.tipo = 'nuovo' OR LOWER(COALESCE(m.condizione, '')) = 'nuovo' OR (m.tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(m.stato, '')) = 'nuovo'))`
+        );
       } else if (tipo === "noleggio") {
         mercConditions.push(`(m.tipo = 'noleggio' OR m.tipo IS NULL OR m.tipo = '')`);
-      }
-      if (sottocategoria) {
-        mercConditions.push(`m.sottocategoria = $1`);
       }
 
       const outerConditions: string[] = [];
       const params: any[] = [];
       let pIdx = 1;
-      if (sottocategoria) {
-        params.push(sottocategoria);
-        pIdx++;
-      }
 
+      if (sottocategoria) {
+        outerConditions.push(`COALESCE(sottocategoria, '') ILIKE $${pIdx++}`);
+        params.push(sottocategoria);
+      }
+      if (effectiveCondizione === "nuovo") {
+        outerConditions.push(
+          `LOWER(COALESCE(NULLIF(BTRIM(condizione), ''), CASE WHEN LOWER(COALESCE(stato, '')) = 'nuovo' THEN 'nuovo' ELSE '' END)) = 'nuovo'`
+        );
+      } else if (effectiveCondizione === "usato") {
+        outerConditions.push(
+          `LOWER(COALESCE(NULLIF(BTRIM(condizione), ''), CASE WHEN LOWER(COALESCE(stato, '')) = 'nuovo' THEN 'nuovo' WHEN tipo IN ('vendita', 'usato', 'marketplace') THEN 'usato' ELSE '' END)) = 'usato'`
+        );
+      }
       if (categoria && categoria !== "Tutti") {
         outerConditions.push(`categoria ILIKE $${pIdx++}`);
         params.push(`%${categoria}%`);
@@ -2308,7 +2364,7 @@ apiRouter.get("/annunci", async (req, res) => {
       }
       if (q) {
         outerConditions.push(
-          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
+          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -2336,6 +2392,14 @@ apiRouter.get("/annunci", async (req, res) => {
           COALESCE(m.unita, 'giorno')::text AS unita,
           COALESCE(m.unita_misura, 'giorno')::text AS unita_misura,
           m.stato::text AS stato,
+          COALESCE(
+            NULLIF(BTRIM(m.condizione), ''),
+            CASE
+              WHEN m.tipo = 'nuovo' OR LOWER(COALESCE(m.stato, '')) = 'nuovo' THEN 'nuovo'
+              WHEN m.tipo IN ('vendita', 'usato', 'marketplace') THEN 'usato'
+              ELSE NULL
+            END
+          )::text AS condizione,
           m.cauzione::numeric AS cauzione,
           m.immagine_url::text AS immagine_url,
           COALESCE(m.foto, '[]'::jsonb) AS foto,
@@ -2360,17 +2424,26 @@ apiRouter.get("/annunci", async (req, res) => {
         UNION ALL
         SELECT
           ('pm-' || pm.id::text) AS id,
-          'marketplace'::text AS tipo,
+          (CASE
+            WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
+              THEN 'usato'
+            ELSE 'nuovo'
+          END)::text AS tipo,
           pm.titolo::text AS titolo,
           COALESCE(pm.descrizione, '')::text AS descrizione,
           COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Colori e Vernici')::text AS categoria,
-          NULL::text AS sottocategoria,
+          NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
           COALESCE(a.citta, '')::text AS comune,
           COALESCE(a.citta, '')::text AS zona,
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
-          'Nuovo'::text AS stato,
+          (CASE
+            WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
+              THEN 'Buono'
+            ELSE 'Nuovo'
+          END)::text AS stato,
+          COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')::text AS condizione,
           NULL::numeric AS cauzione,
           pm.immagine_url::text AS immagine_url,
           '[]'::jsonb AS foto,
@@ -2432,18 +2505,25 @@ apiRouter.get("/annunci", async (req, res) => {
 
   const zonaLow = zona.toLowerCase();
   const qLow = q.toLowerCase();
+  const subLow = sottocategoria.toLowerCase();
   const filtered = db.annunci
     .filter((a) => {
       if (!a.attivo || a.venduto) return false;
-      if (tipo === "usato" && a.tipo === "noleggio") return false;
+      if ((tipo === "usato" || tipo === "marketplace" || tipo === "vendita") && a.tipo === "noleggio") return false;
+      if (tipo === "nuovo" && (a.tipo === "noleggio" || (a.condizione || (a.stato === "Nuovo" ? "nuovo" : "usato")) !== "nuovo")) {
+        return false;
+      }
       if (tipo === "noleggio" && a.tipo !== "noleggio") return false;
+      const itemCond = a.condizione || (a.tipo === "nuovo" || a.stato === "Nuovo" ? "nuovo" : a.tipo !== "noleggio" ? "usato" : "");
+      if (effectiveCondizione && itemCond !== effectiveCondizione) return false;
       if (categoria && categoria !== "Tutti" && !a.categoria.toLowerCase().includes(categoria.toLowerCase())) return false;
-      if (sottocategoria && a.sottocategoria !== sottocategoria) return false;
+      if (subLow && (a.sottocategoria || "").toLowerCase() !== subLow) return false;
       if (zonaLow && !a.zona.toLowerCase().includes(zonaLow)) return false;
       if (
         qLow &&
         !a.titolo.toLowerCase().includes(qLow) &&
         !a.descrizione.toLowerCase().includes(qLow) &&
+        !(a.sottocategoria || "").toLowerCase().includes(qLow) &&
         !(a.azienda_nome || "").toLowerCase().includes(qLow)
       ) {
         return false;
@@ -2537,39 +2617,57 @@ apiRouter.post("/annunci/ai-compila-foto", requireAuth, AI_PHOTO_UPLOAD, async (
 });
 
 apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, res) => {
-  const az = aziendaForUser(req.user!.id);
+  let az = aziendaForUser(req.user!.id);
+  if (!az && isNeonConfigured()) {
+    const azRes = await neonQuery(
+      `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
+      [req.user!.id]
+    ).catch(() => ({ rows: [] as any[] }));
+    if (azRes.rows[0]) {
+      az = mapAziendaRow(azRes.rows[0], false) as any;
+    }
+  }
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
   }
-  if (!aziendaProActive(az)) {
+  if (az.suspended) {
     res.status(403).json({ detail: "Profilo azienda sospeso o non attivo" });
     return;
   }
   const b = req.body || {};
-  const tipo = b.tipo as "noleggio" | "usato";
-  if (!(TIPI_ANNUNCI as readonly string[]).includes(tipo)) {
+  const rawTipo = String(b.tipo || "").trim().toLowerCase();
+  if (!(TIPI_ANNUNCI as readonly string[]).includes(rawTipo)) {
     res.status(400).json({ detail: "Tipo annuncio non valido" });
     return;
   }
-  if (!CATEGORIE_ANNUNCI[b.categoria]) {
+  const tipo = rawTipo as "noleggio" | "usato" | "nuovo" | "marketplace";
+  if (!isValidAnnuncioCategory(b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
-  const unita = tipo === "usato" ? "fisso" : b.unita || "giorno";
-  const stato = tipo === "usato" ? b.stato || "Buono" : null;
+  const isNoleggio = tipo === "noleggio";
+  const condizione: "nuovo" | "usato" | null = isNoleggio
+    ? null
+    : tipo === "nuovo"
+      ? "nuovo"
+      : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+  const unita = isNoleggio ? b.unita || "giorno" : "fisso";
+  const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
+  const sottocategoria = String(b.sottocategoria || "").trim() || null;
 
   const doc = {
     id: newId(),
     tipo,
     titolo: String(b.titolo || "").trim(),
     descrizione: String(b.descrizione || "").trim(),
-    categoria: String(b.categoria),
-    sottocategoria: b.sottocategoria || null,
+    categoria: String(b.categoria).trim(),
+    sottocategoria,
     zona: String(b.zona || "").trim(),
     prezzo: Number(b.prezzo),
     unita,
     stato,
+    condizione,
     attivo: b.attivo !== false,
     azienda_id: az.id,
     azienda_nome: az.nome,
@@ -2585,14 +2683,14 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
       await neonQuery(
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
-           prezzo, unita, unita_misura, stato, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            owner_id, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, $14, FALSE,
-           $15, $16, $17, $18, $19,
-           $20, $21::jsonb, $22::timestamptz
+           $9, $10, $11, $12, $13, $14, $15, FALSE,
+           $16, $17, $18, $19, $20,
+           $21, $22::jsonb, $23::timestamptz
          )`,
         [
           doc.id,
@@ -2607,6 +2705,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.unita,
           doc.unita,
           doc.stato,
+          doc.condizione,
           doc.attivo,
           doc.attivo,
           doc.azienda_id,
@@ -2630,23 +2729,207 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
   res.json(out);
 });
 
+apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req: AuthedRequest, res) => {
+  const b = req.body || {};
+  let rawRows: any[] = [];
+  if (Array.isArray(b.rows)) {
+    rawRows = b.rows;
+  } else if (Array.isArray(b.prodotti)) {
+    rawRows = b.prodotti;
+  } else if (typeof b.csv === "string" && b.csv.trim()) {
+    try {
+      rawRows = parseImportPayload(b.csv, "csv");
+    } catch (err: any) {
+      res.status(400).json({ detail: err?.message || "Formato CSV non valido." });
+      return;
+    }
+  }
+
+  if (rawRows.length === 0) {
+    res.status(400).json({ detail: "Il file CSV non contiene righe valide da importare." });
+    return;
+  }
+  if (rawRows.length > 1000) {
+    res.status(400).json({ detail: "Massimo 1000 prodotti per singola importazione CSV." });
+    return;
+  }
+
+  const defaultCondizione = normalizeProductCondizione(
+    b.default_condizione ?? b.default_modalita ?? b.condizione,
+    "nuovo"
+  );
+  const rawDefaultCat = String(b.default_categoria || "").trim();
+  if (rawDefaultCat && !isValidAnnuncioCategory(rawDefaultCat)) {
+    res.status(400).json({ detail: "Categoria predefinita non valida." });
+    return;
+  }
+  const defaultCategoria = rawDefaultCat || "Colori e Vernici";
+  const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
+
+  const normalizedItems: NormalizedMarketplaceProduct[] = [];
+  let skipped = 0;
+  for (const row of rawRows) {
+    const norm = normalizeMarketplaceProductInput(row, {
+      categoria: defaultCategoria,
+      sottocategoria: defaultSottocategoria,
+      condizione: defaultCondizione,
+    });
+    if (norm) {
+      normalizedItems.push(norm);
+    } else {
+      skipped++;
+    }
+  }
+
+  if (normalizedItems.length === 0) {
+    res.status(400).json({
+      detail: "Nessun prodotto valido trovato nel CSV (verifica che ogni riga abbia titolo e prezzo valido).",
+    });
+    return;
+  }
+
+  if (!isNeonConfigured()) {
+    const az = aziendaForUser(req.user!.id);
+    const createdAt = nowIso();
+    for (const item of normalizedItems) {
+      db.annunci.unshift({
+        id: `pm-${newId()}`,
+        tipo: item.condizione === "usato" ? "usato" : "nuovo",
+        titolo: item.titolo,
+        descrizione: item.descrizione,
+        categoria: item.categoria,
+        sottocategoria: item.sottocategoria,
+        zona: String(b.ditta_citta || az?.zone?.[0] || ""),
+        prezzo: item.prezzo ?? 0,
+        unita: "fisso",
+        stato: item.condizione === "usato" ? "Buono" : "Nuovo",
+        condizione: item.condizione,
+        attivo: item.disponibilita,
+        azienda_id: az?.id || String(b.azienda_id || ""),
+        azienda_nome: String(b.ditta_nome || az?.nome || req.user!.name || "Azienda"),
+        azienda_verified: az?.verified ?? true,
+        azienda_telefono: az?.telefono || "",
+        owner_id: req.user!.id,
+        foto: item.immagine_url ? [{ id: newId(), path: item.immagine_url, filename: "prodotto.jpg", created_at: createdAt }] : [],
+        immagine_url: item.immagine_url || undefined,
+        created_at: createdAt,
+      });
+    }
+    res.json({ ok: true, imported: normalizedItems.length, skipped });
+    return;
+  }
+
+  try {
+    await ensureNeonSchema();
+    const requestedAzId = String(b.azienda_id || "").trim();
+    let targetAz: any = null;
+    if (req.user!.role === "azienda") {
+      const azRes = await neonQuery(
+        `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
+        [req.user!.id]
+      );
+      targetAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+      if (!targetAz) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      if (targetAz.suspended) {
+        res.status(403).json({ detail: "Profilo azienda sospeso o non attivo." });
+        return;
+      }
+    } else if (requestedAzId) {
+      const azRes = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [requestedAzId]);
+      targetAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+    }
+
+    const dittaEmail = String(b.ditta_email || targetAz?.email || req.user!.email || "").trim().toLowerCase();
+    const dittaNome = String(b.ditta_nome || targetAz?.nome || req.user!.name || "Azienda CasaLavoroPRO").trim();
+    const dittaCitta = String(b.ditta_citta || (Array.isArray(targetAz?.zone) ? targetAz.zone[0] : "") || "Italia").trim();
+
+    const result = await withNeonTransaction(async (client) => {
+      let artigianoId = Number(b.artigiano_id || 0);
+      if (!Number.isInteger(artigianoId) || artigianoId <= 0) {
+        const artRes = await client.query(
+          `INSERT INTO artigiani (nome_ditta, email, categoria, citta, deve_cambiare_password)
+           VALUES ($1, $2, $3, $4, FALSE)
+           ON CONFLICT (email) DO UPDATE SET
+             nome_ditta = COALESCE(NULLIF(BTRIM(EXCLUDED.nome_ditta), ''), artigiani.nome_ditta),
+             citta = COALESCE(NULLIF(BTRIM(EXCLUDED.citta), ''), artigiani.citta)
+           RETURNING id`,
+          [dittaNome, dittaEmail, defaultCategoria, dittaCitta]
+        );
+        artigianoId = Number(artRes.rows[0].id);
+      }
+
+      let imported = 0;
+      const BATCH_SIZE = 200;
+      for (let i = 0; i < normalizedItems.length; i += BATCH_SIZE) {
+        const batch = normalizedItems.slice(i, i + BATCH_SIZE);
+        const placeholders: string[] = [];
+        const batchParams: any[] = [];
+        let idx = 1;
+        for (const prod of batch) {
+          placeholders.push(
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+          );
+          batchParams.push(
+            artigianoId,
+            prod.titolo,
+            prod.categoria,
+            prod.sottocategoria,
+            prod.condizione,
+            prod.stato_prodotto,
+            prod.descrizione,
+            prod.prezzo,
+            prod.disponibilita,
+            prod.immagine_url
+          );
+        }
+        await client.query(
+          `INSERT INTO prodotti_marketplace (
+             artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+             descrizione, prezzo, disponibilita, immagine_url
+           ) VALUES ${placeholders.join(", ")}`,
+          batchParams
+        );
+        imported += batch.length;
+      }
+
+      return { imported, artigianoId };
+    });
+
+    res.json({
+      ok: true,
+      imported: result.imported,
+      skipped,
+      artigiano_id: result.artigianoId,
+      azienda_id: targetAz?.id || null,
+      ditta_nome: dittaNome,
+    });
+  } catch (err: any) {
+    res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'importazione CSV su Neon.") });
+  }
+});
+
 apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRequest, res) => {
   const b = req.body || {};
-  if (!CATEGORIE_ANNUNCI[b.categoria]) {
+  if (!isValidAnnuncioCategory(b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
+  const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
   const doc = {
     id: newId(),
     tipo: "usato" as const,
     titolo: String(b.titolo || "").trim(),
     descrizione: String(b.descrizione || "").trim(),
-    categoria: String(b.categoria),
-    sottocategoria: b.sottocategoria || null,
+    categoria: String(b.categoria).trim(),
+    sottocategoria: String(b.sottocategoria || "").trim() || null,
     zona: String(b.zona || "").trim(),
     prezzo: Number(b.prezzo),
     unita: "fisso",
-    stato: b.stato || "Buono",
+    stato: condizione === "nuovo" ? "Nuovo" : b.stato || "Buono",
+    condizione,
     attivo: true,
     azienda_id: "",
     azienda_nome: req.user!.name || "Venditore privato",
@@ -2664,14 +2947,14 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
       await neonQuery(
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
-           prezzo, unita, unita_misura, stato, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, TRUE, TRUE, FALSE,
-           $13, $14, FALSE, $15, $16,
-           TRUE, $17, $18, $19::jsonb, $20::timestamptz
+           $9, $10, $11, $12, $13, TRUE, TRUE, FALSE,
+           $14, $15, FALSE, $16, $17,
+           TRUE, $18, $19, $20::jsonb, $21::timestamptz
          )`,
         [
           doc.id,
@@ -2686,6 +2969,7 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
           doc.unita,
           doc.unita,
           doc.stato,
+          doc.condizione,
           doc.azienda_id || null,
           doc.azienda_nome,
           doc.azienda_telefono,
@@ -2719,7 +3003,8 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
         }
         const { rows: pmRows } = await neonQuery(
           `SELECT
-             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.prezzo,
+             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+             pm.condizione, pm.stato_prodotto, pm.prezzo,
              pm.disponibilita, pm.immagine_url, pm.creato_il,
              a.nome_ditta, a.email AS azienda_email, a.citta,
              az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
@@ -2768,17 +3053,109 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
   res.json(out);
 });
 
-apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
   const b = req.body || {};
+  const rawId = String(req.params.annuncio_id || "").trim();
   if (isNeonConfigured()) {
     try {
-      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [req.params.annuncio_id]);
+      if (rawId.startsWith("pm-")) {
+        const pmNumId = Number(rawId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const { rows: pmRows } = await neonQuery(
+          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
+                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1
+           LIMIT 1`,
+          [pmNumId]
+        );
+        const curPm = pmRows[0];
+        if (!curPm) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const userEmail = String(req.user!.email || "").trim().toLowerCase();
+        const isOwner =
+          req.user!.role === "admin" ||
+          String(curPm.az_owner_id || "") === req.user!.id ||
+          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) {
+          res.status(403).json({ detail: "Permesso negato" });
+          return;
+        }
+
+        const nextCond =
+          b.condizione !== undefined || b.stato !== undefined || b.tipo !== undefined
+            ? normalizeProductCondizione(b.condizione ?? b.stato ?? b.tipo, "nuovo")
+            : normalizeProductCondizione(curPm.condizione ?? curPm.stato_prodotto, "nuovo");
+        const nextDisp =
+          b.attivo !== undefined
+            ? Boolean(b.attivo)
+            : b.disponibilita !== undefined
+              ? Boolean(b.disponibilita)
+              : Boolean(curPm.disponibilita !== false);
+
+        const upd = await neonQuery(
+          `UPDATE prodotti_marketplace SET
+             titolo = $1,
+             descrizione = $2,
+             categoria = $3,
+             sottocategoria = $4,
+             condizione = $5,
+             stato_prodotto = $6,
+             prezzo = $7,
+             disponibilita = $8
+           WHERE id = $9
+           RETURNING *`,
+          [
+            b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
+            b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
+            b.categoria !== undefined ? String(b.categoria).trim() : curPm.categoria,
+            b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : curPm.sottocategoria,
+            nextCond,
+            nextCond,
+            b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
+            nextDisp,
+            pmNumId,
+          ]
+        );
+        res.json(
+          mapProdottoMarketplaceRow({
+            ...upd.rows[0],
+            nome_ditta: curPm.nome_ditta,
+            azienda_email: curPm.artigiano_email,
+            citta: curPm.citta,
+            azienda_id: curPm.az_id,
+            azienda_nome: curPm.az_nome,
+            azienda_telefono: curPm.az_telefono,
+            azienda_verified: curPm.az_verified,
+            rating: curPm.rating,
+            recensioni: curPm.recensioni,
+          })
+        );
+        return;
+      }
+
+      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [rawId]);
       const cur = rows[0];
       if (!cur) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(cur.owner_id || "") !== req.user!.id) {
+      if (String(cur.owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
@@ -2786,6 +3163,19 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async
       const nextZona = b.zona !== undefined ? String(b.zona).trim() : cur.zona;
       const nextTel = b.telefono !== undefined ? String(b.telefono).trim() : cur.contatto_telefono;
       const nextUnita = b.unita !== undefined && cur.tipo === "noleggio" ? String(b.unita) : cur.unita;
+      const isMarketItem = cur.tipo !== "noleggio";
+      const nextCond = isMarketItem
+        ? b.condizione !== undefined || b.stato !== undefined
+          ? normalizeProductCondizione(b.condizione ?? b.stato, cur.condizione === "nuovo" || cur.tipo === "nuovo" ? "nuovo" : "usato")
+          : cur.condizione || (cur.tipo === "nuovo" || cur.stato === "Nuovo" ? "nuovo" : "usato")
+        : null;
+      const nextStato = isMarketItem
+        ? nextCond === "nuovo"
+          ? "Nuovo"
+          : b.stato !== undefined
+            ? b.stato
+            : cur.stato
+        : cur.stato;
 
       const updated = await neonQuery(
         `UPDATE mercatino SET
@@ -2799,24 +3189,26 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async
            unita = $8,
            unita_misura = $9,
            stato = $10,
-           azienda_telefono = $11,
-           contatto_telefono = $12,
-           attivo = $13,
-           disponibile = $14,
-           venduto = $15
-         WHERE id::text = $16
+           condizione = $11,
+           azienda_telefono = $12,
+           contatto_telefono = $13,
+           attivo = $14,
+           disponibile = $15,
+           venduto = $16
+         WHERE id::text = $17
          RETURNING *`,
         [
           b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
           b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
-          b.categoria !== undefined ? String(b.categoria) : cur.categoria,
-          b.sottocategoria !== undefined ? b.sottocategoria || null : cur.sottocategoria,
+          b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria,
+          b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : cur.sottocategoria,
           nextZona,
           nextZona,
           b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
           nextUnita,
           nextUnita,
-          b.stato !== undefined && cur.tipo === "usato" ? b.stato : cur.stato,
+          nextStato,
+          nextCond,
           nextTel,
           nextTel,
           nextAttivo,
@@ -2833,45 +3225,83 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async
     }
   }
 
-  const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
+  const a = db.annunci.find((x) => x.id === rawId);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
     return;
   }
-  if (a.owner_id !== req.user!.id) {
+  if (a.owner_id !== req.user!.id && req.user!.role !== "admin") {
     res.status(403).json({ detail: "Permesso negato" });
     return;
   }
   if (b.titolo !== undefined) a.titolo = String(b.titolo).trim();
   if (b.descrizione !== undefined) a.descrizione = String(b.descrizione).trim();
-  if (b.categoria !== undefined) a.categoria = String(b.categoria);
-  if (b.sottocategoria !== undefined) a.sottocategoria = b.sottocategoria || null;
+  if (b.categoria !== undefined) a.categoria = String(b.categoria).trim();
+  if (b.sottocategoria !== undefined) a.sottocategoria = String(b.sottocategoria || "").trim() || null;
   if (b.zona !== undefined) a.zona = String(b.zona).trim();
   if (b.prezzo !== undefined) a.prezzo = Number(b.prezzo);
   if (b.unita !== undefined && a.tipo === "noleggio") a.unita = String(b.unita);
-  if (b.stato !== undefined && a.tipo === "usato") a.stato = b.stato;
+  if (a.tipo !== "noleggio") {
+    if (b.condizione !== undefined) a.condizione = normalizeProductCondizione(b.condizione, "usato");
+    if (b.stato !== undefined) a.stato = b.stato;
+  }
   if (b.telefono !== undefined) a.azienda_telefono = String(b.telefono).trim();
   if (b.attivo !== undefined) a.attivo = Boolean(b.attivo);
   if (b.venduto !== undefined) a.venduto = Boolean(b.venduto);
   res.json(a);
 });
 
-apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato"), async (req: AuthedRequest, res) => {
+apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
+  const rawId = String(req.params.annuncio_id || "").trim();
   if (isNeonConfigured()) {
     try {
+      if (rawId.startsWith("pm-")) {
+        const pmNumId = Number(rawId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const { rows: pmRows } = await neonQuery(
+          `SELECT pm.id, a.email AS artigiano_email, az.owner_id AS az_owner_id
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT owner_id FROM aziende WHERE LOWER(email) = LOWER(a.email) ORDER BY created_at DESC LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1 LIMIT 1`,
+          [pmNumId]
+        );
+        if (!pmRows[0]) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const userEmail = String(req.user!.email || "").trim().toLowerCase();
+        const isOwner =
+          req.user!.role === "admin" ||
+          String(pmRows[0].az_owner_id || "") === req.user!.id ||
+          (userEmail && String(pmRows[0].artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) {
+          res.status(403).json({ detail: "Permesso negato" });
+          return;
+        }
+        await neonQuery(`DELETE FROM prodotti_marketplace WHERE id = $1`, [pmNumId]);
+        res.json({ ok: true });
+        return;
+      }
+
       const { rows } = await neonQuery(`SELECT id, owner_id FROM mercatino WHERE id::text = $1 LIMIT 1`, [
-        req.params.annuncio_id,
+        rawId,
       ]);
       if (!rows[0]) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(rows[0].owner_id || "") !== req.user!.id) {
+      if (String(rows[0].owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
-      await neonQuery(`DELETE FROM mercatino WHERE id::text = $1`, [req.params.annuncio_id]);
-      db.annunci = db.annunci.filter((x) => x.id !== req.params.annuncio_id);
+      await neonQuery(`DELETE FROM mercatino WHERE id::text = $1`, [rawId]);
+      db.annunci = db.annunci.filter((x) => x.id !== rawId);
       res.json({ ok: true });
       return;
     } catch (err: any) {
@@ -2880,12 +3310,12 @@ apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato"), as
     }
   }
 
-  const a = db.annunci.find((x) => x.id === req.params.annuncio_id);
+  const a = db.annunci.find((x) => x.id === rawId);
   if (!a) {
     res.status(404).json({ detail: "Annuncio non trovato" });
     return;
   }
-  if (a.owner_id !== req.user!.id) {
+  if (a.owner_id !== req.user!.id && req.user!.role !== "admin") {
     res.status(403).json({ detail: "Permesso negato" });
     return;
   }
@@ -5999,12 +6429,15 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         let idx = 1;
         for (const prod of batch) {
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
             prod.titolo,
             prod.categoria,
+            prod.sottocategoria,
+            prod.condizione,
+            prod.stato_prodotto,
             prod.descrizione,
             prod.prezzo,
             prod.disponibilita,
@@ -6013,7 +6446,8 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         }
         await client.query(
           `INSERT INTO prodotti_marketplace (
-             artigiano_id, titolo, categoria, descrizione, prezzo, disponibilita, immagine_url
+             artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+             descrizione, prezzo, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );

@@ -380,6 +380,11 @@ function parseProductsCatalogFile(text, fileName = "") {
         }
         const sku = String(entries.sku ?? entries.codice ?? entries.code ?? entries.id ?? "").trim();
         const categoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Colori e Vernici";
+        const sottocategoria = String(
+            entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? ""
+        ).trim() || null;
+        const rawCond = String(entries.condizione ?? entries.stato_prodotto ?? entries.stato ?? entries.modalita ?? "").trim().toLowerCase();
+        const condizione = rawCond && (rawCond === "usato" || rawCond === "used" || rawCond.includes("usat")) ? "usato" : "nuovo";
         const descrizione = String(entries.descrizione ?? entries.description ?? entries.note ?? entries.dettagli ?? "").trim();
         const prezzo = normalizeCatalogPrice(entries.prezzo ?? entries.price ?? entries.costo);
         const disponibilita = normalizeCatalogBool(entries.disponibilita ?? entries.disponibile ?? entries.in_stock ?? entries.attivo);
@@ -391,6 +396,8 @@ function parseProductsCatalogFile(text, fileName = "") {
             sku,
             titolo,
             categoria,
+            sottocategoria,
+            condizione,
             descrizione,
             prezzo,
             disponibilita,

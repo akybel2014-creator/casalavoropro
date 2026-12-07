@@ -88,6 +88,23 @@ function matchSiteCategory(rawCategory: unknown): string {
   const exact = categories.find((c) => c.toLowerCase() === target);
   if (exact) return exact;
 
+  const synonymMap: Array<[RegExp, string]> = [
+    [/color|vernic|pittur|idropittur|smalt|stucc|pennell|rull/, "Colori e Vernici"],
+    [/idraulic|termoidraulic|calda|tub|rubinet|scaldabagn|pomp.*calor|climat/, "Idraulica e Termoidraulica"],
+    [/elettric|illuminaz|cav[io]|quadr|led|domotic|misura/, "Elettricità e Illuminazione"],
+    [/serrament|infiss|finestr|port[ae]|tapparell|persian|zanzarier|tend/, "Serramenti e Infissi"],
+    [/ferrament|viteri|bullon|tassell|serratur|cernier|coll[ae]|sigillant|disch|punt/, "Ferramenta e Fissaggi"],
+    [/giardin|tagliaerb|decespugliat|motoseg|potatur|irrigaz|terricc|concim/, "Giardinaggio e Esterni"],
+    [/movimento terra|escavat|piattaform|carrell|transpallet|generator|compressor|idropulitric|pulizia|trasport|sollevament|mezz/, "Mezzi e Attrezzature"],
+    [/ediliz|cantier|elettroutensil|utensil|pontegg|scal[ae]|betonier|impastatric|sicurezz|dpi|trapan|smerigliatric|martell|sega/, "Edilizia e Cantiere"],
+  ];
+
+  for (const [pattern, mapped] of synonymMap) {
+    if (pattern.test(target) && categories.includes(mapped)) {
+      return mapped;
+    }
+  }
+
   const partial = categories.find(
     (c) => c.toLowerCase().includes(target) || target.includes(c.toLowerCase())
   );
@@ -105,16 +122,15 @@ const BOLLETTA_PROMPT =
   "risparmio_stimato_annuo (EUR risparmiabili stimati confrontando il costo materia prima con gli indici PUN/PSV correnti del mercato italiano) e note.";
 
 const MACCHINARIO_SYSTEM =
-  "Sei un perito esperto di attrezzature edili, macchinari e utensili per il noleggio e marketplace dell'usato. " +
+  "Sei un perito esperto di attrezzature edili, macchinari e utensili per il noleggio e marketplace. " +
   "Rispondi ESCLUSIVAMENTE con un oggetto JSON valido conforme allo schema richiesto.";
+
+const ANNUNCIO_CATEGORIES = Object.keys(CATEGORIE_ANNUNCI_CORE);
 
 const MACCHINARIO_PROMPT =
   "Analizza la foto dell'attrezzo/macchinario allegata e compila i campi suggeriti per un annuncio in italiano: " +
-  "titolo_suggerito (breve e commerciale), categoria (una tra: Movimento terra, Edilizia e betoniere, Ponteggi e facciate, " +
-  "Lavori in quota, Elettroutensili, Giardinaggio, Idraulica e riscaldamento, Trasporto e sollevamento, Pulizia industriale, Altro), " +
+  `titolo_suggerito (breve e concreto), categoria (una tra: ${ANNUNCIO_CATEGORIES.join(", ")}), ` +
   "stato_usura (Nuovo, Ottimo, Buono, Revisionato, Da sistemare), descrizione_breve (1-2 frasi) e tag_ricerca (3-6 parole chiave).";
-
-const ANNUNCIO_CATEGORIES = Object.keys(CATEGORIE_ANNUNCI_CORE);
 
 const ANNUNCIO_FOTO_SYSTEM =
   "Sei un perito tecnico esperto di attrezzature edili, utensili da lavoro e mezzi da cantiere per la piattaforma italiana CasaLavoroPRO (noleggio e marketplace). " +

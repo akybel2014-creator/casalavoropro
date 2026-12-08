@@ -78,7 +78,7 @@ export default function ReportPubblico() {
                     {r.cliente_nome ? `Il risparmio stimato di ${r.cliente_nome}` : "Analisi di risparmio energetico"}
                 </h1>
                 <p className="mt-3 text-sm sm:text-base text-slate-400 max-w-2xl mx-auto">
-                    Stima generata dall'assistente AI di CasaLavoroPRO sugli indici PUN/PSV correnti del mercato italiano.
+                    Stima indicativa elaborata sugli indici PUN/PSV di riferimento del mercato italiano.
                 </p>
             </div>
 

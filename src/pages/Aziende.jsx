@@ -5,7 +5,7 @@ import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
+import { SERVICE_CATEGORIES, getSubcategoriesFor } from "@/lib/serviceCategories";
 import LocationPicker from "@/components/LocationPicker";
 import MapView from "@/components/MapView";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
@@ -22,6 +22,7 @@ export default function Aziende() {
     const [q, setQ] = useState(params.get("q") || "");
     const [zona, setZona] = useState(params.get("zona") || "");
     const [categoria, setCategoria] = useState(params.get("categoria") || "");
+    const [sottocategoria, setSottocategoria] = useState(params.get("sottocategoria") || "");
     const [verificate, setVerificate] = useState(params.get("verificate") === "true");
     const [emergenze, setEmergenze] = useState(params.get("emergenze") === "true");
     const [geo, setGeo] = useState(null);
@@ -30,11 +31,13 @@ export default function Aziende() {
     const [items, setItems] = useState(null);
     const [error, setError] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
+    const availableSubcategories = useMemo(() => getSubcategoriesFor(categoria), [categoria]);
 
     useEffect(() => {
         setQ(params.get("q") || "");
         setZona(params.get("zona") || "");
         setCategoria(params.get("categoria") || "");
+        setSottocategoria(params.get("sottocategoria") || "");
         setVerificate(params.get("verificate") === "true");
         setEmergenze(params.get("emergenze") === "true");
     }, [params]);
@@ -47,6 +50,7 @@ export default function Aziende() {
                 if (q) query.set("q", q);
                 if (zona) query.set("zona", zona);
                 if (categoria) query.set("categoria", categoria);
+                if (sottocategoria) query.set("sottocategoria", sottocategoria);
                 if (verificate) query.set("verificate", "true");
                 if (emergenze) query.set("emergenze", "true");
                 if (geo) {
@@ -61,7 +65,7 @@ export default function Aziende() {
                 setError(formatApiError(e));
             }
         };
-    }, [q, zona, categoria, verificate, emergenze, geo, radius]);
+    }, [q, zona, categoria, sottocategoria, verificate, emergenze, geo, radius]);
 
     useEffect(() => {
         fetchItems();
@@ -73,6 +77,7 @@ export default function Aziende() {
         if (q) query.set("q", q);
         if (zona) query.set("zona", zona);
         if (categoria) query.set("categoria", categoria);
+        if (sottocategoria) query.set("sottocategoria", sottocategoria);
         if (verificate) query.set("verificate", "true");
         if (emergenze) query.set("emergenze", "true");
         setParams(query);
@@ -106,7 +111,13 @@ export default function Aziende() {
                                 className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
                             />
                         </label>
-                        <Select value={categoria || "all"} onValueChange={(v) => setCategoria(v === "all" ? "" : v)}>
+                        <Select
+                            value={categoria || "all"}
+                            onValueChange={(v) => {
+                                setCategoria(v === "all" ? "" : v);
+                                setSottocategoria("");
+                            }}
+                        >
                             <SelectTrigger data-testid="directory-category-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
                                 <SelectValue placeholder="Categoria" />
                             </SelectTrigger>
@@ -117,6 +128,22 @@ export default function Aziende() {
                                 ))}
                             </SelectContent>
                         </Select>
+                        {availableSubcategories.length > 0 && (
+                            <Select
+                                value={sottocategoria || "all"}
+                                onValueChange={(v) => setSottocategoria(v === "all" ? "" : v)}
+                            >
+                                <SelectTrigger data-testid="directory-subcategory-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
+                                    <SelectValue placeholder="Sottocategoria" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectItem value="all">Tutte le sottocategorie</SelectItem>
+                                    {availableSubcategories.map((sub) => (
+                                        <SelectItem key={sub} value={sub}>{sub}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
                         <Button type="submit" className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6">
                             Filtra
                         </Button>
@@ -267,6 +294,9 @@ export default function Aziende() {
                                     <div className="mt-4 flex flex-wrap gap-1.5">
                                         {a.categorie?.slice(0, 3).map((c) => (
                                             <span key={c} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs text-slate-300">{c}</span>
+                                        ))}
+                                        {a.sottocategorie?.slice(0, 2).map((sub) => (
+                                            <span key={sub} className="rounded-full bg-brand/10 border border-brand/25 px-2.5 py-0.5 text-xs text-brand">{sub}</span>
                                         ))}
                                     </div>
                                     <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">

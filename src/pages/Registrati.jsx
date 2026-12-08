@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Building2, User, Sparkles } from "lucide-react";
+import { Building2, User, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,7 +10,7 @@ import { Logo } from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { formatApiError } from "@/lib/api";
-import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
+import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
 
 export default function Registrati() {
     const navigate = useNavigate();
@@ -31,11 +31,21 @@ export default function Registrati() {
     }, [isCompanyPrefill]);
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
+    const [sottocategorie, setSottocategorie] = useState([]);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
+    const availableSubcategories = getSubcategoriesForList(categorie);
     const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-    const toggleCat = (c) => setCategorie((cs) => (cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c]));
+    const toggleCat = (c) => {
+        setCategorie((cs) => {
+            const next = cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c];
+            const allowed = new Set(getSubcategoriesForList(next));
+            setSottocategorie((subs) => subs.filter((s) => allowed.has(s)));
+            return next;
+        });
+    };
+    const toggleSub = (s) => setSottocategorie((subs) => (subs.includes(s) ? subs.filter((x) => x !== s) : [...subs, s]));
 
     const submit = async (e) => {
         e.preventDefault();
@@ -53,6 +63,7 @@ export default function Registrati() {
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
                     categorie,
+                    sottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
                     piva: form.piva.trim() || undefined,
                     descrizione: form.descrizione.trim() || undefined,
@@ -141,7 +152,7 @@ export default function Registrati() {
                             <>
                                 <div data-testid="register-free-note"
                                     className="rounded-xl border border-brand/40 bg-brand/10 p-4 flex items-start gap-3">
-                                    <Sparkles className="h-5 w-5 text-brand shrink-0 mt-0.5" />
+                                    <CheckCircle2 className="h-5 w-5 text-brand shrink-0 mt-0.5" />
                                     <div>
                                         <p className="text-sm text-white font-semibold">Iscrizione gratuita, senza costi né carta di credito.</p>
                                         <p className="mt-1 text-xs text-slate-300">
@@ -170,6 +181,23 @@ export default function Registrati() {
                                         ))}
                                     </div>
                                 </div>
+                                {availableSubcategories.length > 0 && (
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-300">Sottocategorie e specializzazioni (opzionale)</Label>
+                                        <div className="flex flex-wrap gap-1.5" data-testid="register-subcategories">
+                                            {availableSubcategories.map((sub) => (
+                                                <button key={sub} type="button" onClick={() => toggleSub(sub)}
+                                                    className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
+                                                        sottocategorie.includes(sub)
+                                                            ? "border-brand bg-brand/20 text-white"
+                                                            : "border-white/15 text-slate-400 hover:text-white"
+                                                    }`}>
+                                                    {sub}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">Zone (separate da virgola)</Label>

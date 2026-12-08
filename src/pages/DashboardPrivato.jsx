@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Zap, Tag } from "lucide-react";
+import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
+import { prepareWorkPhotoFile } from "@/lib/img";
 import { useAuth } from "@/context/AuthContext";
 import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
 import { Stars, StarInput } from "@/components/StarRating";
@@ -77,6 +78,8 @@ export default function DashboardPrivato() {
     const [unreadChat, setUnreadChat] = useState({});
     const [preferite, setPreferite] = useState(null);
     const [prenotazioni, setPrenotazioni] = useState(null);
+    const [photoBusyId, setPhotoBusyId] = useState(null);
+    const [photoErrorByReq, setPhotoErrorByReq] = useState({});
 
     const load = useCallback(async () => {
         const [rRes, nRes, uRes, pRes, bRes] = await Promise.allSettled([
@@ -142,6 +145,68 @@ export default function DashboardPrivato() {
         load();
     };
 
+    const handleAddRequestPhotos = async (richiestaId, files, existingCount = 0) => {
+        setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: "" }));
+        const remaining = 6 - existingCount;
+        if (remaining <= 0) {
+            const msg = "Massimo 6 foto per richiesta.";
+            setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: msg }));
+            toast.error(msg);
+            return;
+        }
+        setPhotoBusyId(richiestaId);
+        try {
+            const fd = new FormData();
+            let validCount = 0;
+            for (const rawFile of files.slice(0, remaining)) {
+                try {
+                    const prepared = await prepareWorkPhotoFile(rawFile);
+                    fd.append("files", prepared.file, prepared.name || prepared.file.name || "foto.jpg");
+                    validCount++;
+                } catch (err) {
+                    const msg = err?.message || `File "${rawFile.name}" non valido.`;
+                    setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: msg }));
+                    toast.error(msg);
+                }
+            }
+            if (validCount === 0) return;
+
+            const { data } = await api.post(`/richieste/${richiestaId}/foto`, fd);
+            setRichieste((prev) =>
+                (Array.isArray(prev) ? prev : []).map((item) =>
+                    item.id === richiestaId ? { ...item, foto: Array.isArray(data?.foto) ? data.foto : item.foto } : item
+                )
+            );
+            toast.success(`${validCount} ${validCount === 1 ? "foto caricata" : "foto caricate"} con successo.`);
+        } catch (err) {
+            const msg = formatApiError(err);
+            setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: msg }));
+            toast.error(msg);
+        } finally {
+            setPhotoBusyId(null);
+        }
+    };
+
+    const handleDeleteRequestPhoto = async (richiestaId, fotoId) => {
+        setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: "" }));
+        setPhotoBusyId(richiestaId);
+        try {
+            const { data } = await api.delete(`/richieste/${richiestaId}/foto/${fotoId}`);
+            setRichieste((prev) =>
+                (Array.isArray(prev) ? prev : []).map((item) =>
+                    item.id === richiestaId ? { ...item, foto: Array.isArray(data?.foto) ? data.foto : [] } : item
+                )
+            );
+            toast.success("Foto rimossa.");
+        } catch (err) {
+            const msg = formatApiError(err);
+            setPhotoErrorByReq((prev) => ({ ...prev, [richiestaId]: msg }));
+            toast.error(msg);
+        } finally {
+            setPhotoBusyId(null);
+        }
+    };
+
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24" data-testid="dashboard-privato">
             <div className="max-w-5xl mx-auto">
@@ -151,12 +216,8 @@ export default function DashboardPrivato() {
                         <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">Ciao {user?.name}</h1>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Button asChild data-testid="dashboard-privato-analisi-button"
+                        <Button asChild data-testid="dashboard-new-request-button"
                             className="rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25">
-                            <Link to="/analisi-energetica"><Zap className="h-4 w-4 mr-1.5" /> Analisi Energetica AI</Link>
-                        </Button>
-                        <Button asChild data-testid="dashboard-new-request-button" variant="outline"
-                            className="rounded-full border-white/20 text-white hover:bg-white/10 font-semibold">
                             <Link to="/nuova-richiesta"><Plus className="h-4 w-4 mr-1.5" /> Nuova richiesta</Link>
                         </Button>
                     </div>
@@ -209,6 +270,9 @@ export default function DashboardPrivato() {
                                             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                                                 <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-brand" /> {r.zona}</span>
                                                 <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{r.categoria}</span>
+                                                {r.sottocategoria && (
+                                                    <span className="rounded-full bg-brand/10 border border-brand/30 text-brand px-2 py-0.5">{r.sottocategoria}</span>
+                                                )}
                                                 {r.budget && <span className="flex items-center gap-1">Budget: {r.budget}</span>}
                                             </div>
                                         </div>
@@ -217,7 +281,16 @@ export default function DashboardPrivato() {
                                         </span>
                                     </div>
                                     <p className="mt-3 text-sm text-slate-300 leading-relaxed">{r.descrizione}</p>
-                                    <RichiestaFotoGallery foto={r.foto} titolo={r.titolo} />
+                                    <RichiestaFotoGallery
+                                        foto={r.foto}
+                                        titolo={r.titolo}
+                                        editable
+                                        maxPhotos={6}
+                                        busy={photoBusyId === r.id}
+                                        error={photoErrorByReq[r.id] || ""}
+                                        onUploadFiles={(files) => handleAddRequestPhotos(r.id, files, (r.foto || []).length)}
+                                        onDeletePhoto={(fotoId) => handleDeleteRequestPhoto(r.id, fotoId)}
+                                    />
 
                                     <div className="mt-5 space-y-3" data-testid={`risposte-list-${r.id}`}>
                                         {risposte.map((ris) => (

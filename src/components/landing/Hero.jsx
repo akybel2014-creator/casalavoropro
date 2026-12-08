@@ -10,15 +10,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { optimizeRemoteImg } from "@/lib/img";
-import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
+import { optimizeRemoteImg, prepareWorkPhotoFile } from "@/lib/img";
+import { resolveCanonicalCategory } from "@/lib/serviceCategories";
 
 const LINE_EASE = [0.22, 1, 0.36, 1];
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
 const HERO_IMG = "https://images.pexels.com/photos/6473978/pexels-photo-6473978.jpeg?auto=compress&cs=tinysrgb&w=1200";
-const CATS = ["Idraulico", "Elettricista", "Imbianchino", "Climatizzazione", "Fabbro", "Muratore"];
+const CATS = [
+    "Idraulica & Termoidraulica",
+    "Elettricità & Fotovoltaico",
+    "Edilizia & Muratura",
+    "Pittura, Cartongesso & Finiture",
+    "Serramenti, Infissi & Fabbro",
+    "Giardinaggio & Esterni",
+];
 const FILES_BASE = "/api/files/";
-const ALLOWED_MIMES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_WORK_PHOTOS = 6;
 
 // URL del vero logo/foto dell'artigiano (se disponibile), altrimenti null -> iniziali.
 function avatarUrl(a) {
@@ -86,6 +93,7 @@ export default function Hero() {
     const [heroStats, setHeroStats] = useState(null);
     const [descrizione, setDescrizione] = useState("");
     const [photos, setPhotos] = useState([]); // { id, file, previewUrl, name, size }
+    const [photoError, setPhotoError] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
     const normalizeAzienda = useCallback((a) => {
@@ -188,39 +196,54 @@ export default function Hero() {
     const totalRecensioni = heroStats ? heroStats.totalRecensioni : aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
     const avatars = (aziende.length > 0 ? aziende : verifiedAziende).slice(0, 5);
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const files = Array.from(e.target.files || []);
+        if (fileInputRef.current) fileInputRef.current.value = "";
         if (files.length === 0) return;
 
-        if (photos.length + files.length > 4) {
-            toast.error("Puoi caricare al massimo 4 fotografie del lavoro");
+        setPhotoError("");
+        const remaining = MAX_WORK_PHOTOS - photos.length;
+        if (remaining <= 0) {
+            const msg = `Puoi caricare al massimo ${MAX_WORK_PHOTOS} fotografie del lavoro.`;
+            setPhotoError(msg);
+            toast.error(msg);
             return;
+        }
+        if (files.length > remaining) {
+            const msg = `Puoi aggiungere ancora ${remaining} foto (massimo ${MAX_WORK_PHOTOS}).`;
+            setPhotoError(msg);
+            toast.error(msg);
         }
 
         const validPhotos = [];
-        for (const file of files) {
-            if (!ALLOWED_MIMES.includes(file.type)) {
-                toast.error(`Formato non supportato per "${file.name}". Usa solo JPG, PNG o WEBP`);
-                continue;
+        const errors = [];
+        for (const rawFile of files.slice(0, remaining)) {
+            try {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                validPhotos.push({
+                    id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    file: prepared.file,
+                    previewUrl: URL.createObjectURL(prepared.file),
+                    name: prepared.name,
+                    size: prepared.size,
+                });
+            } catch (err) {
+                const msg = err?.message || `Formato o dimensione non valida per "${rawFile.name}".`;
+                errors.push(msg);
+                toast.error(msg);
             }
-            if (file.size > 5 * 1024 * 1024) {
-                toast.error(`La foto "${file.name}" supera il limite di 5 MB`);
-                continue;
-            }
-            validPhotos.push({
-                id: `photo-${Date.now()}-${Math.random()}`,
-                file,
-                previewUrl: URL.createObjectURL(file),
-                name: file.name,
-                size: file.size,
-            });
         }
 
-        setPhotos((prev) => [...prev, ...validPhotos].slice(0, 4));
-        if (fileInputRef.current) fileInputRef.current.value = "";
+        if (validPhotos.length > 0) {
+            setPhotos((prev) => [...prev, ...validPhotos].slice(0, MAX_WORK_PHOTOS));
+        }
+        if (errors.length > 0) {
+            setPhotoError(errors[0]);
+        }
     };
 
     const removePhoto = (id) => {
+        setPhotoError("");
         setPhotos((prev) => {
             const removed = prev.find((p) => p.id === id);
             if (removed?.previewUrl && removed.previewUrl.startsWith("blob:")) {
@@ -234,7 +257,7 @@ export default function Hero() {
     const submitPlainSearch = () => {
         const cosa = (cosaRef.current?.value || "").trim();
         const dove = (doveRef.current?.value || "").trim();
-        const mappedCat = SERVICE_CATEGORIES.find((c) => c.toLowerCase() === cosa.toLowerCase()) || "";
+        const mappedCat = resolveCanonicalCategory(cosa) || "";
         const params = new URLSearchParams();
         if (mappedCat) params.set("categoria", mappedCat);
         else if (cosa) params.set("titolo", `Richiesta: ${cosa}`);
@@ -273,21 +296,19 @@ export default function Hero() {
             if (user && user.role === "privato") {
                 const fd = new FormData();
                 const titolo = cosa ? `Richiesta: ${cosa}` : (desc.length > 50 ? `${desc.slice(0, 47)}...` : desc);
-                const mappedCat = SERVICE_CATEGORIES.find((c) => c.toLowerCase() === cosa.toLowerCase()) || cosa || "Altri Servizi";
+                const mappedCat = resolveCanonicalCategory(cosa) || cosa || "Edilizia & Muratura";
 
                 fd.append("titolo", titolo);
                 fd.append("categoria", mappedCat);
                 fd.append("zona", dove || "Italia");
                 fd.append("descrizione", desc || `Lavoro da realizzare in zona ${dove || "da concordare"}`);
-                photos.forEach((p) => fd.append("files", p.file));
+                photos.forEach((p) => fd.append("files", p.file, p.name || p.file.name || "foto.jpg"));
 
-                await api.post("/richieste", fd, {
-                    headers: { "Content-Type": "multipart/form-data" },
-                });
+                await api.post("/richieste", fd);
 
                 toast.success(
                     photos.length > 0
-                        ? `Richiesta inviata con ${photos.length} foto! Gli artigiani della tua zona sono stati avvisati.`
+                        ? `Richiesta inviata con ${photos.length} foto! Gli artigiani della tua zona sono state avvisati.`
                         : "Richiesta inviata! Gli artigiani della tua zona sono stati avvisati."
                 );
                 navigate("/area-privato");
@@ -462,11 +483,11 @@ export default function Hero() {
                                     <div className="flex items-center justify-between mb-1">
                                         <label className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                                             <Camera className="h-3.5 w-3.5 text-brand" />
-                                            Carica foto del lavoro da fare <span className="text-slate-500 font-normal hidden sm:inline">(max 4 foto, JPG/PNG/WEBP fino a 5 MB)</span>
+                                            Carica foto del lavoro da fare <span className="text-slate-500 font-normal hidden sm:inline">(max {MAX_WORK_PHOTOS} foto, JPG/PNG/WEBP fino a 5 MB)</span>
                                         </label>
                                         {photos.length > 0 && (
                                             <span className="text-[11px] text-brand font-semibold">
-                                                {photos.length}/4 foto
+                                                {photos.length}/{MAX_WORK_PHOTOS} foto
                                             </span>
                                         )}
                                     </div>
@@ -475,14 +496,14 @@ export default function Hero() {
                                     <input
                                         ref={fileInputRef}
                                         type="file"
-                                        accept="image/jpeg,image/png,image/webp"
+                                        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                                         multiple
                                         className="hidden"
                                         onChange={handleFileChange}
                                         data-testid="hero-photo-input"
                                     />
 
-                                    {photos.length < 4 && (
+                                    {photos.length < MAX_WORK_PHOTOS && (
                                         <button
                                             type="button"
                                             onClick={() => fileInputRef.current?.click()}
@@ -496,6 +517,12 @@ export default function Hero() {
                                                     : "Aggiungi altra foto"}
                                             </span>
                                         </button>
+                                    )}
+
+                                    {photoError && (
+                                        <p className="mt-1.5 text-xs text-red-400" data-testid="hero-photo-error">
+                                            {photoError}
+                                        </p>
                                     )}
 
                                     {/* Anteprima miniature con possibilità di rimozione prima dell'invio */}

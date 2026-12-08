@@ -119,6 +119,13 @@ export default function AziendaDettaglio() {
                                                 <span key={c} className="rounded-full bg-brand/10 border border-brand/30 px-3 py-1 text-xs font-medium text-brand">{c}</span>
                                             ))}
                                         </div>
+                                        {Array.isArray(a.sottocategorie) && a.sottocategorie.length > 0 && (
+                                            <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="company-detail-subcategories">
+                                                {a.sottocategorie.map((sub) => (
+                                                    <span key={sub} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs text-slate-300">{sub}</span>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                                 <p className="mt-6 text-slate-300 leading-relaxed whitespace-pre-line">{descMeta.descrizione || a.descrizione}</p>

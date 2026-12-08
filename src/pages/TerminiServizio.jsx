@@ -196,19 +196,18 @@ export default function TerminiServizio() {
                         </p>
                     </section>
 
-                    {/* 8. Analisi Energetica Bollette (AI) */}
+                    {/* 8. Valutazioni energetiche */}
                     <section className="scroll-mt-28" id="analisi-bollette">
                         <h2 className="font-display font-bold text-xl text-white mb-3 flex items-center gap-2">
                             <span className="text-brand font-mono text-base">08.</span>
-                            Strumento di Analisi Energetica delle Bollette (AI)
+                            Stime Energetiche e Consulenze Tecniche
                         </h2>
                         <p>
-                            Il servizio di lettura ed estrazione delle bollette di energia elettrica e gas tramite modelli di intelligenza artificiale
-                            ha natura puramente indicativa ed estimativa.
+                            Le eventuali stime indicative o schede informative presenti sul portale hanno natura puramente orientativa.
                         </p>
                         <div className="mt-3 p-4 rounded-xl border border-white/10 bg-white/5 text-xs text-slate-300 space-y-2">
                             <p>
-                                I dati estratti (consumi annui, potenza, stima dei costi della materia energia) non costituiscono consulenza contrattuale, finanziaria o tariffaria vincolante. CasaLavoroPRO non garantisce il risparmio effettivo ottenibile con eventuali nuovi fornitori e raccomanda sempre la verifica puntuale delle schede di confrontabilità ufficiali ARERA prima di sottoscrivere nuovi contratti di fornitura.
+                                I dati indicati nelle richieste non costituiscono consulenza contrattuale, finanziaria o tariffaria vincolante. CasaLavoroPRO non garantisce il risparmio effettivo ottenibile e raccomanda sempre la verifica puntuale con un tecnico qualificato o tramite le schede ufficiali ARERA.
                             </p>
                         </div>
                     </section>

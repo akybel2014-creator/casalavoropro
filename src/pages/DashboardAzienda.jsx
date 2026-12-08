@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, CreditCard, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Zap, ArrowLeft, Plus, Heart, Lock } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, CreditCard, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart, Lock } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
+import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
+import { prepareWorkPhotoFile } from "@/lib/img";
 import LocationPicker from "@/components/LocationPicker";
 import ChatDialog from "@/components/ChatDialog";
 import { AnnunciPanel } from "@/components/AnnunciPanel";
@@ -182,7 +183,9 @@ export default function DashboardAzienda() {
             const body = {
                 nome: mine.nome, descrizione: mine.descrizione, telefono: mine.telefono || "",
                 sito: mine.sito || "", piva: mine.piva || "",
-                categorie: mine.categorie || [], zone: mine.zone || [],
+                categorie: mine.categorie || [],
+                sottocategorie: mine.sottocategorie || [],
+                zone: mine.zone || [],
             };
             const { data } = await api.put("/aziende/mine", body);
             setMine(data);
@@ -236,18 +239,27 @@ export default function DashboardAzienda() {
     };
 
     const uploadFoto = async (e) => {
-        const files = Array.from(e.target.files || []);
-        if (files.length === 0) return;
+        const rawFiles = Array.from(e.target.files || []);
+        if (rawFiles.length === 0) return;
+        const currentCount = Array.isArray(mine?.foto) ? mine.foto.length : 0;
+        if (currentCount + rawFiles.length > 6) {
+            toast.error(`Puoi caricare al massimo 6 foto (ne hai già ${currentCount}).`);
+            if (fileRef.current) fileRef.current.value = "";
+            return;
+        }
         setUploading(true);
         try {
             const fd = new FormData();
-            files.forEach((f) => fd.append("files", f));
-            const { data } = await api.post("/aziende/mine/foto", fd, { headers: { "Content-Type": "multipart/form-data" } });
+            for (const rawFile of rawFiles) {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                fd.append("files", prepared.file, prepared.name);
+            }
+            const { data } = await api.post("/aziende/mine/foto", fd);
             setMine((m) => ({ ...m, foto: data.foto }));
             toast.success("Foto caricate nel portfolio!");
             refreshMe();
         } catch (err) {
-            toast.error(formatApiError(err));
+            toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento foto."));
         } finally {
             setUploading(false);
             if (fileRef.current) fileRef.current.value = "";
@@ -269,14 +281,15 @@ export default function DashboardAzienda() {
         if (!file) return;
         setLogoBusy(true);
         try {
+            const prepared = await prepareWorkPhotoFile(file);
             const fd = new FormData();
-            fd.append("file", file);
-            const { data } = await api.post("/aziende/mine/logo", fd, { headers: { "Content-Type": "multipart/form-data" } });
+            fd.append("file", prepared.file, prepared.name);
+            const { data } = await api.post("/aziende/mine/logo", fd);
             setMine((m) => ({ ...m, logo: data.logo }));
             toast.success("Logo aggiornato!");
             refreshMe();
         } catch (err) {
-            toast.error(formatApiError(err));
+            toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento logo."));
         } finally {
             setLogoBusy(false);
             if (logoRef.current) logoRef.current.value = "";
@@ -297,7 +310,25 @@ export default function DashboardAzienda() {
         }
     };
 
-    const toggleCat = (c) => setMine((m) => ({ ...m, categorie: m.categorie?.includes(c) ? m.categorie.filter((x) => x !== c) : [...(m.categorie || []), c] }));
+    const toggleCat = (c) =>
+        setMine((m) => {
+            const nextCats = m.categorie?.includes(c)
+                ? m.categorie.filter((x) => x !== c)
+                : [...(m.categorie || []), c];
+            const allowedSubs = new Set(getSubcategoriesForList(nextCats));
+            const nextSubs = (m.sottocategorie || []).filter((s) => allowedSubs.has(s));
+            return { ...m, categorie: nextCats, sottocategorie: nextSubs };
+        });
+
+    const toggleSub = (s) =>
+        setMine((m) => ({
+            ...m,
+            sottocategorie: m.sottocategorie?.includes(s)
+                ? m.sottocategorie.filter((x) => x !== s)
+                : [...(m.sottocategorie || []), s],
+        }));
+
+    const availableSubcategories = getSubcategoriesForList(mine?.categorie || []);
 
     const VER_STYLES = {
         none: ["bg-white/5 text-slate-400", "Non richiesta"],
@@ -309,7 +340,6 @@ export default function DashboardAzienda() {
     const foto = mine?.foto || [];
     const isPro = !mine?.suspended;
     const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
-    if (section === "analisi-energetica") return <Navigate to="/analisi-energetica" replace />;
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
 
     return (
@@ -331,7 +361,6 @@ export default function DashboardAzienda() {
                 {!section && (
                     <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="azienda-quick-actions">
                         <HubBox to="/dashboard/nuovo-intervento" testid="box-nuovo-intervento" Icon={Plus} title="Nuovo Intervento" desc="Registra un nuovo lavoro o cantiere" />
-                        <HubBox to="/analisi-energetica" testid="box-scansione-ai" Icon={Zap} title="Scansione Energetica AI" desc="Analizza una bolletta" />
                         <HubBox to="/dashboard/cerca-operai" testid="box-cerca-operai" Icon={Megaphone} title="Cerca Operai" desc="Trova personale qualificato per la tua ditta" />
                         <HubBox to="/dashboard/abbonamento" testid="box-abbonamento" Icon={CreditCard} title="Abbonamento PRO" desc="Gestisci il tuo piano e la fatturazione (in arrivo)" />
                         <HubBox to="/dashboard/profilo" testid="box-profilo" Icon={Building2} title="Profilo Aziendale" desc="Dati ditta, galleria foto, verifica ed emergenze" />
@@ -373,6 +402,9 @@ export default function DashboardAzienda() {
                                         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                                             <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-brand" /> {r.zona}</span>
                                             <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{r.categoria}</span>
+                                            {r.sottocategoria && (
+                                                <span className="rounded-full bg-brand/15 border border-brand/30 px-2 py-0.5 text-brand">{r.sottocategoria}</span>
+                                            )}
                                             {r.budget && <span>Budget: {r.budget}</span>}
                                             <span>Cliente: {r.client_name}</span>
                                         </div>
@@ -440,6 +472,23 @@ export default function DashboardAzienda() {
                                             ))}
                                         </div>
                                     </div>
+                                    {availableSubcategories.length > 0 && (
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-300">Sottocategorie / Specializzazioni</Label>
+                                            <div className="flex flex-wrap gap-1.5" data-testid="profile-subcategories">
+                                                {availableSubcategories.map((sub) => (
+                                                    <button key={sub} type="button" onClick={() => toggleSub(sub)}
+                                                        className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
+                                                            mine.sottocategorie?.includes(sub)
+                                                                ? "border-brand bg-brand/20 text-white"
+                                                                : "border-white/15 text-slate-400 hover:text-white"
+                                                        }`}>
+                                                        {sub}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">Descrizione</Label>
                                         <Textarea rows={4} value={mine.descrizione || ""} onChange={(e) => setMine((m) => ({ ...m, descrizione: e.target.value }))} data-testid="profile-description-input" className={inputCls} />

@@ -24,7 +24,6 @@ import {
     ShieldAlert,
     ShieldCheck,
     Siren,
-    Sparkles,
     Star,
     Trash2,
     X,
@@ -34,7 +33,7 @@ import { compressImageWithMeta } from "@/lib/img";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
 import { Stars } from "@/components/StarRating";
-import { SERVICE_CATEGORIES } from "@/components/landing/CategoryGrid";
+import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -119,6 +118,7 @@ function emptyCompanyForm() {
         id: "",
         nome: "",
         categorieText: "",
+        sottocategorieText: "",
         zoneText: "",
         piva: "",
         telefono: "",
@@ -235,14 +235,23 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             }
         }
         items.sort((a, b) => {
-            const aAltri = a.toLowerCase() === "altri servizi";
-            const bAltri = b.toLowerCase() === "altri servizi";
-            if (aAltri && !bAltri) return 1;
-            if (!aAltri && bAltri) return -1;
+            const aCanonical = SERVICE_CATEGORIES.indexOf(a);
+            const bCanonical = SERVICE_CATEGORIES.indexOf(b);
+            if (aCanonical !== -1 && bCanonical !== -1) return aCanonical - bCanonical;
+            if (aCanonical !== -1) return -1;
+            if (bCanonical !== -1) return 1;
             return a.localeCompare(b, "it", { sensitivity: "base" });
         });
         return items;
     }, [dbCategories, aziendeList]);
+
+    const availableModalSubcategories = useMemo(() => {
+        const selectedCats = (formModal?.categorieText || "")
+            .split(",")
+            .map((s) => normalizeCategoryLabel(s))
+            .filter(Boolean);
+        return getSubcategoriesForList(selectedCats);
+    }, [formModal?.categorieText]);
 
     const parsedPreviewReviews = useMemo(
         () =>
@@ -359,6 +368,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             id: company.id,
             nome: company.nome || "",
             categorieText: Array.isArray(company.categorie) ? company.categorie.join(", ") : "",
+            sottocategorieText: Array.isArray(company.sottocategorie) ? company.sottocategorie.join(", ") : "",
             zoneText: Array.isArray(company.zone) ? company.zone.join(", ") : "",
             piva: company.piva || "",
             telefono: company.telefono || "",
@@ -531,6 +541,30 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             ? current.filter((c) => c.toLowerCase() !== cleanCat.toLowerCase())
             : [...current, cleanCat];
         setFormModal((prev) => (prev ? { ...prev, categorieText: next.join(", ") } : prev));
+    };
+
+    const toggleSubcategoryChip = (sub) => {
+        if (!formModal) return;
+        const cleanSub = normalizeCategoryLabel(sub);
+        if (!cleanSub) return;
+        const rawParts = (formModal.sottocategorieText || "")
+            .split(",")
+            .map((s) => normalizeCategoryLabel(s))
+            .filter(Boolean);
+        const current = [];
+        const seen = new Set();
+        for (const item of rawParts) {
+            const key = item.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                current.push(item);
+            }
+        }
+        const exists = seen.has(cleanSub.toLowerCase());
+        const next = exists
+            ? current.filter((c) => c.toLowerCase() !== cleanSub.toLowerCase())
+            : [...current, cleanSub];
+        setFormModal((prev) => (prev ? { ...prev, sottocategorieText: next.join(", ") } : prev));
     };
 
     const compressAvatarFile = async (file) =>
@@ -776,6 +810,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             const payload = {
                 nome: formModal.nome.trim(),
                 categorie: formModal.categorieText
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                sottocategorie: (formModal.sottocategorieText || "")
                     .split(",")
                     .map((s) => s.trim())
                     .filter(Boolean),
@@ -1695,6 +1733,40 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     </div>
                                 </div>
                                 <div className="space-y-1.5 sm:col-span-2">
+                                    <Label className="text-slate-300">Sottocategorie / Specializzazioni (separate da virgola)</Label>
+                                    <Input
+                                        value={formModal.sottocategorieText || ""}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, sottocategorieText: e.target.value }))}
+                                        placeholder="Es. Opere murarie e tramezzature, Tetti e coperture"
+                                        data-testid="admin-azienda-input-sottocategorie"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                    {availableModalSubcategories.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5 pt-1" data-testid="admin-azienda-subcategories-chips">
+                                            {availableModalSubcategories.map((sub) => {
+                                                const selected = (formModal.sottocategorieText || "")
+                                                    .split(",")
+                                                    .map((s) => normalizeCategoryLabel(s).toLowerCase())
+                                                    .includes(sub.toLowerCase());
+                                                return (
+                                                    <button
+                                                        key={sub}
+                                                        type="button"
+                                                        onClick={() => toggleSubcategoryChip(sub)}
+                                                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                                                            selected
+                                                                ? "bg-brand/20 border-brand text-white"
+                                                                : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                                                        }`}
+                                                    >
+                                                        + {sub}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="space-y-1.5 sm:col-span-2">
                                     <Label className="text-slate-300">Città / Zone (separate da virgola)</Label>
                                     <Input
                                         value={formModal.zoneText}
@@ -2216,7 +2288,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         </Label>
                                         {parsedPreviewReviews.length > 0 && (
                                             <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
-                                                <Sparkles className="h-3 w-3" />
+                                                <CheckCircle2 className="h-3 w-3" />
                                                 {parsedPreviewReviews.length}{" "}
                                                 {parsedPreviewReviews.length === 1 ? "recensione estratta" : "recensioni estratte"}
                                             </span>

@@ -44,17 +44,192 @@ export function normalizeNeonConnectionString(rawConn: string, stripChannelBindi
   }
 }
 
+export const SERVICE_CATEGORY_CATALOG_CORE: ReadonlyArray<{
+  slug: string;
+  name: string;
+  subcategories: readonly string[];
+}> = [
+  {
+    slug: "edilizia-muratura",
+    name: "Edilizia & Muratura",
+    subcategories: [
+      "Opere murarie e tramezzature",
+      "Demolizioni e carotaggi",
+      "Ponteggi e trabattelli",
+      "Impermeabilizzazioni e isolamenti",
+      "Tetti e coperture",
+      "Intonaci e rasature",
+    ],
+  },
+  {
+    slug: "idraulica-termoidraulica",
+    name: "Idraulica & Termoidraulica",
+    subcategories: [
+      "Impianti idrici e sanitari",
+      "Riscaldamento e radiatori",
+      "Caldaie e scaldabagni",
+      "Climatizzazione e condizionatori",
+      "Spurgo e disostruzione tubi",
+      "Ricerca perdite e videospezioni",
+    ],
+  },
+  {
+    slug: "elettricita-fotovoltaico",
+    name: "Elettricità & Fotovoltaico",
+    subcategories: [
+      "Impianti elettrici civili e industriali",
+      "Quadri elettrici e salvavita",
+      "Impianti fotovoltaici e batterie accumulo",
+      "Illuminazione a LED ed esterni",
+      "Citofonia e videocitofonia",
+      "Domotica e automazioni",
+    ],
+  },
+  {
+    slug: "pittura-cartongesso-finiture",
+    name: "Pittura, Cartongesso & Finiture",
+    subcategories: [
+      "Pittura d'interni ed esterni",
+      "Pareti e contropareti in cartongesso",
+      "Stucchi e decorazioni",
+      "Trattamenti muffa e anticondensa",
+      "Verniciatura serramenti e ringhiere",
+    ],
+  },
+  {
+    slug: "serramenti-infissi-fabbro",
+    name: "Serramenti, Infissi & Fabbro",
+    subcategories: [
+      "Sostituzione e posa infissi PVC/Alluminio/Legno",
+      "Tapparelle, persiane e zanzariere",
+      "Porte blindate e serrature",
+      "Cancelli, inferriate e carpenteria metallica",
+      "Tende da sole e pergole",
+    ],
+  },
+  {
+    slug: "pavimenti-rivestimenti",
+    name: "Pavimenti & Rivestimenti",
+    subcategories: [
+      "Posa piastrelle e ceramica",
+      "Parquet e laminati",
+      "Resine e pavimenti industriali",
+      "Levigatura e lucidatura marmo/legno",
+      "Posa autobloccanti ed esterni",
+    ],
+  },
+  {
+    slug: "giardinaggio-esterni",
+    name: "Giardinaggio & Esterni",
+    subcategories: [
+      "Manutenzione giardini e prato",
+      "Potatura alberi e alto fusto",
+      "Impianti di irrigazione",
+      "Abbattimento e pulizia terreni",
+      "Piscine e arredo giardino",
+    ],
+  },
+  {
+    slug: "pulizie-sanificazioni-sgomberi",
+    name: "Pulizie, Sanificazioni & Sgomberi",
+    subcategories: [
+      "Pulizie post-cantiere e ristrutturazione",
+      "Sgombero cantine, soffitte e locali",
+      "Pulizia vetrate e facciate",
+      "Sanificazioni e disinfestazioni",
+    ],
+  },
+  {
+    slug: "traslochi-trasporti",
+    name: "Traslochi & Trasporti",
+    subcategories: [
+      "Traslochi abitazioni e uffici",
+      "Noleggio autoscala con operatore",
+      "Imballaggio e smontaggio mobili",
+      "Trasporto merci ed attrezzature",
+    ],
+  },
+  {
+    slug: "tecnici-pratiche-edilizie",
+    name: "Tecnici & Pratiche Edilizie",
+    subcategories: [
+      "Geometri e progettazione",
+      "Attestato Prestazione Energetica (APE)",
+      "Pratiche edilizie (CILA, SCIA, DOCFA)",
+      "Sicurezza cantieri e direzione lavori",
+      "Pratiche Bonus e detrazioni fiscali",
+    ],
+  },
+] as const;
+
+export const SERVICE_CATEGORIES_CORE: readonly string[] = SERVICE_CATEGORY_CATALOG_CORE.map((c) => c.name);
+
+export const SERVICE_SUBCATEGORIES_CORE: Record<string, readonly string[]> = Object.fromEntries(
+  SERVICE_CATEGORY_CATALOG_CORE.map((c) => [c.name, c.subcategories])
+);
+
 export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
-  Idraulica: ["Idraulica", "Idraulico", "Riparazione Elettrodomestici"],
-  Idraulico: ["Idraulico", "Idraulica"],
-  Termoidraulica: ["Termoidraulica", "Installazione Condizionatori"],
-  "Elettricità": ["Elettricità", "Elettricista"],
-  Edilizia: ["Edilizia", "Ristrutturazioni", "Ristrutturazione Casa", "Geometra"],
-  Imbiancatura: ["Imbiancatura", "Imbianchino"],
-  Imbianchino: ["Imbianchino", "Imbiancatura"],
-  Giardinaggio: ["Giardinaggio", "Giardiniere"],
-  Giardiniere: ["Giardiniere", "Giardinaggio"],
-  "Consulenti Luce e Gas": ["Consulenti Luce e Gas", "Broker"],
+  "Edilizia & Muratura": ["Edilizia & Muratura", "Edilizia", "Ristrutturazioni", "Ristrutturazione Casa", "Muratore"],
+  "Idraulica & Termoidraulica": [
+    "Idraulica & Termoidraulica",
+    "Idraulica",
+    "Idraulico",
+    "Termoidraulica",
+    "Installazione Condizionatori",
+    "Caldaie e Climatizzazione",
+    "Pompe di Calore",
+    "Spurghi",
+    "Riparazione Elettrodomestici",
+  ],
+  "Elettricità & Fotovoltaico": [
+    "Elettricità & Fotovoltaico",
+    "Elettricità",
+    "Elettricista",
+    "Installazione Fotovoltaico",
+    "Domotica",
+    "Sicurezza e Allarmi",
+  ],
+  "Pittura, Cartongesso & Finiture": [
+    "Pittura, Cartongesso & Finiture",
+    "Imbiancatura",
+    "Imbianchino",
+    "Cartongesso",
+  ],
+  "Serramenti, Infissi & Fabbro": [
+    "Serramenti, Infissi & Fabbro",
+    "Serramenti e Infissi",
+    "Fabbro",
+    "Zanzariere",
+    "Tende da Sole e Pergole",
+    "Falegname",
+  ],
+  "Pavimenti & Rivestimenti": ["Pavimenti & Rivestimenti", "Pavimenti e Rivestimenti"],
+  "Giardinaggio & Esterni": ["Giardinaggio & Esterni", "Giardinaggio", "Giardiniere"],
+  "Pulizie, Sanificazioni & Sgomberi": [
+    "Pulizie, Sanificazioni & Sgomberi",
+    "Pulizia",
+    "Pulizie a Fondo",
+    "Svuota Cantine",
+    "Disinfestazione",
+  ],
+  "Traslochi & Trasporti": ["Traslochi & Trasporti", "Traslochi", "Trasporti", "NCC", "Noleggio con Conducente"],
+  "Tecnici & Pratiche Edilizie": [
+    "Tecnici & Pratiche Edilizie",
+    "Geometra",
+    "Architetto / Interior Designer",
+    "Consulenti Luce e Gas",
+    "Broker",
+  ],
+  Idraulica: ["Idraulica", "Idraulico", "Idraulica & Termoidraulica", "Riparazione Elettrodomestici"],
+  Idraulico: ["Idraulico", "Idraulica", "Idraulica & Termoidraulica"],
+  Termoidraulica: ["Termoidraulica", "Installazione Condizionatori", "Idraulica & Termoidraulica"],
+  "Elettricità": ["Elettricità", "Elettricista", "Elettricità & Fotovoltaico"],
+  Edilizia: ["Edilizia", "Edilizia & Muratura", "Ristrutturazioni", "Ristrutturazione Casa", "Geometra"],
+  Imbiancatura: ["Imbiancatura", "Imbianchino", "Pittura, Cartongesso & Finiture"],
+  Imbianchino: ["Imbianchino", "Imbiancatura", "Pittura, Cartongesso & Finiture"],
+  Giardinaggio: ["Giardinaggio", "Giardiniere", "Giardinaggio & Esterni"],
+  Giardiniere: ["Giardiniere", "Giardinaggio", "Giardinaggio & Esterni"],
+  "Consulenti Luce e Gas": ["Consulenti Luce e Gas", "Broker", "Tecnici & Pratiche Edilizie"],
   "Altri Servizi": [
     "Altri Servizi",
     "Pulizia",
@@ -211,6 +386,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     owner_id TEXT,
     nome TEXT NOT NULL,
     categorie TEXT[] NOT NULL DEFAULT '{}',
+    sottocategorie TEXT[] NOT NULL DEFAULT '{}',
     zone TEXT[] NOT NULL DEFAULT '{}',
     piva TEXT DEFAULT '',
     descrizione TEXT DEFAULT '',
@@ -253,6 +429,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS nome TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS owner_id TEXT`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS categorie TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS sottocategorie TEXT[] NOT NULL DEFAULT '{}'`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS zone TEXT[] NOT NULL DEFAULT '{}'`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS piva TEXT DEFAULT ''`,
   `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT ''`,
@@ -492,6 +669,107 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_artigiano ON prodotti_marketplace (artigiano_id, creato_il DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_cat_sub ON prodotti_marketplace (categoria, sottocategoria, condizione)`,
+  `CREATE TABLE IF NOT EXISTS richieste (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    client_name TEXT NOT NULL DEFAULT '',
+    titolo TEXT NOT NULL,
+    categoria TEXT NOT NULL DEFAULT 'Altri Servizi',
+    sottocategoria TEXT DEFAULT '',
+    zona TEXT NOT NULL DEFAULT '',
+    budget TEXT DEFAULT '',
+    descrizione TEXT NOT NULL DEFAULT '',
+    urgente BOOLEAN NOT NULL DEFAULT FALSE,
+    stato TEXT NOT NULL DEFAULT 'aperta',
+    risposte_count INTEGER NOT NULL DEFAULT 0,
+    risposta_accettata TEXT,
+    foto JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS sottocategoria TEXT DEFAULT ''`,
+  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS risposte_count INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS risposta_accettata TEXT`,
+  `CREATE INDEX IF NOT EXISTS idx_richieste_client ON richieste (client_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_richieste_cat_stato ON richieste (categoria, stato, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS risposte (
+    id TEXT PRIMARY KEY,
+    richiesta_id TEXT NOT NULL,
+    azienda_id TEXT NOT NULL,
+    azienda_nome TEXT NOT NULL DEFAULT '',
+    azienda_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    prezzo NUMERIC(12,2) NOT NULL DEFAULT 0,
+    durata_giorni INTEGER NOT NULL DEFAULT 1,
+    messaggio TEXT NOT NULL DEFAULT '',
+    stato TEXT NOT NULL DEFAULT 'inviata',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_risposte_richiesta ON risposte (richiesta_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_risposte_azienda ON risposte (azienda_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS messaggi (
+    id TEXT PRIMARY KEY,
+    risposta_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    sender_role TEXT NOT NULL DEFAULT 'privato',
+    sender_name TEXT NOT NULL DEFAULT '',
+    testo TEXT NOT NULL DEFAULT '',
+    letto BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_messaggi_risposta ON messaggi (risposta_id, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS notifiche (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    titolo TEXT NOT NULL DEFAULT '',
+    testo TEXT NOT NULL DEFAULT '',
+    link TEXT DEFAULT '',
+    letto BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notifiche_user ON notifiche (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS file_blobs (
+    path TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    filename TEXT NOT NULL DEFAULT 'foto.jpg',
+    data_base64 TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    is_public BOOLEAN NOT NULL DEFAULT TRUE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_file_blobs_owner ON file_blobs (owner_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS categorie_servizi (
+    slug TEXT PRIMARY KEY,
+    nome TEXT UNIQUE NOT NULL,
+    ordine INTEGER NOT NULL DEFAULT 0,
+    attiva BOOLEAN NOT NULL DEFAULT TRUE
+  )`,
+  `CREATE TABLE IF NOT EXISTS sottocategorie_servizi (
+    slug TEXT PRIMARY KEY,
+    categoria_slug TEXT NOT NULL REFERENCES categorie_servizi(slug) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    ordine INTEGER NOT NULL DEFAULT 0,
+    attiva BOOLEAN NOT NULL DEFAULT TRUE,
+    UNIQUE (categoria_slug, nome)
+  )`,
+  ...SERVICE_CATEGORY_CATALOG_CORE.flatMap((cat, catIdx) => {
+    const safeCatSlug = cat.slug.replace(/'/g, "''");
+    const safeCatName = cat.name.replace(/'/g, "''");
+    return [
+      `INSERT INTO categorie_servizi (slug, nome, ordine, attiva) VALUES ('${safeCatSlug}', '${safeCatName}', ${catIdx + 1}, TRUE) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`,
+      ...cat.subcategories.map((sub, subIdx) => {
+        const subSlug = `${cat.slug}-${sub
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")}`;
+        const safeSubName = sub.replace(/'/g, "''");
+        return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva) VALUES ('${subSlug}', '${safeCatSlug}', '${safeSubName}', ${subIdx + 1}, TRUE) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+      }),
+    ];
+  }),
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
   `DO $$
    DECLARE r RECORD;
@@ -608,8 +886,9 @@ export function mapAziendaRow(r: any, dropOwner = false) {
   const out: any = {
     id: String(r.id),
     nome: String(r.nome || ""),
-    categorie: Array.isArray(r.categorie) ? r.categorie : [],
-    zone: Array.isArray(r.zone) ? r.zone : [],
+    categorie: normalizeTextArray(r.categorie),
+    sottocategorie: normalizeTextArray(r.sottocategorie),
+    zone: normalizeTextArray(r.zone),
     piva: r.piva || "",
     descrizione: r.descrizione || "",
     telefono: r.telefono || "",
@@ -869,6 +1148,57 @@ export function mapCompanyReviewRow(r: any) {
   };
 }
 
+export function mapRichiestaRow(r: any) {
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    client_id: String(r.client_id || ""),
+    client_name: String(r.client_name || "").trim(),
+    titolo: String(r.titolo || ""),
+    categoria: String(r.categoria || "Altri Servizi"),
+    sottocategoria: String(r.sottocategoria || ""),
+    zona: String(r.zona || ""),
+    budget: String(r.budget || ""),
+    descrizione: String(r.descrizione || ""),
+    urgente: Boolean(r.urgente),
+    stato: (r.stato || "aperta") as "aperta" | "in_lavorazione" | "chiusa",
+    risposte_count: Number(r.risposte_count || 0),
+    risposta_accettata: r.risposta_accettata ? String(r.risposta_accettata) : undefined,
+    foto: normalizeJsonb(r.foto, [], "foto"),
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
+export function mapRispostaRow(r: any) {
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    richiesta_id: String(r.richiesta_id || ""),
+    azienda_id: String(r.azienda_id || ""),
+    azienda_nome: String(r.azienda_nome || ""),
+    azienda_verified: Boolean(r.azienda_verified),
+    prezzo: Number(r.prezzo) || 0,
+    durata_giorni: Number(r.durata_giorni) || 1,
+    messaggio: String(r.messaggio || ""),
+    stato: (r.stato || "inviata") as "inviata" | "accettata" | "rifiutata",
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
+export function mapMessaggioRow(r: any) {
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    risposta_id: String(r.risposta_id || ""),
+    sender_id: String(r.sender_id || ""),
+    sender_role: String(r.sender_role || "privato") as "privato" | "azienda",
+    sender_name: String(r.sender_name || ""),
+    testo: String(r.testo || ""),
+    letto: Boolean(r.letto),
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
 export function normalizeReviewCreatedAt(raw: unknown): string {
   const s = String(raw ?? "").trim();
   if (!s) return nowIsoCore();
@@ -927,6 +1257,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "owner_id",
     "nome",
     "categorie",
+    "sottocategorie",
     "zone",
     "piva",
     "descrizione",
@@ -1007,6 +1338,49 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "immagine_url",
     "creato_il",
   ],
+  richieste: [
+    "id",
+    "client_id",
+    "client_name",
+    "titolo",
+    "categoria",
+    "sottocategoria",
+    "zona",
+    "budget",
+    "descrizione",
+    "urgente",
+    "stato",
+    "risposte_count",
+    "risposta_accettata",
+    "foto",
+    "created_at",
+  ],
+  risposte: [
+    "id",
+    "richiesta_id",
+    "azienda_id",
+    "azienda_nome",
+    "azienda_verified",
+    "prezzo",
+    "durata_giorni",
+    "messaggio",
+    "stato",
+    "created_at",
+  ],
+  messaggi: [
+    "id",
+    "risposta_id",
+    "sender_id",
+    "sender_role",
+    "sender_name",
+    "testo",
+    "letto",
+    "created_at",
+  ],
+  notifiche: ["id", "user_id", "titolo", "testo", "link", "letto", "created_at"],
+  file_blobs: ["path", "owner_id", "content_type", "filename", "data_base64", "size_bytes", "is_public", "is_deleted", "created_at"],
+  categorie_servizi: ["slug", "nome", "ordine", "attiva"],
+  sottocategorie_servizi: ["slug", "categoria_slug", "nome", "ordine", "attiva"],
 };
 
 export function buildSchemaMetaFromInfoRows(rows: any[]): NeonSchemaMeta {
@@ -1099,7 +1473,17 @@ export function adaptArrayForColumn(
   return { cast: "::text[]", value: items };
 }
 
-const HOME_CATEGORY_CARD_LIST = [
+export const HOME_CATEGORY_CARD_LIST = [
+  "Idraulica & Termoidraulica",
+  "Elettricità & Fotovoltaico",
+  "Edilizia & Muratura",
+  "Pittura, Cartongesso & Finiture",
+  "Serramenti, Infissi & Fabbro",
+  "Pavimenti & Rivestimenti",
+  "Giardinaggio & Esterni",
+  "Pulizie, Sanificazioni & Sgomberi",
+  "Traslochi & Trasporti",
+  "Tecnici & Pratiche Edilizie",
   "Idraulica",
   "Termoidraulica",
   "Elettricità",
@@ -1117,32 +1501,58 @@ const normCatName = (s: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
 
-const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
-  idraulica: "Idraulica",
-  idraulico: "Idraulica",
-  "riparazione elettrodomestici": "Idraulica",
-  termoidraulica: "Termoidraulica",
-  "installazione condizionatori": "Termoidraulica",
-  elettricita: "Elettricità",
-  elettricista: "Elettricità",
-  edilizia: "Edilizia",
-  ristrutturazioni: "Edilizia",
-  "ristrutturazione casa": "Edilizia",
-  geometra: "Edilizia",
-  imbiancatura: "Imbiancatura",
-  imbianchino: "Imbiancatura",
-  giardinaggio: "Giardinaggio",
-  giardiniere: "Giardinaggio",
-  "consulenti luce e gas": "Consulenti Luce e Gas",
-  broker: "Consulenti Luce e Gas",
+export const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
+  "edilizia & muratura": "Edilizia & Muratura",
+  edilizia: "Edilizia & Muratura",
+  ristrutturazioni: "Edilizia & Muratura",
+  "ristrutturazione casa": "Edilizia & Muratura",
+  muratore: "Edilizia & Muratura",
+  "idraulica & termoidraulica": "Idraulica & Termoidraulica",
+  idraulica: "Idraulica & Termoidraulica",
+  idraulico: "Idraulica & Termoidraulica",
+  termoidraulica: "Idraulica & Termoidraulica",
+  "installazione condizionatori": "Idraulica & Termoidraulica",
+  "caldaie e climatizzazione": "Idraulica & Termoidraulica",
+  "pompe di calore": "Idraulica & Termoidraulica",
+  spurghi: "Idraulica & Termoidraulica",
+  "riparazione elettrodomestici": "Idraulica & Termoidraulica",
+  "elettricita & fotovoltaico": "Elettricità & Fotovoltaico",
+  elettricita: "Elettricità & Fotovoltaico",
+  elettricista: "Elettricità & Fotovoltaico",
+  "installazione fotovoltaico": "Elettricità & Fotovoltaico",
+  domotica: "Elettricità & Fotovoltaico",
+  "sicurezza e allarmi": "Elettricità & Fotovoltaico",
+  "pittura, cartongesso & finiture": "Pittura, Cartongesso & Finiture",
+  imbiancatura: "Pittura, Cartongesso & Finiture",
+  imbianchino: "Pittura, Cartongesso & Finiture",
+  cartongesso: "Pittura, Cartongesso & Finiture",
+  "serramenti, infissi & fabbro": "Serramenti, Infissi & Fabbro",
+  "serramenti e infissi": "Serramenti, Infissi & Fabbro",
+  fabbro: "Serramenti, Infissi & Fabbro",
+  zanzariere: "Serramenti, Infissi & Fabbro",
+  "tende da sole e pergole": "Serramenti, Infissi & Fabbro",
+  falegname: "Serramenti, Infissi & Fabbro",
+  "pavimenti & rivestimenti": "Pavimenti & Rivestimenti",
+  "pavimenti e rivestimenti": "Pavimenti & Rivestimenti",
+  "giardinaggio & esterni": "Giardinaggio & Esterni",
+  giardinaggio: "Giardinaggio & Esterni",
+  giardiniere: "Giardinaggio & Esterni",
+  "pulizie, sanificazioni & sgomberi": "Pulizie, Sanificazioni & Sgomberi",
+  pulizia: "Pulizie, Sanificazioni & Sgomberi",
+  "pulizie a fondo": "Pulizie, Sanificazioni & Sgomberi",
+  "svuota cantine": "Pulizie, Sanificazioni & Sgomberi",
+  disinfestazione: "Pulizie, Sanificazioni & Sgomberi",
+  "traslochi & trasporti": "Traslochi & Trasporti",
+  traslochi: "Traslochi & Trasporti",
+  trasporti: "Traslochi & Trasporti",
+  ncc: "Traslochi & Trasporti",
+  "noleggio con conducente": "Traslochi & Trasporti",
+  "tecnici & pratiche edilizie": "Tecnici & Pratiche Edilizie",
+  geometra: "Tecnici & Pratiche Edilizie",
+  "architetto / interior designer": "Tecnici & Pratiche Edilizie",
+  "consulenti luce e gas": "Tecnici & Pratiche Edilizie",
+  broker: "Tecnici & Pratiche Edilizie",
   "altri servizi": "Altri Servizi",
-  pulizia: "Altri Servizi",
-  "pulizie a fondo": "Altri Servizi",
-  trasporti: "Altri Servizi",
-  "svuota cantine": "Altri Servizi",
-  zanzariere: "Altri Servizi",
-  ncc: "Altri Servizi",
-  "noleggio con conducente": "Altri Servizi",
   catering: "Altri Servizi",
   assicurazione: "Altri Servizi",
   "investigatore privato": "Altri Servizi",

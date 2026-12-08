@@ -18,9 +18,6 @@ export const NAV_ITEMS = [
     { label: "Contatti", to: "/#contatti", id: "header-nav-contatti" },
 ];
 
-// Mostrata solo dopo l'iscrizione (privati e aziende): l'analisi bolletta vive nell'area riservata.
-const ANALISI_ITEM = { label: "Analisi Energetica", to: "/analisi-energetica", id: "header-nav-analisi" };
-
 export function scrollToSection(hash) {
     const id = hash.replace(/^#/, "");
     if (!id) return;
@@ -36,10 +33,7 @@ export default function Header() {
     const navigate = useNavigate();
     const location = useLocation();
 
-    // L'analisi energetica compare nel menu solo per privati/aziende loggati (dopo l'iscrizione).
-    const navItems = user
-        ? [...NAV_ITEMS.slice(0, 5), ANALISI_ITEM, ...NAV_ITEMS.slice(5)]
-        : NAV_ITEMS;
+    const navItems = NAV_ITEMS;
 
     useEffect(() => {
         if (!user) {

@@ -208,16 +208,15 @@ export default function PrivacyPolicy() {
                                 </ul>
                             </div>
 
-                            {/* E. Analisi Bolletta AI */}
+                            {/* E. Documenti e allegati tecnici */}
                             <div className="p-4 rounded-xl border border-white/10 bg-white/5">
                                 <h3 className="font-semibold text-white text-sm mb-1.5 flex items-center gap-2">
                                     <span className="h-2 w-2 rounded-full bg-brand" />
-                                    E. Servizio di Analisi Energetica Bollette (Strumento AI)
+                                    E. Fotografie dei Lavori e Documentazione Allegata
                                 </h3>
                                 <ul className="space-y-1.5 text-xs text-slate-300 list-disc list-inside">
-                                    <li><strong>File caricati dall'utente:</strong> bollette di energia elettrica o gas in formato PDF o immagini (JPG, PNG, WEBP) trasmesse volontariamente dall'interessato.</li>
-                                    <li><strong>Trattamento in memoria volatile:</strong> i file caricati sono conservati unicamente nella memoria temporanea (RAM) del server per il tempo strettamente necessario a eseguire la chiamata verso il servizio di intelligenza artificiale. I file originali (PDF/immagini) non vengono archiviati permanentemente nello storage dei file della piattaforma.</li>
-                                    <li><strong>Dati tecnici estratti:</strong> l'elaborazione estrae esclusivamente parametri tecnici di consumo e fatturazione: fornitore, tipologia di fornitura, consumi annui (kWh o Smc), costo materia prima, spesa annua stimata, codici identificativi tecnici di fornitura (POD per energia elettrica, PDR per gas) e note tecniche di risparmio. Tali parametri sintetici vengono salvati nella scheda lead dell'utente.</li>
+                                    <li><strong>Immagini caricate dall'utente:</strong> fotografie dei locali o degli interventi (JPG, PNG, WEBP) allegate volontariamente dall'interessato alle richieste di preventivo o ai profili azienda.</li>
+                                    <li><strong>Finalità esclusiva di preventivo:</strong> le immagini sono rese accessibili esclusivamente al titolare della richiesta e alle imprese della categoria/zona interessata per consentire la formulazione di preventivi accurati.</li>
                                 </ul>
                             </div>
 
@@ -288,8 +287,8 @@ export default function PrivacyPolicy() {
                                         <td className="py-2.5">Facoltativo per le imprese</td>
                                     </tr>
                                     <tr>
-                                        <td className="py-2.5 pr-4">Analisi tecnica delle bollette energetiche tramite intelligenza artificiale e calcolo stime di consumo</td>
-                                        <td className="py-2.5 pr-4">Art. 6(1)(b) — Esecuzione del servizio di scansione e stima richiesto volontariamente dall'interessato</td>
+                                        <td className="py-2.5 pr-4">Consulenze e preventivi energetici con professionisti qualificati</td>
+                                        <td className="py-2.5 pr-4">Art. 6(1)(b) — Esecuzione della richiesta inviata volontariamente dall'interessato</td>
                                         <td className="py-2.5">Facoltativo</td>
                                     </tr>
                                     <tr>
@@ -312,47 +311,17 @@ export default function PrivacyPolicy() {
                         </div>
                     </section>
 
-                    {/* 05. Trattamento AI */}
+                    {/* 05. Assenza di decisioni automatizzate */}
                     <section className="scroll-mt-28" id="ai-scan">
                         <h2 className="font-display font-bold text-xl text-white mb-3 flex items-center gap-2">
                             <span className="text-brand font-mono text-base">05.</span>
-                            Trattamento dei Documenti tramite Intelligenza Artificiale (Google Gemini)
+                            Assenza di Processi Decisionali Automatizzati (Art. 22 GDPR)
                         </h2>
                         <p>
-                            Nella sezione dedicata all'efficienza energetica e nel modulo di stima dei macchinari, la piattaforma integra
-                            chiamate API protette verso il modello di intelligenza artificiale fornito da Google (<code className="text-brand font-mono">gemini-3.8-flash</code>).
-                            In relazione a tale funzionalità si forniscono le seguenti garanzie:
+                            Il portale CasaLavoroPRO utilizza flussi di compilazione e gestione interamente manuali: l&apos;utente inserisce
+                            direttamente i dati delle richieste, degli annunci e dei profili professionali senza processi decisionali
+                            automatizzati né profilazioni algoritmiche vincolanti ai sensi dell&apos;art. 22 GDPR.
                         </p>
-
-                        <div className="mt-3 space-y-3">
-                            <div className="p-4 rounded-xl border border-white/10 bg-white/5 text-xs text-slate-300">
-                                <p className="font-semibold text-white mb-1">Assenza di decisioni automatizzate (Art. 22 GDPR)</p>
-                                <p>
-                                    L'elaborazione algoritmica effettua esclusivamente l'estrazione ottica del testo e l'organizzazione strutturata
-                                    dei valori numerici presenti nel documento (consumi in kWh, consumi gas in Smc, spesa materia energia).
-                                    Il sistema <strong>non adotta alcun processo decisionale automatizzato né produce effetti giuridici</strong> o
-                                    misure vincolanti a carico dell'utente. I valori di risparmio energetico e le stime sui mercati PUN/PSV costituiscono
-                                    simulazioni meramente orientative e non vincolanti.
-                                </p>
-                            </div>
-
-                            <div className="p-4 rounded-xl border border-white/10 bg-white/5 text-xs text-slate-300">
-                                <p className="font-semibold text-white mb-1">Volatilità dei file bolletta e localizzazione del servizio</p>
-                                <p>
-                                    I file originali (PDF o immagini fotografiche della bolletta) non vengono memorizzati in modo permanente
-                                    nell'archivio documentale del sito: essi vengono analizzati dal server in memoria volatile (RAM) e successivamente eliminati,
-                                    conservando unicamente i valori numerici e testuali sintetici del report nella scheda lead.
-                                </p>
-                                <div className="mt-2.5 space-y-2">
-                                    <div>
-                                        <LegalNotice type="DA VERIFICARE">Regione server e data residency per le API Google Gemini (indicare se data center UE o extra-UE)</LegalNotice>
-                                    </div>
-                                    <div>
-                                        <LegalNotice type="DA CONFERMARE">Termini contrattuali del fornitore Google Cloud / Google AI Enterprise in merito all'assenza di riutilizzo dei documenti caricati per l'addestramento dei modelli fondazionali</LegalNotice>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
                     </section>
 
                     {/* 06. Comunicazione e Destinatari */}
@@ -370,7 +339,7 @@ export default function PrivacyPolicy() {
                             </li>
                             <li>
                                 <strong>Fornitori di servizi tecnici e infrastrutturali:</strong> società terze fornitrici di servizi di hosting,
-                                connettività, archiviazione cloud, erogazione API di intelligenza artificiale (Google LLC) e gestione delle transazioni
+                                connettività, archiviazione cloud, invio email transazionali e gestione delle transazioni
                                 elettroniche di pagamento, designate quali Responsabili del Trattamento ai sensi dell'art. 28 GDPR ove prescritto.
                             </li>
                             <li>
@@ -392,7 +361,7 @@ export default function PrivacyPolicy() {
                         </h2>
                         <p>
                             I dati trattati dalla piattaforma sono archiviati primariamente all'interno dello Spazio Economico Europeo (SEE).
-                            Qualora singoli fornitori di servizi tecnologici o API (es. servizi cloud o fornitori di intelligenza artificiale)
+                            Qualora singoli fornitori di servizi tecnologici o infrastrutturali
                             elaborino dati al di fuori del territorio dello SEE, tale trasferimento avviene nel rispetto delle condizioni previste
                             dal Capo V del Regolamento (UE) 2016/679.
                         </p>
@@ -435,9 +404,8 @@ export default function PrivacyPolicy() {
                                 del documento e per la durata della permanenza dello status di "Azienda Verificata".
                             </li>
                             <li>
-                                <strong>File e dati per analisi energetica bollette:</strong> i file grafici o PDF della bolletta non vengono
-                                conservati permanentemente nello storage; i dati numerici sintetici estratti (lead) sono conservati per{" "}
-                                <LegalNotice type="DA CONFERMARE">Periodo di conservazione della scheda lead energetica (es. 12 mesi dalla simulazione)</LegalNotice>.
+                                <strong>Dati di richieste di consulenza energetica:</strong> conservati secondo i criteri ordinari delle richieste di preventivo per{" "}
+                                <LegalNotice type="DA CONFERMARE">Periodo di conservazione della scheda richiesta (es. 12 mesi)</LegalNotice>.
                             </li>
                             <li>
                                 <strong>Dati amministrativi, contabili e transazionali:</strong> conservati per 10 anni in conformità all'art. 2220

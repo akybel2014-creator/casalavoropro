@@ -21,7 +21,6 @@ const Registrati = lazy(() => import("@/pages/Registrati"));
 const NuovaRichiesta = lazy(() => import("@/pages/NuovaRichiesta"));
 const DashboardPrivato = lazy(() => import("@/pages/DashboardPrivato"));
 const DashboardAzienda = lazy(() => import("@/pages/DashboardAzienda"));
-const AnalisiEnergetica = lazy(() => import("@/pages/AnalisiEnergetica"));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
 const CambiaPassword = lazy(() => import("@/pages/CambiaPassword"));
 const ImpostaPassword = lazy(() => import("@/pages/ImpostaPassword"));
@@ -213,7 +212,7 @@ function App() {
                         <Route path="/dashboard" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
                         <Route path="/dashboard/azienda" element={<Navigate to="/dashboard" replace />} />
                         <Route path="/dashboard/:section" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
-                        <Route path="/analisi-energetica" element={<ProtectedRoute roles={["privato", "azienda"]}><DashLayout><AnalisiEnergetica /></DashLayout></ProtectedRoute>} />
+                        <Route path="/analisi-energetica" element={<Navigate to="/nuova-richiesta" replace />} />
                         <Route path="/admin/import" element={<AdminRoute><AdminImport /></AdminRoute>} />
                         <Route path="/payment/success" element={<PaymentSuccess />} />
                         <Route path="/payment/cancel" element={<PaymentCancel />} />

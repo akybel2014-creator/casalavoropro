@@ -127,3 +127,85 @@ export async function compressImageToDataUrl(file, { maxWidth = 960, maxHeight =
     const res = await compressImageWithMeta(file, { maxWidth, maxHeight, quality });
     return res.dataUrl;
 }
+
+const ALLOWED_WORK_IMG_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const EXT_TO_WORK_MIME = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+};
+
+export function resolveImageMimeClient(file) {
+    if (!file) return "";
+    const rawType = String(file.type || "").split(";")[0].trim().toLowerCase();
+    if (rawType === "image/jpg") return "image/jpeg";
+    if (ALLOWED_WORK_IMG_MIMES.has(rawType)) return rawType;
+    const ext = String(file.name || "").split(".").pop()?.trim().toLowerCase() || "";
+    return EXT_TO_WORK_MIME[ext] || "";
+}
+
+function dataUrlToBlobClient(dataUrl) {
+    const parts = String(dataUrl || "").split(",");
+    if (parts.length < 2) return null;
+    const mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+    const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const binStr = atob(parts[1]);
+    const len = binStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+}
+
+export async function prepareWorkPhotoFile(file, { maxBytes = 5 * 1024 * 1024, maxPreCompressBytes = 15 * 1024 * 1024 } = {}) {
+    if (!file) throw new Error("File immagine non valido.");
+    const mime = resolveImageMimeClient(file);
+    if (!mime) {
+        throw new Error(`Formato non supportato per "${file.name || "immagine"}". Usa JPG, PNG o WEBP.`);
+    }
+    if (file.size > maxPreCompressBytes) {
+        throw new Error(`La foto "${file.name}" supera il limite massimo di 15 MB.`);
+    }
+    if (file.size <= 1.5 * 1024 * 1024) {
+        const normalizedFile = file.type === mime ? file : new File([file], file.name || "foto.jpg", { type: mime });
+        return {
+            file: normalizedFile,
+            name: normalizedFile.name || "foto.jpg",
+            size: normalizedFile.size,
+            mime,
+        };
+    }
+    try {
+        const compressed = await compressImageWithMeta(
+            file.type?.startsWith("image/") ? file : new File([file], file.name || "foto.jpg", { type: mime }),
+            { maxWidth: 1600, maxHeight: 1600, quality: 0.84 }
+        );
+        const blob = dataUrlToBlobClient(compressed.dataUrl);
+        if (blob && blob.size > 0 && blob.size <= maxBytes) {
+            const ext = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
+            const baseName = String(file.name || "foto").replace(/\.[^.]+$/, "");
+            const outFile = new File([blob], `${baseName}.${ext}`, { type: blob.type });
+            return {
+                file: outFile,
+                name: outFile.name,
+                size: outFile.size,
+                mime: blob.type,
+            };
+        }
+    } catch {
+        // fallback al check diretto sotto
+    }
+    if (file.size > maxBytes) {
+        throw new Error(`La foto "${file.name}" supera il limite di 5 MB anche dopo l'ottimizzazione.`);
+    }
+    const normalizedFile = file.type === mime ? file : new File([file], file.name || "foto.jpg", { type: mime });
+    return {
+        file: normalizedFile,
+        name: normalizedFile.name || "foto.jpg",
+        size: normalizedFile.size,
+        mime,
+    };
+}
+

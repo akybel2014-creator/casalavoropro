@@ -19,10 +19,8 @@ import {
     ExternalLink,
     ShieldCheck,
     Building2,
-    AlertTriangle,
     ArrowRight,
     FileText,
-    Sparkles,
     Thermometer,
     Layers,
     Search
@@ -555,48 +553,32 @@ export default function ArticleEfficienzaEnergetica() {
                         </div>
                     </section>
 
-                    {/* Sezione 6: Analisi della bolletta con AI su CasaLavoroPro */}
+                    {/* Sezione 6: Richiesta diretta a un tecnico su CasaLavoroPro */}
                     <section id="analisi-bolletta-casalavoropro" className="scroll-mt-32">
                         <h2 className="font-display font-bold text-xl sm:text-2xl text-white mb-4">
-                            6. Analisi della bolletta con AI su CasaLavoroPRO: funzionamento e limiti
+                            6. Valutazione energetica con un tecnico qualificato su CasaLavoroPRO
                         </h2>
                         <p className="mb-4">
-                            Sulla piattaforma CasaLavoroPRO è attiva la funzione dedicata all'<strong>Analisi Energetica della Bolletta</strong>, accessibile previa registrazione o accesso gratuito. Lo strumento è progettato per aiutare famiglie e privati a decifrare la complessità delle bollette di fornitura luce e gas.
+                            Sulla piattaforma CasaLavoroPRO puoi inviare direttamente una richiesta dettagliata alle imprese e ai tecnici della tua zona, allegando le foto dell&apos;impianto o dei locali per ricevere un sopralluogo e un preventivo chiaro senza intermediari.
                         </p>
 
                         <div className="rounded-2xl border border-brand/20 bg-gradient-to-r from-navy-800 to-navy-700 p-6 my-6">
-                            <div className="flex items-center gap-2 mb-3">
-                                <Sparkles className="h-5 w-5 text-brand" />
-                                <h3 className="font-display font-bold text-white text-base">
-                                    Come funziona lo strumento digitale
-                                </h3>
-                            </div>
+                            <h3 className="font-display font-bold text-white text-base mb-3">
+                                Come richiedere una valutazione reale
+                            </h3>
                             <p className="text-xs sm:text-sm text-slate-300 mb-4">
-                                Caricando il file PDF della bolletta (o una foto nitida da smartphone nei formati JPEG, PNG o WEBP), un modello di intelligenza artificiale scansiona il documento ed estrae i dati essenziali: consumi fatturati distinti per fasce (F1, F2, F3), potenza impegnata in kW, spesa per la materia energia confrontata con le componenti fisse e gli oneri di sistema.
+                                Descrivi manualmente gli interventi che vuoi realizzare (sostituzione caldaia, climatizzazione, fotovoltaico o cappotto termico), scegli categoria e sottocategoria e allega le foto dei lavori da eseguire.
                             </p>
-                            
-                            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs sm:text-sm text-slate-200 space-y-2 mb-5">
-                                <p className="font-semibold text-amber-300 flex items-center gap-1.5">
-                                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                                    Chiarimenti e limiti importanti dello strumento:
-                                </p>
-                                <ul className="list-disc pl-5 space-y-1 text-xs text-slate-300">
-                                    <li><strong>Nessun risparmio garantito:</strong> le percentuali o le cifre stimate sono proiezioni indicative e non costituiscono una promessa contrattuale di risparmio.</li>
-                                    <li><strong>Non sostituisce una diagnosi energetica:</strong> l'algoritmo legge esclusivamente la bolletta e non conosce la tipologia di muratura, gli infissi o gli impianti fisici della casa.</li>
-                                    <li><strong>Dipendenza dai dati forniti:</strong> la precisione dell'estrazione dipende dalla nitidezza del documento e dalla completezza dei periodi di fatturazione caricati.</li>
-                                </ul>
-                            </div>
 
                             <div className="flex flex-col sm:flex-row items-center gap-3">
                                 <Button asChild className="w-full sm:w-auto bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold rounded-xl">
-                                    <Link to="/analisi-energetica" className="flex items-center gap-2">
-                                        <Sparkles className="h-4 w-4" />
-                                        Accedi all'Analisi Energetica Bolletta
+                                    <Link to="/nuova-richiesta?categoria=Elettricit%C3%A0%20%26%20Fotovoltaico" className="flex items-center gap-2">
+                                        Richiedi preventivo a un tecnico
                                         <ArrowRight className="h-4 w-4" />
                                     </Link>
                                 </Button>
                                 <span className="text-xs text-slate-400">
-                                    Strumento preliminare gratuito disponibile nell'area riservata
+                                    Servizio gratuito per privati e famiglie
                                 </span>
                             </div>
                         </div>

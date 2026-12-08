@@ -13,11 +13,8 @@ import {
     MapPin,
     Pencil,
     CalendarDays,
-    Sparkles,
     CheckCircle2,
     RotateCcw,
-    Camera,
-    Upload,
     Package,
     FileSpreadsheet,
     AlertCircle,
@@ -31,7 +28,6 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageWithMeta } from "@/lib/img";
 import { buildBulkCsvTemplate, parseCsvBulkCatalog } from "@/lib/csvCatalog";
 import { annuncioImg, prezzoLabel, FILES_BASE } from "@/components/AnnuncioCard";
 import { PrenotazioniList } from "@/components/PrenotazioniList";
@@ -75,33 +71,12 @@ function toForm(a, zoneDefault) {
     };
 }
 
-async function prepareAiImageBlob(file) {
-    try {
-        const meta = await compressImageWithMeta(file, { maxWidth: 1400, maxHeight: 1400, quality: 0.85 });
-        const res = await fetch(meta.dataUrl);
-        const blob = await res.blob();
-        if (blob && blob.size > 0) {
-            const ext = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
-            return new File([blob], `ai-foto.${ext}`, { type: blob.type || "image/jpeg" });
-        }
-    } catch {
-        // Fallback al file originale se la compressione canvas non è supportata
-    }
-    return file;
-}
-
 function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onOpenBulkCsv }) {
     const editing = !!annuncio;
     const [open, setOpen] = useState(false);
     const [form, setForm] = useState(() => toForm(annuncio, zoneDefault));
     const [customSubMode, setCustomSubMode] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [aiBusy, setAiBusy] = useState(false);
-    const [aiPreviewUrl, setAiPreviewUrl] = useState("");
-    const [priceHighlighted, setPriceHighlighted] = useState(false);
-    const aiCameraRef = useRef(null);
-    const aiFileRef = useRef(null);
-    const prezzoRef = useRef(null);
     const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
     const isNoleggio = form.tipo === "noleggio";
     const isNuovo = form.tipo === "nuovo";
@@ -116,61 +91,6 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
         [meta]
     );
 
-    useEffect(() => {
-        return () => {
-            if (aiPreviewUrl) URL.revokeObjectURL(aiPreviewUrl);
-        };
-    }, [aiPreviewUrl]);
-
-    const matchCategoria = (aiCat) => {
-        const cats = Array.isArray(meta?.categorie) ? meta.categorie : [];
-        if (!aiCat || cats.length === 0) return "";
-        const norm = (s) => String(s).toLowerCase().trim();
-        const exact = cats.find((c) => norm(c) === norm(aiCat));
-        if (exact) return exact;
-        return cats.find((c) => norm(c).includes(norm(aiCat)) || norm(aiCat).includes(norm(c))) || "";
-    };
-
-    const aiFill = async (file) => {
-        if (!file) return;
-        const preview = URL.createObjectURL(file);
-        setAiPreviewUrl((prev) => {
-            if (prev) URL.revokeObjectURL(prev);
-            return preview;
-        });
-        setAiBusy(true);
-        try {
-            const uploadable = await prepareAiImageBlob(file);
-            const fd = new FormData();
-            fd.append("file", uploadable);
-            const { data } = await api.post("/annunci/ai-compila-foto", fd, {
-                headers: { "Content-Type": "multipart/form-data" },
-            });
-            const cat = matchCategoria(data?.categoria) || (meta?.categorie?.includes("Altro") ? "Altro" : "");
-            setCustomSubMode(false);
-            setForm((f) => ({
-                ...f,
-                titolo: String(data?.titolo || "").trim() || f.titolo,
-                categoria: cat || f.categoria,
-                sottocategoria: "",
-                descrizione: String(data?.descrizione || "").trim() || f.descrizione,
-            }));
-            setPriceHighlighted(true);
-            toast.success("Campi compilati con AI. Inserisci solo il prezzo per pubblicare.");
-            setTimeout(() => {
-                prezzoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-                prezzoRef.current?.focus();
-                prezzoRef.current?.select?.();
-            }, 180);
-        } catch (err) {
-            toast.error(formatApiError(err));
-        } finally {
-            setAiBusy(false);
-            if (aiCameraRef.current) aiCameraRef.current.value = "";
-            if (aiFileRef.current) aiFileRef.current.value = "";
-        }
-    };
-
     const openChange = (v) => {
         setOpen(v);
         if (v) {
@@ -180,11 +100,6 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                 ? meta.sottocategorie[nextForm.categoria]
                 : [];
             setCustomSubMode(Boolean(nextForm.sottocategoria) && !list.includes(nextForm.sottocategoria));
-            setPriceHighlighted(false);
-            setAiPreviewUrl((prev) => {
-                if (prev) URL.revokeObjectURL(prev);
-                return "";
-            });
         }
     };
 
@@ -236,7 +151,6 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
             const { data } = await api.post("/annunci", body);
             toast.success("Annuncio pubblicato.");
             setOpen(false);
-            setPriceHighlighted(false);
             setCustomSubMode(false);
             setForm({ ...EMPTY, zona: zoneDefault || "" });
             onCreated(data);
@@ -280,98 +194,6 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                 <FileSpreadsheet className="h-3.5 w-3.5" />
                                 Importazione massiva CSV
                             </button>
-                        </div>
-                    )}
-
-                    {!editing && (
-                        <div className="rounded-2xl border border-brand/40 bg-brand/5 p-3.5 space-y-2.5" data-testid="annuncio-ai-assist">
-                            <input
-                                ref={aiCameraRef}
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                className="hidden"
-                                data-testid="annuncio-ai-camera-input"
-                                onChange={(e) => aiFill(e.target.files?.[0])}
-                            />
-                            <input
-                                ref={aiFileRef}
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp,image/*"
-                                className="hidden"
-                                data-testid="annuncio-ai-photo-input"
-                                onChange={(e) => aiFill(e.target.files?.[0])}
-                            />
-
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 text-sm font-display font-bold text-white">
-                                    <Sparkles className="h-4 w-4 text-brand" />
-                                    Compila con una foto (AI)
-                                </span>
-                                {aiBusy && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        Elaborazione…
-                                    </span>
-                                )}
-                            </div>
-
-                            {aiBusy ? (
-                                <div
-                                    data-testid="annuncio-ai-loading"
-                                    className="flex items-center gap-3 rounded-xl border border-brand/30 bg-navy/80 px-3.5 py-3"
-                                >
-                                    {aiPreviewUrl ? (
-                                        <img
-                                            src={aiPreviewUrl}
-                                            alt="Anteprima foto in analisi"
-                                            className="h-12 w-12 rounded-lg object-cover border border-white/15 shrink-0"
-                                        />
-                                    ) : (
-                                        <div className="h-12 w-12 rounded-lg bg-brand/15 flex items-center justify-center shrink-0">
-                                            <Loader2 className="h-5 w-5 text-brand animate-spin" />
-                                        </div>
-                                    )}
-                                    <div className="min-w-0">
-                                        <p className="text-xs font-semibold text-white flex items-center gap-1.5">
-                                            <Loader2 className="h-3.5 w-3.5 text-brand animate-spin shrink-0" />
-                                            Analisi dell&apos;immagine in corso…
-                                        </p>
-                                        <p className="mt-0.5 text-[11px] text-slate-400">
-                                            Riconoscimento in corso per compilare Titolo, Categoria e Descrizione.
-                                        </p>
-                                    </div>
-                                </div>
-                            ) : (
-                                <>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                        <Button
-                                            type="button"
-                                            onClick={() => aiCameraRef.current?.click()}
-                                            disabled={aiBusy}
-                                            data-testid="annuncio-ai-camera-button"
-                                            className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold"
-                                        >
-                                            <Camera className="h-4 w-4 mr-2" />
-                                            Scatta foto
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            onClick={() => aiFileRef.current?.click()}
-                                            disabled={aiBusy}
-                                            data-testid="annuncio-ai-photo-button"
-                                            className="rounded-xl border-brand/50 bg-navy/60 text-white hover:bg-brand/15 font-semibold"
-                                        >
-                                            <Upload className="h-4 w-4 mr-2 text-brand" />
-                                            Carica immagine
-                                        </Button>
-                                    </div>
-                                    <p className="text-xs text-slate-400 text-center">
-                                        Scatta o carica una foto dell&apos;attrezzo o del mezzo: l&apos;AI compila Titolo, Categoria e Descrizione. Ti resta solo il prezzo.
-                                    </p>
-                                </>
-                            )}
                         </div>
                     )}
 
@@ -474,38 +296,18 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                             />
                         </div>
 
-                        <div
-                            className={`space-y-2 rounded-xl transition-all ${
-                                priceHighlighted
-                                    ? "p-2.5 -m-1 border border-brand/60 bg-brand/10 ring-2 ring-brand/40"
-                                    : ""
-                            }`}
-                            data-testid="annuncio-prezzo-wrapper"
-                        >
-                            <div className="flex items-center justify-between gap-2">
-                                <Label className={priceHighlighted ? "text-brand font-bold" : "text-slate-300"}>
-                                    Prezzo (€)
-                                </Label>
-                                {priceHighlighted && (
-                                    <span className="text-[11px] font-semibold text-brand">
-                                        Da compilare
-                                    </span>
-                                )}
-                            </div>
+                        <div className="space-y-2" data-testid="annuncio-prezzo-wrapper">
+                            <Label className="text-slate-300">Prezzo (€)</Label>
                             <Input
                                 required
                                 type="number"
                                 step="0.01"
                                 min="0.01"
-                                ref={prezzoRef}
                                 value={form.prezzo}
-                                onChange={(e) => {
-                                    set("prezzo")(e.target.value);
-                                    if (e.target.value) setPriceHighlighted(false);
-                                }}
+                                onChange={(e) => set("prezzo")(e.target.value)}
                                 placeholder="Es. 50"
                                 data-testid="annuncio-prezzo-input"
-                                className={`${inputCls} ${priceHighlighted ? "border-brand focus-visible:ring-brand" : ""}`}
+                                className={inputCls}
                             />
                         </div>
 
@@ -561,7 +363,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                     </div>
                     <Button
                         type="submit"
-                        disabled={busy || aiBusy || !form.categoria}
+                        disabled={busy || !form.categoria}
                         data-testid="annuncio-submit-button"
                         className="w-full rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold"
                     >
@@ -946,8 +748,8 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
         setUploading(true);
         try {
             const fd = new FormData();
-            files.forEach((f) => fd.append("files", f));
-            const { data } = await api.post(`/annunci/${a.id}/foto`, fd, { headers: { "Content-Type": "multipart/form-data" } });
+            files.forEach((f) => fd.append("files", f, f.name || "foto.jpg"));
+            const { data } = await api.post(`/annunci/${a.id}/foto`, fd);
             onChange(data);
             toast.success("Foto caricate!");
         } catch (err) {

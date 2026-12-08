@@ -1,86 +1,50 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Wrench, Flame, Zap, Hammer, Paintbrush, Trees, LayoutGrid, ArrowUpRight } from "lucide-react";
+import {
+    Wrench,
+    Zap,
+    Hammer,
+    Paintbrush,
+    Trees,
+    DoorOpen,
+    Layers,
+    Droplets,
+    Truck,
+    FileCheck2,
+    ArrowUpRight,
+} from "lucide-react";
 import { api } from "@/lib/api";
+import {
+    SERVICE_CATEGORY_CATALOG,
+    SERVICE_CATEGORIES,
+    resolveCanonicalCategory,
+} from "@/lib/serviceCategories";
 
-export const CATEGORIES = [
-    { name: "Idraulica", icon: Wrench, id: "category-card-idraulica" },
-    { name: "Termoidraulica", icon: Flame, id: "category-card-termoidraulica" },
-    { name: "Elettricità", icon: Zap, id: "category-card-elettricita" },
-    { name: "Edilizia", icon: Hammer, id: "category-card-edilizia" },
-    { name: "Imbiancatura", icon: Paintbrush, id: "category-card-imbiancatura" },
-    { name: "Giardinaggio", icon: Trees, id: "category-card-giardinaggio" },
-    { name: "Consulenti Luce e Gas", icon: Zap, id: "category-card-luce-gas" },
-    { name: "Altri Servizi", icon: LayoutGrid, id: "category-card-altri-servizi" },
-];
+export { SERVICE_CATEGORIES };
 
-// Elenco completo delle categorie di servizio selezionabili (registrazione azienda, nuova richiesta, filtri).
-// La griglia in home resta curata (CATEGORIES); qui c'è l'elenco completo deduplicato.
-export const SERVICE_CATEGORIES = [
-    "Assicurazione",
-    "Broker",
-    "Catering",
-    "Consulenti Luce e Gas",
-    "Edilizia",
-    "Elettricità",
-    "Geometra",
-    "Giardinaggio",
-    "Giardiniere",
-    "Idraulica",
-    "Idraulico",
-    "Imbiancatura",
-    "Imbianchino",
-    "Installazione Condizionatori",
-    "Investigatore Privato",
-    "NCC",
-    "Noleggio con Conducente",
-    "Pulizia",
-    "Pulizie a Fondo",
-    "Riparazione Elettrodomestici",
-    "Ristrutturazione Casa",
-    "Ristrutturazioni",
-    "Svuota Cantine",
-    "Termoidraulica",
-    "Trasporti",
-    "Zanzariere",
-    "Altri Servizi",
-];
+const CATEGORY_ICONS = {
+    "edilizia-muratura": Hammer,
+    "idraulica-termoidraulica": Wrench,
+    "elettricita-fotovoltaico": Zap,
+    "pittura-cartongesso-finiture": Paintbrush,
+    "serramenti-infissi-fabbro": DoorOpen,
+    "pavimenti-rivestimenti": Layers,
+    "giardinaggio-esterni": Trees,
+    "pulizie-sanificazioni-sgomberi": Droplets,
+    "traslochi-trasporti": Truck,
+    "tecnici-pratiche-edilizie": FileCheck2,
+};
+
+export const CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => ({
+    name: c.name,
+    icon: CATEGORY_ICONS[c.id] || Wrench,
+    id: `category-card-${c.id}`,
+    subcategories: c.subcategories,
+}));
 
 // Normalizza i nomi categoria (minuscolo, senza accenti) per allineare card e dati reali.
 const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-
-// Mappatura sinonimi e sottocategorie verso le 8 card principali della griglia
-const CATEGORY_MAP = {
-    "idraulica": "idraulica",
-    "idraulico": "idraulica",
-    "riparazione elettrodomestici": "idraulica",
-    "termoidraulica": "termoidraulica",
-    "installazione condizionatori": "termoidraulica",
-    "elettricita": "elettricita",
-    "elettricista": "elettricita",
-    "edilizia": "edilizia",
-    "ristrutturazioni": "edilizia",
-    "ristrutturazione casa": "edilizia",
-    "geometra": "edilizia",
-    "imbiancatura": "imbiancatura",
-    "imbianchino": "imbiancatura",
-    "giardinaggio": "giardinaggio",
-    "giardiniere": "giardinaggio",
-    "consulenti luce e gas": "consulenti luce e gas",
-    "broker": "consulenti luce e gas",
-    "altri servizi": "altri servizi",
-    "pulizia": "altri servizi",
-    "pulizie a fondo": "altri servizi",
-    "trasporti": "altri servizi",
-    "svuota cantine": "altri servizi",
-    "zanzariere": "altri servizi",
-    "ncc": "altri servizi",
-    "noleggio con conducente": "altri servizi",
-    "catering": "altri servizi",
-    "assicurazione": "altri servizi",
-    "investigatore privato": "altri servizi",
-};
 
 export default function CategoryGrid() {
     const [counts, setCounts] = useState({});
@@ -92,17 +56,17 @@ export default function CategoryGrid() {
             for (const cat of CATEGORIES) {
                 lookup[norm(cat.name)] = 0;
             }
-            if (data?.card_counts && typeof data.card_counts === "object") {
-                Object.entries(data.card_counts).forEach(([k, v]) => {
-                    lookup[norm(k)] = Number(v || 0);
-                });
-            } else {
-                Object.entries(data?.counts || {}).forEach(([k, v]) => {
-                    const n = norm(k);
-                    const target = CATEGORY_MAP[n] || n;
-                    lookup[target] = (lookup[target] || 0) + Number(v || 0);
-                });
-            }
+            const sourceMap =
+                data?.card_counts && typeof data.card_counts === "object" && Object.keys(data.card_counts).length > 0
+                    ? data.card_counts
+                    : data?.counts || {};
+            Object.entries(sourceMap).forEach(([k, v]) => {
+                const canonical = resolveCanonicalCategory(k) || k;
+                const key = norm(canonical);
+                if (Object.prototype.hasOwnProperty.call(lookup, key)) {
+                    lookup[key] = (lookup[key] || 0) + Number(v || 0);
+                }
+            });
             setCounts(lookup);
         } catch (err) {
             console.error("Errore caricamento conteggi categorie:", err);
@@ -116,14 +80,13 @@ export default function CategoryGrid() {
         const handleNewAziendaEvent = (e) => {
             const az = e?.detail;
             if (az) {
-                const cats = Array.isArray(az.categorie) && az.categorie.length > 0 ? az.categorie : ["Altri Servizi"];
+                const cats = Array.isArray(az.categorie) && az.categorie.length > 0 ? az.categorie : [];
                 setCounts((prev) => {
                     const next = { ...prev };
                     const matched = new Set();
                     for (const rawCat of cats) {
-                        const n = norm(rawCat);
-                        const target = CATEGORY_MAP[n] || "altri servizi";
-                        matched.add(target);
+                        const canonical = resolveCanonicalCategory(rawCat);
+                        if (canonical) matched.add(norm(canonical));
                     }
                     for (const target of matched) {
                         next[target] = (next[target] || 0) + 1;
@@ -177,7 +140,7 @@ export default function CategoryGrid() {
                     </Link>
                 </div>
 
-                <div className="mt-10 grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
+                <div className="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
                     {CATEGORIES.map((c, i) => {
                         const n = counts[norm(c.name)] || 0;
                         const label = `${n} ${n === 1 ? "azienda" : "aziende"}`;
@@ -187,18 +150,19 @@ export default function CategoryGrid() {
                             initial={{ opacity: 0, y: 28 }}
                             whileInView={{ opacity: 1, y: 0 }}
                             viewport={{ once: true, amount: 0.15 }}
-                            transition={{ duration: 0.55, delay: (i % 4) * 0.08 }}
+                            transition={{ duration: 0.55, delay: (i % 5) * 0.06 }}
                         >
                             <Link
                                 to={`/nuova-richiesta?categoria=${encodeURIComponent(c.name)}`}
                                 data-testid={c.id}
-                                className="group flex flex-col items-start h-full rounded-2xl border border-white/10 bg-navy-700/60 p-5 sm:p-6 hover:-translate-y-1.5 hover:border-brand/50 hover:shadow-xl hover:shadow-brand/10 transition-all duration-300"
+                                className="group flex flex-col items-start h-full rounded-2xl border border-white/10 bg-navy-700/60 p-5 hover:-translate-y-1.5 hover:border-brand/50 hover:shadow-xl hover:shadow-brand/10 transition-all duration-300"
                             >
-                                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-brand/15 text-brand group-hover:bg-brand group-hover:text-navy transition-all duration-300">
-                                    <c.icon className="h-6 w-6" />
+                                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-brand/15 text-brand group-hover:bg-brand group-hover:text-navy transition-all duration-300">
+                                    <c.icon className="h-5 w-5" />
                                 </span>
-                                <h3 className="mt-4 font-display font-bold text-white">{c.name}</h3>
-                                <p className="mt-1 text-xs sm:text-sm text-slate-400" data-testid={`${c.id}-count`}>{label}</p>
+                                <h3 className="mt-4 font-display font-bold text-white text-sm sm:text-base leading-snug">{c.name}</h3>
+                                <p className="mt-1 text-[11px] text-slate-400/90 line-clamp-1">{c.subcategories.slice(0, 2).join(", ")}</p>
+                                <p className="mt-auto pt-2 text-xs text-slate-400 font-medium" data-testid={`${c.id}-count`}>{label}</p>
                             </Link>
                         </motion.div>
                         );

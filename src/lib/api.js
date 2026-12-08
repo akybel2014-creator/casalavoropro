@@ -36,6 +36,14 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
+    if (config.data instanceof FormData && config.headers) {
+        if (typeof config.headers.delete === "function") {
+            config.headers.delete("Content-Type");
+        } else {
+            delete config.headers["Content-Type"];
+            delete config.headers["content-type"];
+        }
+    }
     try {
         const token = localStorage.getItem(TOKEN_KEY);
         if (token) {

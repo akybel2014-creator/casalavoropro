@@ -84,6 +84,7 @@ export interface AziendaDoc {
   owner_id: string;
   nome: string;
   categorie: string[];
+  sottocategorie?: string[];
   zone: string[];
   piva: string;
   descrizione: string;
@@ -124,6 +125,7 @@ export interface RichiestaDoc {
   client_name: string;
   titolo: string;
   categoria: string;
+  sottocategoria?: string;
   zona: string;
   budget: string;
   descrizione: string;
@@ -191,7 +193,8 @@ export interface NotificaDoc {
   id: string;
   user_id: string;
   titolo: string;
-  messaggio: string;
+  testo: string;
+  messaggio?: string;
   link?: string;
   letto: boolean;
   created_at: string;
@@ -428,6 +431,7 @@ export function notify(userId: string, titolo: string, messaggio: string, link =
     id: newId(),
     user_id: userId,
     titolo,
+    testo: messaggio,
     messaggio,
     link,
     letto: false,

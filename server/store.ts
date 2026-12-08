@@ -378,8 +378,12 @@ export function isPublicAziendaDoc(a: any): boolean {
   return !Boolean(a.suspended);
 }
 
-export function cleanAzienda(a: AziendaDoc, dropOwner = false) {
+export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = false) {
   const copy: any = { ...a };
+  copy.nome = String(copy.nome || copy.nome_ditta || copy.company_name || copy.name || "");
+  copy.categorie = Array.isArray(copy.categorie) ? copy.categorie : [];
+  copy.sottocategorie = Array.isArray(copy.sottocategorie) ? copy.sottocategorie : [];
+  copy.zone = Array.isArray(copy.zone) ? copy.zone : [];
   copy.indirizzo = copy.indirizzo || "";
   copy.indirizzo_2 = copy.indirizzo_2 || "";
   copy.indirizzo_3 = copy.indirizzo_3 || "";
@@ -387,11 +391,62 @@ export function cleanAzienda(a: AziendaDoc, dropOwner = false) {
     .map((s) => String(s || "").trim())
     .filter(Boolean);
   copy.foto = Array.isArray(copy.foto) ? copy.foto : [];
+  copy.verified = copy.verified !== undefined ? Boolean(copy.verified) : true;
+  copy.is_verified = copy.is_verified !== undefined ? Boolean(copy.is_verified) : copy.verified;
+  copy.verificata = copy.verificata !== undefined ? Boolean(copy.verificata) : copy.verified;
+  copy.rating = Number(copy.rating) || 0;
+  copy.recensioni = Number(copy.recensioni_count ?? copy.recensioni ?? 0) || 0;
+  copy.recensioni_count = copy.recensioni;
   if (dropOwner) {
     delete copy.owner_id;
     delete copy.created_by_admin;
   }
   return copy;
+}
+
+export function getPublicAziendeStore(dropOwner = true) {
+  const activeAziende = db.aziende.filter((a) => !a.suspended);
+  const linkedOwners = new Set(activeAziende.map((a) => String(a.owner_id || "").trim()).filter(Boolean));
+  const linkedEmails = new Set(activeAziende.map((a) => String(a.email || "").trim().toLowerCase()).filter(Boolean));
+
+  const out = activeAziende.map((a) => cleanAzienda(a, dropOwner));
+  for (const u of db.users) {
+    if (u.suspended) continue;
+    const role = String(u.role || "").trim().toLowerCase();
+    if (role !== "azienda" && role !== "company") continue;
+    if (linkedOwners.has(u.id)) continue;
+    if (u.email && linkedEmails.has(u.email.trim().toLowerCase())) continue;
+    out.push(
+      cleanAzienda(
+        {
+          id: `profilo-${u.id}`,
+          owner_id: u.id,
+          nome: u.name || u.email.split("@")[0],
+          categorie: [],
+          sottocategorie: [],
+          zone: [],
+          piva: "",
+          descrizione: "",
+          telefono: u.telefono || "",
+          email: u.email,
+          sito: "",
+          logo: u.avatar_url || null,
+          logo_url: u.avatar_url || null,
+          foto: [],
+          docs: [],
+          verified: true,
+          verification_status: "verificata",
+          plan: "free",
+          subscription_status: "none",
+          rating: 0,
+          recensioni: 0,
+          created_at: u.created_at,
+        },
+        dropOwner
+      )
+    );
+  }
+  return out;
 }
 
 export function aziendaForUser(userId: string): AziendaDoc | undefined {

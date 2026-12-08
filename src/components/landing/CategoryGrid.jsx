@@ -14,7 +14,7 @@ import {
     FileCheck2,
     ArrowUpRight,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, extractApiList } from "@/lib/api";
 import {
     SERVICE_CATEGORY_CATALOG,
     SERVICE_CATEGORIES,
@@ -48,28 +48,65 @@ const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u
 
 export default function CategoryGrid() {
     const [counts, setCounts] = useState({});
+    const [altriCount, setAltriCount] = useState(0);
+    const [totalCount, setTotalCount] = useState(0);
 
     const loadCounts = useCallback(async () => {
+        const lookup = {};
+        for (const cat of CATEGORIES) {
+            lookup[norm(cat.name)] = 0;
+        }
         try {
             const { data } = await api.get("/aziende/categorie-count");
-            const lookup = {};
-            for (const cat of CATEGORIES) {
-                lookup[norm(cat.name)] = 0;
-            }
             const sourceMap =
                 data?.card_counts && typeof data.card_counts === "object" && Object.keys(data.card_counts).length > 0
                     ? data.card_counts
                     : data?.counts || {};
+            let otherCount = 0;
             Object.entries(sourceMap).forEach(([k, v]) => {
+                const nVal = Number(v || 0);
                 const canonical = resolveCanonicalCategory(k) || k;
                 const key = norm(canonical);
                 if (Object.prototype.hasOwnProperty.call(lookup, key)) {
-                    lookup[key] = (lookup[key] || 0) + Number(v || 0);
+                    lookup[key] = (lookup[key] || 0) + nVal;
+                } else {
+                    otherCount += nVal;
                 }
             });
             setCounts(lookup);
+            setAltriCount(otherCount);
+            setTotalCount(Number(data?.totale || 0));
+            return;
         } catch (err) {
-            console.error("Errore caricamento conteggi categorie:", err);
+            console.error("Errore caricamento conteggi categorie, uso fallback /aziende:", err);
+        }
+
+        try {
+            const { data } = await api.get("/aziende?limit=200");
+            const rows = extractApiList(data);
+            let otherCount = 0;
+            for (const row of rows) {
+                const cats = Array.isArray(row?.categorie) && row.categorie.length > 0 ? row.categorie : ["Altri Servizi"];
+                const seen = new Set();
+                for (const rawCat of cats) {
+                    const canonical = resolveCanonicalCategory(rawCat);
+                    const key = norm(canonical);
+                    if (key && Object.prototype.hasOwnProperty.call(lookup, key)) {
+                        if (!seen.has(key)) {
+                            seen.add(key);
+                            lookup[key] = (lookup[key] || 0) + 1;
+                        }
+                    } else if (!seen.has("__altri__")) {
+                        seen.add("__altri__");
+                        otherCount += 1;
+                    }
+                }
+            }
+            setCounts(lookup);
+            setAltriCount(otherCount);
+            setTotalCount(rows.length);
+        } catch {
+            /* silenzioso */
         }
     }, []);
 
@@ -168,6 +205,26 @@ export default function CategoryGrid() {
                         );
                     })}
                 </div>
+
+                {(totalCount > 0 || altriCount > 0) && (
+                    <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-navy-700/40 px-5 py-3.5 text-sm">
+                        <p className="text-slate-300">
+                            <span className="font-semibold text-white">{totalCount}</span>{" "}
+                            {totalCount === 1 ? "azienda attiva registrata" : "aziende attive registrate"}
+                            {altriCount > 0 && (
+                                <span className="text-slate-400">
+                                    {" "}· incluse {altriCount} con categorie generali o da aggiornare
+                                </span>
+                            )}
+                        </p>
+                        <Link
+                            to="/aziende"
+                            className="font-semibold text-brand hover:text-white transition-colors inline-flex items-center gap-1"
+                        >
+                            Sfoglia tutte le aziende <ArrowUpRight className="h-4 w-4" />
+                        </Link>
+                    </div>
+                )}
             </div>
         </section>
     );

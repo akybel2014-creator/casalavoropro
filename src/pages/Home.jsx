@@ -1,6 +1,7 @@
 import { useEffect, lazy, Suspense } from "react";
 import Hero from "@/components/landing/Hero";
 import CategoryGrid from "@/components/landing/CategoryGrid";
+import FeaturedAziende from "@/components/landing/FeaturedAziende";
 import LazySection from "@/components/LazySection";
 import { scrollToSection } from "@/components/site/Header";
 
@@ -27,6 +28,7 @@ export default function Home() {
                 <Suspense fallback={null}><ValueBadges /></Suspense>
             </LazySection>
             <CategoryGrid />
+            <FeaturedAziende />
             <LazySection minHeight={600}>
                 <Suspense fallback={null}><NoleggioUsato /></Suspense>
             </LazySection>

@@ -245,6 +245,63 @@ export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
   ],
 };
 
+function normCategoryLookupKey(val: unknown): string {
+  return String(val || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
+export function expandCategorySynonymsServer(rawCategoria: unknown): string[] {
+  const raw = String(rawCategoria || "").trim();
+  if (!raw) return [];
+  const normInput = normCategoryLookupKey(raw);
+  const out = new Set<string>([raw, normInput]);
+
+  // 1. Corrispondenze dirette e case-insensitive da CATEGORY_SYNONYMS_SERVER
+  for (const [k, list] of Object.entries(CATEGORY_SYNONYMS_SERVER)) {
+    const kNorm = normCategoryLookupKey(k);
+    const listNorm = list.map((item) => normCategoryLookupKey(item));
+    if (kNorm === normInput || listNorm.includes(normInput)) {
+      out.add(k);
+      out.add(kNorm);
+      for (const item of list) {
+        out.add(item);
+        out.add(normCategoryLookupKey(item));
+      }
+    }
+  }
+
+  // 2. Corrispondenza tramite mappa canonica HOME_CATEGORY_SYNONYM_MAP
+  const canonical = HOME_CATEGORY_SYNONYM_MAP[normInput];
+  if (canonical) {
+    out.add(canonical);
+    out.add(normCategoryLookupKey(canonical));
+    for (const item of CATEGORY_SYNONYMS_SERVER[canonical] || []) {
+      out.add(item);
+      out.add(normCategoryLookupKey(item));
+    }
+  }
+
+  // 3. Corrispondenza tramite sottocategorie del catalogo
+  for (const cat of SERVICE_CATEGORY_CATALOG_CORE) {
+    if (
+      normCategoryLookupKey(cat.name) === normInput ||
+      cat.subcategories.some((s) => normCategoryLookupKey(s) === normInput)
+    ) {
+      out.add(cat.name);
+      out.add(normCategoryLookupKey(cat.name));
+      for (const item of CATEGORY_SYNONYMS_SERVER[cat.name] || []) {
+        out.add(item);
+        out.add(normCategoryLookupKey(item));
+      }
+    }
+  }
+
+  return Array.from(out).filter(Boolean);
+}
+
 export const TIPI_CONTRATTO_CORE = [
   "Full-time",
   "Part-time",
@@ -757,7 +814,12 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     const safeCatSlug = cat.slug.replace(/'/g, "''");
     const safeCatName = cat.name.replace(/'/g, "''");
     return [
-      `INSERT INTO categorie_servizi (slug, nome, ordine, attiva) VALUES ('${safeCatSlug}', '${safeCatName}', ${catIdx + 1}, TRUE) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`,
+      `DO $$ BEGIN
+         INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
+         VALUES ('${safeCatSlug}', '${safeCatName}', ${catIdx + 1}, TRUE)
+         ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE;
+       EXCEPTION WHEN others THEN NULL;
+       END $$`,
       ...cat.subcategories.map((sub, subIdx) => {
         const subSlug = `${cat.slug}-${sub
           .toLowerCase()
@@ -766,7 +828,12 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-+|-+$/g, "")}`;
         const safeSubName = sub.replace(/'/g, "''");
-        return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva) VALUES ('${subSlug}', '${safeCatSlug}', '${safeSubName}', ${subIdx + 1}, TRUE) ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+        return `DO $$ BEGIN
+          INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
+          VALUES ('${subSlug}', '${safeCatSlug}', '${safeSubName}', ${subIdx + 1}, TRUE)
+          ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE;
+        EXCEPTION WHEN others THEN NULL;
+        END $$`;
       }),
     ];
   }),
@@ -879,16 +946,20 @@ export function mapAziendaRow(r: any, dropOwner = false) {
   const hasOwner = Boolean(r.owner_id);
   const isClaimed =
     r.is_claimed !== undefined && r.is_claimed !== null ? Boolean(r.is_claimed) : hasOwner;
-  const isVerified = Boolean(r.is_verified ?? r.verificata ?? r.verified);
+  const rawVerified = r.is_verified ?? r.verificata ?? r.verified;
+  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : true;
   const isPremium = Boolean(r.is_premium || r.piano === "pro" || r.plan === "pro");
   const plan = isPremium ? "pro" : r.plan || r.piano || "free";
+  const rawCats = r.categorie ?? r.categoria;
+  const rawSubcats = r.sottocategorie ?? r.sottocategoria;
+  const rawZones = r.zone ?? r.zona ?? r.citta;
 
   const out: any = {
     id: String(r.id),
-    nome: String(r.nome || ""),
-    categorie: normalizeTextArray(r.categorie),
-    sottocategorie: normalizeTextArray(r.sottocategorie),
-    zone: normalizeTextArray(r.zone),
+    nome: String(r.nome || r.nome_ditta || r.company_name || r.name || ""),
+    categorie: normalizeTextArray(rawCats),
+    sottocategorie: normalizeTextArray(rawSubcats),
+    zone: normalizeTextArray(rawZones),
     piva: r.piva || "",
     descrizione: r.descrizione || "",
     telefono: r.telefono || "",
@@ -902,11 +973,11 @@ export function mapAziendaRow(r: any, dropOwner = false) {
       .filter(Boolean),
     sito: r.sito || "",
     whatsapp: r.whatsapp || "",
-    logo: r.logo_url || r.logo || null,
-    logo_url: r.logo_url || r.logo || null,
+    logo: r.logo_url || r.logo || r.avatar_url || null,
+    logo_url: r.logo_url || r.logo || r.avatar_url || null,
     foto: normalizeJsonb(r.foto, [], "foto"),
     docs: Array.isArray(r.docs) ? r.docs : [],
-    verified: hasOwner ? Boolean(r.verified || r.verificata || r.is_verified) : isVerified,
+    verified: hasOwner ? Boolean(r.verified ?? r.verificata ?? r.is_verified ?? true) : isVerified,
     verificata: isVerified,
     is_claimed: isClaimed,
     is_verified: isVerified,
@@ -926,8 +997,8 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     emergenze_telefono: r.emergenze_telefono || "",
     location: r.location || null,
     rating: Number(r.rating) || 0,
-    recensioni: Number(r.recensioni_count ?? r.recensioni ?? 0),
-    recensioni_count: Number(r.recensioni_count ?? r.recensioni ?? 0),
+    recensioni: Number(r.recensioni_count ?? r.recensioni ?? 0) || 0,
+    recensioni_count: Number(r.recensioni_count ?? r.recensioni ?? 0) || 0,
     suspended: Boolean(r.suspended),
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
@@ -936,6 +1007,233 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     out.created_by_admin = Boolean(r.created_by_admin);
   }
   return out;
+}
+
+export function isCompanyProfiloRow(p: any): boolean {
+  if (!p || Boolean(p.suspended)) return false;
+  const role = String(p.role || "").trim().toLowerCase();
+  return role === "azienda" || role === "company";
+}
+
+export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
+  if (!p) return null;
+  const profiloId = String(p.id || "").trim();
+  const fallbackName = String(
+    p.nome_ditta ||
+      p.company_name ||
+      p.ragione_sociale ||
+      p.nome ||
+      p.name ||
+      (p.email ? String(p.email).split("@")[0] : "Azienda")
+  ).trim();
+  const rawCats = p.categorie ?? p.categoria ?? p.settore;
+  const rawSubcats = p.sottocategorie ?? p.sottocategoria;
+  const rawZones = p.zone ?? p.zona ?? p.citta ?? p.comune;
+  const rawVerified = p.is_verified ?? p.verificata ?? p.verified;
+  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : true;
+  const isPremium = Boolean(p.is_premium || p.piano === "pro" || p.plan === "pro");
+  const plan = isPremium ? "pro" : p.plan || p.piano || "free";
+
+  const out: any = {
+    id: `profilo-${profiloId}`,
+    profilo_id: profiloId,
+    nome: fallbackName || "Azienda",
+    categorie: normalizeTextArray(rawCats),
+    sottocategorie: normalizeTextArray(rawSubcats),
+    zone: normalizeTextArray(rawZones),
+    piva: String(p.piva || ""),
+    descrizione: String(p.descrizione || p.bio || ""),
+    telefono: String(p.telefono || ""),
+    tipo_telefono: String(p.tipo_telefono || ""),
+    email: String(p.email || ""),
+    indirizzo: String(p.indirizzo || ""),
+    indirizzo_2: String(p.indirizzo_2 || ""),
+    indirizzo_3: String(p.indirizzo_3 || ""),
+    addresses: [p.indirizzo, p.indirizzo_2, p.indirizzo_3]
+      .map((s) => String(s || "").trim())
+      .filter(Boolean),
+    sito: String(p.sito || ""),
+    whatsapp: String(p.whatsapp || ""),
+    logo: p.logo_url || p.logo || p.avatar_url || null,
+    logo_url: p.logo_url || p.logo || p.avatar_url || null,
+    foto: normalizeJsonb(p.foto, [], "foto"),
+    docs: [],
+    verified: isVerified,
+    verificata: isVerified,
+    is_claimed: true,
+    is_verified: isVerified,
+    is_premium: isPremium,
+    unclaimed: false,
+    verification_status: p.verification_status || (isVerified ? "verificata" : "none"),
+    plan,
+    piano: plan,
+    subscription_status: p.subscription_status || (plan === "pro" ? "active" : "none"),
+    founder50: Boolean(p.founder50),
+    trial_used: Boolean(p.trial_used),
+    trial_ends_at:
+      p.trial_ends_at instanceof Date ? p.trial_ends_at.toISOString() : p.trial_ends_at || null,
+    emergenze: Boolean(p.emergenze),
+    emergenze_weekend: Boolean(p.emergenze_weekend),
+    emergenze_notturno: Boolean(p.emergenze_notturno),
+    emergenze_telefono: String(p.emergenze_telefono || ""),
+    location: p.location || null,
+    rating: Number(p.rating) || 0,
+    recensioni: Number(p.recensioni_count ?? p.recensioni ?? 0) || 0,
+    recensioni_count: Number(p.recensioni_count ?? p.recensioni ?? 0) || 0,
+    suspended: Boolean(p.suspended),
+    created_at: p.created_at instanceof Date ? p.created_at.toISOString() : String(p.created_at || nowIsoCore()),
+  };
+  if (!dropOwner) {
+    out.owner_id = profiloId;
+    out.created_by_admin = false;
+  }
+  return out;
+}
+
+export function mergeAziendeWithProfiliFallback(
+  aziendeRows: any[],
+  profiliRows: any[],
+  dropOwner = true
+): any[] {
+  const activeAziende = (aziendeRows || []).filter((r) => r && !Boolean(r.suspended));
+  const linkedOwnerIds = new Set<string>();
+  const linkedEmails = new Set<string>();
+  const linkedIds = new Set<string>();
+
+  for (const r of activeAziende) {
+    const ownerId = String(r.owner_id || "").trim();
+    const email = String(r.email || "").trim().toLowerCase();
+    const id = String(r.id || "").trim();
+    if (ownerId) linkedOwnerIds.add(ownerId);
+    if (email) linkedEmails.add(email);
+    if (id) linkedIds.add(id);
+  }
+
+  const mapped = activeAziende
+    .map((r) => mapAziendaRow(r, dropOwner))
+    .filter(Boolean);
+
+  for (const p of profiliRows || []) {
+    if (!isCompanyProfiloRow(p)) continue;
+    const pid = String(p.id || "").trim();
+    const pemail = String(p.email || "").trim().toLowerCase();
+    if (pid && (linkedOwnerIds.has(pid) || linkedIds.has(pid))) continue;
+    if (pemail && linkedEmails.has(pemail)) continue;
+    const fallbackItem = mapProfiloToAziendaFallback(p, dropOwner);
+    if (fallbackItem) mapped.push(fallbackItem);
+  }
+
+  return mapped;
+}
+
+export function filterAndSortAziendeCore(
+  items: any[],
+  opts: {
+    categoria?: string;
+    sottocategoria?: string;
+    zona?: string;
+    q?: string;
+    verificate?: boolean;
+    emergenze?: boolean;
+    weekend?: boolean;
+    notturno?: boolean;
+    lat?: number | null;
+    lng?: number | null;
+    radiusKm?: number;
+  } = {}
+): any[] {
+  const categoria = String(opts.categoria || "").trim();
+  const sottocategoria = String(opts.sottocategoria || "").trim();
+  const zonaLow = String(opts.zona || "").trim().toLowerCase();
+  const qLow = String(opts.q || "").trim().toLowerCase();
+  const subNorm = normCategoryLookupKey(sottocategoria);
+  const catFilterNorms = categoria
+    ? new Set(expandCategorySynonymsServer(categoria).map(normCategoryLookupKey))
+    : null;
+  const isAltriFilter = catFilterNorms?.has("altri servizi");
+
+  const filtered = (items || []).filter((a) => {
+    if (!a || a.suspended) return false;
+    const cats = normalizeTextArray(a.categorie);
+    const subcats = normalizeTextArray(a.sottocategorie);
+    const zones = normalizeTextArray(a.zone);
+
+    if (catFilterNorms) {
+      if (cats.length === 0) {
+        if (!isAltriFilter) return false;
+      } else {
+        const matchesCat = cats.some((c) => {
+          const cNorm = normCategoryLookupKey(c);
+          if (catFilterNorms.has(cNorm)) return true;
+          const mappedCanon = HOME_CATEGORY_SYNONYM_MAP[cNorm];
+          if (mappedCanon && catFilterNorms.has(normCategoryLookupKey(mappedCanon))) return true;
+          return false;
+        });
+        if (!matchesCat) return false;
+      }
+    }
+
+    if (subNorm) {
+      if (!subcats.some((s) => normCategoryLookupKey(s) === subNorm)) return false;
+    }
+
+    const addrAll = [a.indirizzo, a.indirizzo_2, a.indirizzo_3].filter(Boolean).join(" ").toLowerCase();
+    if (zonaLow) {
+      const hasZone = zones.some((z) => z.toLowerCase().includes(zonaLow));
+      if (!hasZone && !addrAll.includes(zonaLow)) return false;
+    }
+
+    if (qLow) {
+      const hay = [
+        a.nome,
+        a.descrizione,
+        addrAll,
+        ...cats,
+        ...subcats,
+        ...zones,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(qLow)) return false;
+    }
+
+    if (opts.verificate && !(a.is_verified ?? a.verificata ?? a.verified)) return false;
+    if (opts.emergenze && !a.emergenze) return false;
+    if (opts.weekend && !a.emergenze_weekend) return false;
+    if (opts.notturno && !a.emergenze_notturno) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    const av = Boolean(a.is_verified ?? a.verificata ?? a.verified);
+    const bv = Boolean(b.is_verified ?? b.verificata ?? b.verified);
+    if (av !== bv) return av ? -1 : 1;
+    const ap = Boolean(a.is_premium || a.plan === "pro" || a.piano === "pro");
+    const bp = Boolean(b.is_premium || b.plan === "pro" || b.piano === "pro");
+    if (ap !== bp) return ap ? -1 : 1;
+    const ac = String(a.created_at || "");
+    const bc = String(b.created_at || "");
+    if (ac !== bc) return bc.localeCompare(ac);
+    return String(a.nome || "").localeCompare(String(b.nome || ""));
+  });
+
+  const lat = opts.lat;
+  const lng = opts.lng;
+  const radiusKm = opts.radiusKm ?? 25;
+  const geoSearch = lat !== null && lat !== undefined && lng !== null && lng !== undefined && !Number.isNaN(lat) && !Number.isNaN(lng);
+  if (!geoSearch) return filtered;
+
+  return filtered
+    .map((item) => {
+      const coords = item.location?.coordinates;
+      if (!Array.isArray(coords) || coords.length !== 2) return null;
+      const dist = haversineKmCore(lat!, lng!, coords[1], coords[0]);
+      if (dist > radiusKm) return null;
+      return { ...item, distance_km: Math.round(dist * 10) / 10 };
+    })
+    .filter(Boolean)
+    .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
 }
 
 export function mapMercatinoRow(r: any, dropOwner = true) {
@@ -1558,15 +1856,15 @@ export const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
   "investigatore privato": "Altri Servizi",
 };
 
-export function aggregateCategoryCounts(rows: Array<{ categorie?: unknown }>) {
+export function aggregateCategoryCounts(rows: Array<{ categorie?: unknown; categoria?: unknown }>) {
   const counts: Record<string, number> = {};
   const cardCounts: Record<string, number> = {};
   for (const c of HOME_CATEGORY_CARD_LIST) {
     cardCounts[c] = 0;
   }
 
-  for (const row of rows) {
-    const cats = normalizeTextArray(row.categorie);
+  for (const row of rows || []) {
+    const cats = normalizeTextArray(row?.categorie ?? row?.categoria);
     const effectiveCats = cats.length > 0 ? cats : ["Altri Servizi"];
     const seenRaw = new Set<string>();
     const seenCards = new Set<string>();
@@ -1589,7 +1887,7 @@ export function aggregateCategoryCounts(rows: Array<{ categorie?: unknown }>) {
   return {
     counts,
     card_counts: cardCounts,
-    totale: rows.length,
+    totale: (rows || []).length,
   };
 }
 

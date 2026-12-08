@@ -38,10 +38,13 @@ import {
   aggregateCategoryCounts,
   buildImportStatement,
   buildSchemaMetaFromInfoRows,
+  expandCategorySynonymsServer,
+  filterAndSortAziendeCore,
   hasAllRequiredSchemaColumns,
   hashPasswordCore,
   haversineKmCore,
   isAllowedImportTable,
+  isCompanyProfiloRow,
   isIntegerColumn,
   isJsonColumn,
   isNeonConfiguredCore,
@@ -52,8 +55,10 @@ import {
   mapMessaggioRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
+  mapProfiloToAziendaFallback,
   mapRichiestaRow,
   mapRispostaRow,
+  mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeImportRow,
   normalizeJsonb,
@@ -453,17 +458,36 @@ function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boo
   if (!azCats || azCats.length === 0) return true;
   const reqNorm = String(reqCategoria || "").trim().toLowerCase();
   if (!reqNorm) return true;
-  const allowed = new Set<string>([reqNorm]);
-  for (const cand of CATEGORY_SYNONYMS_SERVER[reqCategoria] || []) {
-    allowed.add(cand.trim().toLowerCase());
-  }
+  const allowed = new Set<string>(expandCategorySynonymsServer(reqCategoria).map((x) => x.toLowerCase()));
   for (const c of azCats) {
     const cl = String(c || "").trim().toLowerCase();
     if (allowed.has(cl)) return true;
-    const mapped = CATEGORY_SYNONYMS_SERVER[c] || [];
-    if (mapped.some((m) => allowed.has(m.trim().toLowerCase()))) return true;
+    const mapped = expandCategorySynonymsServer(c);
+    if (mapped.some((m) => allowed.has(m.toLowerCase()))) return true;
   }
   return false;
+}
+
+async function fetchActiveAziendeAndProfiliEdge(dropOwner = true) {
+  const [aziendeRows, profiliRows] = await Promise.all([
+    edgeQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`)
+      .then((r) => r.rows || [])
+      .catch(() =>
+        edgeQuery(`SELECT * FROM aziende`)
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
+          .catch(() => [] as any[])
+      ),
+    edgeQuery(
+      `SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
+    )
+      .then((r) => r.rows || [])
+      .catch(() =>
+        edgeQuery(`SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`)
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
+          .catch(() => [] as any[])
+      ),
+  ]);
+  return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
 }
 
 async function storeFileBlobEdge(
@@ -714,7 +738,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         if (categoria) {
-          const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
+          const cats = expandCategorySynonymsServer(categoria);
           if (isJsonColumn(schemaMeta, "aziende", "categorie")) {
             conditions.push(`categorie::jsonb ?| $${pIdx++}::text[]`);
           } else {
@@ -2242,25 +2266,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ avatars: [], verified_count: 0, total_count: 0, avg_rating: 4.8, total_recensioni: 0 });
       }
-      const [avatarsRes, aggRes, revRes] = await Promise.all([
-        edgeQuery(
-          `SELECT id, nome, logo_url, foto, verified, verificata, is_verified
-           FROM aziende
-           WHERE COALESCE(suspended, FALSE) = FALSE
-           ORDER BY (logo_url IS NOT NULL AND BTRIM(logo_url) <> '') DESC,
-                    COALESCE(is_verified, verificata, verified, false) DESC,
-                    created_at DESC
-           LIMIT 5`
-        ),
-        edgeQuery(
-          `SELECT
-             COUNT(*)::int AS total_count,
-             COUNT(*) FILTER (WHERE COALESCE(is_verified, verificata, verified, false) = true)::int AS verified_count,
-             COALESCE(ROUND(AVG(NULLIF(rating, 0))::numeric, 1), 0)::float AS avg_rating,
-             COALESCE(SUM(recensioni_count), 0)::int AS total_recensioni
-           FROM aziende
-           WHERE COALESCE(suspended, FALSE) = FALSE`
-        ),
+      const [allItems, revRes] = await Promise.all([
+        fetchActiveAziendeAndProfiliEdge(true),
         edgeQuery(
           `SELECT
              COUNT(*)::int AS rev_count,
@@ -2270,24 +2277,32 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
            WHERE COALESCE(a.suspended, FALSE) = FALSE`
         ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
       ]);
-      const agg = aggRes.rows[0] || {};
       const revAgg = revRes.rows[0] || {};
-      const totalCount = Number(agg.total_count ?? 0);
-      const verifiedCount = Number(agg.verified_count ?? 0) > 0 ? Number(agg.verified_count) : totalCount;
-      const totalRecensioni = Math.max(Number(agg.total_recensioni ?? 0), Number(revAgg.rev_count ?? 0));
-      const azAvg = Number(agg.avg_rating ?? 0);
+      const sortedForAvatars = [...allItems].sort((a, b) => {
+        const aImg = Number(Boolean(a.logo_url || a.logo || (Array.isArray(a.foto) && a.foto.length > 0)));
+        const bImg = Number(Boolean(b.logo_url || b.logo || (Array.isArray(b.foto) && b.foto.length > 0)));
+        if (aImg !== bImg) return bImg - aImg;
+        const av = Number(Boolean(a.is_verified ?? a.verificata ?? a.verified));
+        const bv = Number(Boolean(b.is_verified ?? b.verificata ?? b.verified));
+        if (av !== bv) return bv - av;
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      });
+      const totalCount = allItems.length;
+      const verifiedItems = allItems.filter((a) => Boolean(a.is_verified ?? a.verificata ?? a.verified));
+      const verifiedCount = verifiedItems.length > 0 ? verifiedItems.length : totalCount;
+      const totalRecensioni = Math.max(
+        allItems.reduce((s, a) => s + (Number(a.recensioni_count ?? a.recensioni ?? 0) || 0), 0),
+        Number(revAgg.rev_count ?? 0)
+      );
+      const rated = allItems.filter((a) => (Number(a.rating) || 0) > 0);
+      const azAvg = rated.length
+        ? Math.round((rated.reduce((s, a) => s + Number(a.rating), 0) / rated.length) * 10) / 10
+        : 0;
       const revAvg = Number(revAgg.rev_avg ?? 0);
       const avgRating = azAvg > 0 ? azAvg : revAvg > 0 ? revAvg : 4.8;
 
       return jsonRes({
-        avatars: avatarsRes.rows.map((r: any) => ({
-          id: r.id,
-          nome: r.nome,
-          logo: r.logo_url || null,
-          logo_url: r.logo_url || null,
-          foto: normalizeJsonb(r.foto, [], "foto"),
-          verified: Boolean(r.is_verified ?? r.verificata ?? r.verified),
-        })),
+        avatars: sortedForAvatars.slice(0, 5),
         verified_count: verifiedCount,
         total_count: totalCount,
         avg_rating: avgRating,
@@ -2766,16 +2781,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     // 5. Aziende
     if (method === "GET" && path === "/aziende/categorie-count") {
       if (!isNeonConfiguredCore()) {
-        console.log("isNeonConfiguredCore() = false, returning empty counts");
         return jsonRes(aggregateCategoryCounts([]));
       }
-      const { rows } = await edgeQuery(
-        `SELECT id, categorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`
-      );
-      console.log("Neon query rows count:", rows?.length);
-      const aggregated = aggregateCategoryCounts(rows);
-      console.log("Aggregated counts output:", JSON.stringify(aggregated));
-      return jsonRes(aggregated);
+      const allItems = await fetchActiveAziendeAndProfiliEdge(true);
+      return jsonRes(aggregateCategoryCounts(allItems));
     }
 
     if (path === "/aziende/mine") {
@@ -3001,7 +3010,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     if (method === "GET" && path === "/aziende") {
       const categoria = String(url.searchParams.get("categoria") || "").trim();
       const sottocategoria = String(url.searchParams.get("sottocategoria") || "").trim();
-      const schemaMeta = categoria || sottocategoria ? await getEdgeSchemaMeta() : null;
       const zona = String(url.searchParams.get("zona") || "").trim();
       const q = String(url.searchParams.get("q") || "").trim();
       const verificate = url.searchParams.get("verificate") === "true";
@@ -3021,84 +3029,24 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes(paginated ? { items: [], has_more: false } : []);
       }
 
-      const conditions: string[] = [`COALESCE(suspended, FALSE) = FALSE`];
-      const params: any[] = [];
-      let pIdx = 1;
+      const allItems = await fetchActiveAziendeAndProfiliEdge(true);
+      const filtered = filterAndSortAziendeCore(allItems, {
+        categoria,
+        sottocategoria,
+        zona,
+        q,
+        verificate,
+        emergenze,
+        weekend,
+        notturno,
+        lat,
+        lng,
+        radiusKm,
+      });
+      const paged = filtered.slice(offset, offset + limit);
+      const hasMore = offset + limit < filtered.length;
 
-      if (categoria) {
-        const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
-        if (isJsonColumn(schemaMeta, "aziende", "categorie")) {
-          conditions.push(`categorie::jsonb ?| ${pIdx++}::text[]`);
-        } else {
-          conditions.push(`categorie && ${pIdx++}::text[]`);
-        }
-        params.push(cats);
-      }
-      if (sottocategoria) {
-        if (isJsonColumn(schemaMeta, "aziende", "sottocategorie")) {
-          conditions.push(`COALESCE(sottocategorie, '[]'::jsonb)::jsonb ?| ${pIdx++}::text[]`);
-        } else {
-          conditions.push(`COALESCE(sottocategorie, ARRAY[]::text[]) && ${pIdx++}::text[]`);
-        }
-        params.push([sottocategoria]);
-      }
-      if (zona) {
-        conditions.push(
-          `(COALESCE(zone::text, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
-        );
-        params.push(`%${zona}%`);
-        pIdx++;
-      }
-      if (q) {
-        conditions.push(
-          `(COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx})`
-        );
-        params.push(`%${q}%`);
-        pIdx++;
-      }
-      if (verificate) conditions.push(`COALESCE(is_verified, verificata, verified, false) = true`);
-      if (emergenze) conditions.push(`emergenze = true`);
-      if (weekend) conditions.push(`emergenze_weekend = true`);
-      if (notturno) conditions.push(`emergenze_notturno = true`);
-
-      const whereSql = `WHERE ${conditions.join(" AND ")}`;
-      const sql = `
-        SELECT
-          id, owner_id, nome, categorie, sottocategorie, zone, descrizione, telefono, tipo_telefono,
-          email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, location, emergenze,
-          emergenze_weekend, emergenze_notturno, verified, verificata, is_claimed,
-          is_verified, is_premium, plan, piano, rating, recensioni_count, created_at
-        FROM aziende
-        ${whereSql}
-        ORDER BY
-          COALESCE(is_verified, verificata, verified, false) DESC,
-          COALESCE(is_premium, piano = 'pro', plan = 'pro', false) DESC,
-          created_at DESC,
-          nome ASC
-        LIMIT $${pIdx++} OFFSET $${pIdx++}
-      `;
-      params.push(limit + 1, offset);
-
-      const { rows } = await edgeQuery(sql, params);
-      const hasMore = rows.length > limit;
-      const sliced = rows.slice(0, limit).map((r: any) => mapAziendaRow(r, true));
-
-      const geoSearch = lat !== null && lng !== null && !Number.isNaN(lat) && !Number.isNaN(lng);
-      let finalItems = sliced;
-      if (geoSearch) {
-        finalItems = sliced
-          .map((item: any) => {
-            const coords = item.location?.coordinates;
-            if (!Array.isArray(coords) || coords.length !== 2) return null;
-            const dist = haversineKmCore(lat!, lng!, coords[1], coords[0]);
-            if (dist > radiusKm) return null;
-            return { ...item, distance_km: Math.round(dist * 10) / 10 };
-          })
-          .filter(Boolean)
-          .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
-      }
-
-      return jsonRes(paginated ? { items: finalItems, has_more: hasMore } : finalItems);
+      return jsonRes(paginated ? { items: paged, has_more: hasMore } : paged);
     }
 
     const aziendaSubMatch = path.match(/^\/aziende\/([^/]+)\/(recensioni|offerte-lavoro)$/);
@@ -3179,14 +3127,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     const aziendaDetailMatch = path.match(/^\/aziende\/([^/]+)$/);
     if (method === "GET" && aziendaDetailMatch) {
       const aziendaId = decodeURIComponent(aziendaDetailMatch[1]);
+      const profiloId = aziendaId.startsWith("profilo-") ? aziendaId.slice("profilo-".length) : aziendaId;
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Azienda non trovata" }, 404);
       const user = await getAuthedUser(req, url).catch(() => null);
       const adminAccess = isAdminAuthorizedEdge(req, user);
       const { rows } = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
-      if (!rows[0] || (Boolean(rows[0].suspended) && !adminAccess)) {
-        return jsonRes({ detail: "Azienda non trovata" }, 404);
+      if (rows[0]) {
+        if (Boolean(rows[0].suspended) && !adminAccess) {
+          return jsonRes({ detail: "Azienda non trovata" }, 404);
+        }
+        return jsonRes(mapAziendaRow(rows[0], !adminAccess));
       }
-      return jsonRes(mapAziendaRow(rows[0], !adminAccess));
+      const pRes = await edgeQuery(
+        `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
+        [profiloId]
+      ).catch(() => ({ rows: [] as any[] }));
+      if (pRes.rows[0] && (isCompanyProfiloRow(pRes.rows[0]) || (adminAccess && String(pRes.rows[0].role || "").toLowerCase() === "azienda"))) {
+        return jsonRes(mapProfiloToAziendaFallback(pRes.rows[0], !adminAccess));
+      }
+      return jsonRes({ detail: "Azienda non trovata" }, 404);
     }
 
     // 6. Annunci / Marketplace

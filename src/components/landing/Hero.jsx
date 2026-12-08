@@ -8,7 +8,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, formatApiError } from "@/lib/api";
+import { api, extractApiList, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { optimizeRemoteImg, prepareWorkPhotoFile } from "@/lib/img";
 import { resolveCanonicalCategory } from "@/lib/serviceCategories";
@@ -97,38 +97,42 @@ export default function Hero() {
     const [submitting, setSubmitting] = useState(false);
 
     const normalizeAzienda = useCallback((a) => {
-        const logo = a.logo_url || a.logo || null;
-        const foto = Array.isArray(a.foto) ? a.foto : a.prima_foto ? [a.prima_foto] : [];
-        const isVerif = Boolean(a.is_verified || a.verificata || a.verified);
-        const rating = Number(a.rating) || 0;
-        const recensioni = Number(a.recensioni_count ?? a.recensioni ?? 0);
+        const logo = a?.logo_url || a?.logo || a?.avatar_url || null;
+        const foto = Array.isArray(a?.foto) ? a.foto : a?.prima_foto ? [a.prima_foto] : [];
+        const isVerif = Boolean(a?.is_verified ?? a?.verificata ?? a?.verified ?? true);
+        const rating = Number(a?.rating) || 0;
+        const recensioni = Number(a?.recensioni_count ?? a?.recensioni ?? 0);
         return {
-            id: a.id,
-            nome: a.nome,
+            id: a?.id,
+            nome: String(a?.nome || a?.nome_ditta || a?.company_name || a?.name || "Azienda"),
             logo,
             foto,
             verified: isVerif,
-            is_claimed: Boolean(a.is_claimed ?? a.owner_id),
+            is_claimed: Boolean(a?.is_claimed ?? a?.owner_id ?? true),
             is_verified: isVerif,
-            is_premium: Boolean(a.is_premium || a.piano === "pro"),
+            is_premium: Boolean(a?.is_premium || a?.piano === "pro" || a?.plan === "pro"),
             rating,
             recensioni,
-            created_at: a.created_at || new Date().toISOString(),
+            created_at: a?.created_at || new Date().toISOString(),
         };
     }, []);
 
     const loadAziende = useCallback(async () => {
+        let gotStats = false;
         try {
             const { data: heroData } = await api.get("/stats/hero");
             if (heroData && typeof heroData === "object") {
+                gotStats = true;
                 const avatarRows = Array.isArray(heroData.avatars) ? heroData.avatars.map(normalizeAzienda) : [];
                 setHeroStats({
                     verifiedCount: Number(heroData.total_count ?? heroData.verified_count ?? avatarRows.length),
                     avgRating: Number(heroData.avg_rating || 4.8),
                     totalRecensioni: Number(heroData.total_recensioni || 0),
                 });
-                setAziende(avatarRows);
-                return;
+                if (avatarRows.length > 0) {
+                    setAziende(avatarRows);
+                    return;
+                }
             }
         } catch {
             /* fallback leggero */
@@ -136,9 +140,10 @@ export default function Hero() {
 
         try {
             const { data } = await api.get("/aziende?limit=5");
-            if (Array.isArray(data) && data.length > 0) {
-                setHeroStats(null);
-                setAziende(data.map(normalizeAzienda));
+            const list = extractApiList(data);
+            if (list.length > 0) {
+                if (!gotStats) setHeroStats(null);
+                setAziende(list.map(normalizeAzienda));
             }
         } catch {
             /* silenzioso */

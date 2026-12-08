@@ -80,3 +80,12 @@ export function formatApiError(e) {
     if (typeof detail?.msg === "string") return detail.msg;
     return String(detail);
 }
+
+export function extractApiList(data) {
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.items)) return data.items;
+    if (data && Array.isArray(data.avatars)) return data.avatars;
+    if (data && Array.isArray(data.data)) return data.data;
+    return [];
+}
+

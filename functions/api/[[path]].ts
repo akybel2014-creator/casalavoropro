@@ -181,7 +181,12 @@ async function edgeQuery(text: string, params: any[] = []) {
     return await sql.query(text, params);
   } catch (err: any) {
     const code = String(err?.code || err?.pgCode || err?.sourceError?.code || "").toUpperCase();
-    if (code === "42P01" || code === "42703") {
+    const msg = String(err?.message || "").toLowerCase();
+    const isMissingSchema =
+      code === "42P01" ||
+      code === "42703" ||
+      ((msg.includes("column") || msg.includes("relation")) && msg.includes("does not exist"));
+    if (isMissingSchema) {
       schemaInitializedForConn = null;
       cachedSchemaMetaEdge = null;
       const migratedSql = await ensureNeonSchemaEdge(true);
@@ -489,21 +494,23 @@ function buildProPayload(userRole: string, az: any) {
 const ALLOWED_IMG_MIMES_EDGE: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
+  "image/pjpeg": "jpg",
   "image/png": "png",
+  "image/x-png": "png",
   "image/webp": "webp",
 };
 
 function resolveImageMimeEdge(mime?: string, filename?: string): string | null {
   const cleanMime = String(mime || "").split(";")[0].trim().toLowerCase();
   if (ALLOWED_IMG_MIMES_EDGE[cleanMime]) {
-    return cleanMime === "image/jpg" ? "image/jpeg" : cleanMime;
+    if (cleanMime === "image/jpg" || cleanMime === "image/pjpeg") return "image/jpeg";
+    if (cleanMime === "image/x-png") return "image/png";
+    return cleanMime;
   }
   const cleanName = String(filename || "").trim().toLowerCase();
-  if (!cleanMime || cleanMime === "application/octet-stream") {
-    if (cleanName.endsWith(".jpg") || cleanName.endsWith(".jpeg")) return "image/jpeg";
-    if (cleanName.endsWith(".png")) return "image/png";
-    if (cleanName.endsWith(".webp")) return "image/webp";
-  }
+  if (cleanName.endsWith(".jpg") || cleanName.endsWith(".jpeg")) return "image/jpeg";
+  if (cleanName.endsWith(".png")) return "image/png";
+  if (cleanName.endsWith(".webp")) return "image/webp";
   return null;
 }
 
@@ -585,7 +592,15 @@ async function resolveAziendaForUserEdge(
       const pRes = await edgeQuery(`SELECT * FROM profili WHERE id::text = $1 LIMIT 1`, [user.id]).catch(() => ({
         rows: [] as any[],
       }));
-      profiloRow = pRes.rows[0] || null;
+      profiloRow = pRes.rows[0] || {
+        id: user.id,
+        email: cleanEmail,
+        name: user.name || "",
+        role: "azienda",
+        telefono: user.telefono || "",
+        suspended: false,
+        created_at: nowIsoCore(),
+      };
     }
     if (profiloRow) {
       const mapped = mapProfiloToAziendaFallback(profiloRow, false);
@@ -913,7 +928,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
   const req = context.request;
   const url = new URL(req.url);
   const method = req.method.toUpperCase();
-  const path = url.pathname.replace(/^\/api(?=\/|$)/, "") || "/";
+  const rawSubPath = (url.pathname.replace(/^\/api(?=\/|$)/, "") || "/").replace(/\/{2,}/g, "/");
+  const path = rawSubPath.length > 1 ? rawSubPath.replace(/\/+$/, "") : rawSubPath;
 
   if (!checkSameOriginMutation(req)) {
     return jsonRes({ detail: "Origine della richiesta non consentita." }, 403);
@@ -3198,15 +3214,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const fotoId = decodeURIComponent(azMineFotoDelMatch[1]);
-      const resolvedCur = await resolveAziendaForUserEdge(user, { skipProfiliFallback: true });
-      const cur = resolvedCur.rawRow;
+      const cur = await ensureRealAziendaRowForUserEdge(user);
       if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       const curFoto = normalizeJsonb(cur.foto, [], "foto") as any[];
       const target = curFoto.find((f) => f.id === fotoId);
       if (!target) return jsonRes({ detail: "Foto non trovata" }, 404);
       await markFileDeletedEdge(target.path);
       const nextFoto = curFoto.filter((f) => f.id !== fotoId);
-      await edgeQuery(`UPDATE aziende SET foto = $1::jsonb WHERE id::text = $2`, [JSON.stringify(nextFoto), cur.id]);
+      const updRes = await edgeQuery(`UPDATE aziende SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`, [JSON.stringify(nextFoto), cur.id]);
+      if (updRes.rows[0] && typeof user === "object") {
+        authedAziendaCacheMap.set(user, { rawRow: updRes.rows[0], mapped: mapAziendaRow(updRes.rows[0], false), isSyntheticProfilo: false });
+      }
       return jsonRes({ foto: nextFoto });
     }
 
@@ -3219,8 +3237,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       if (method === "DELETE") {
         if (cur.logo_url) await markFileDeletedEdge(String(cur.logo_url));
-        await edgeQuery(`UPDATE aziende SET logo_url = NULL WHERE id::text = $1`, [cur.id]);
-        return jsonRes({ logo: null });
+        const updDel = await edgeQuery(`UPDATE aziende SET logo_url = NULL WHERE id::text = $1 RETURNING *`, [cur.id]);
+        if (updDel.rows[0] && typeof user === "object") {
+          authedAziendaCacheMap.set(user, { rawRow: updDel.rows[0], mapped: mapAziendaRow(updDel.rows[0], false), isSyntheticProfilo: false });
+        }
+        return jsonRes({ logo: null, logo_url: null });
       }
       const formData = await req.formData();
       const files = await extractUploadedFilesEdge(formData, ["file", "files"]);
@@ -3229,8 +3250,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!f || !mime) return jsonRes({ detail: "Formato non supportato: usa JPG, PNG o WEBP" }, 400);
       if (f.size > 5 * 1024 * 1024) return jsonRes({ detail: "Immagine troppo grande (max 5 MB)" }, 400);
       const entry = await storeFileBlobEdge(user.id, `logo/${cur.id}`, f.bytes, mime, f.name, true);
-      await edgeQuery(`UPDATE aziende SET logo_url = $1 WHERE id::text = $2`, [entry.path, cur.id]);
-      return jsonRes({ logo: entry.path });
+      const updLogo = await edgeQuery(`UPDATE aziende SET logo_url = $1 WHERE id::text = $2 RETURNING *`, [entry.path, cur.id]);
+      if (updLogo.rows[0] && typeof user === "object") {
+        authedAziendaCacheMap.set(user, { rawRow: updLogo.rows[0], mapped: mapAziendaRow(updLogo.rows[0], false), isSyntheticProfilo: false });
+      }
+      return jsonRes({ logo: entry.path, logo_url: entry.path });
     }
 
     if (method === "GET" && path.startsWith("/files/")) {
@@ -4150,6 +4174,65 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const annuncioId = decodeURIComponent(annFotoMatch[1]);
       const action = annFotoMatch[2];
+      if (action === "foto" && annuncioId.startsWith("pm-")) {
+        const pmNumId = Number(annuncioId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          return jsonRes({ detail: "Prodotto non trovato" }, 404);
+        }
+        const { rows: pmRows } = await edgeQuery(
+          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
+                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1
+           LIMIT 1`,
+          [pmNumId]
+        );
+        const curPm = pmRows[0];
+        if (!curPm) return jsonRes({ detail: "Prodotto non trovato" }, 404);
+        const userEmail = String(user.email || "").trim().toLowerCase();
+        const isOwner =
+          user.role === "admin" ||
+          String(curPm.az_owner_id || "") === user.id ||
+          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) return jsonRes({ detail: "Permesso negato" }, 403);
+        const formData = await req.formData();
+        const files = await extractUploadedFilesEdge(formData, ["files", "file"]);
+        if (files.length === 0) return jsonRes({ detail: "Seleziona almeno una foto da caricare" }, 400);
+        const f = files[0];
+        const mime = resolveImageMimeEdge(f.mime, f.name);
+        if (!mime) return jsonRes({ detail: "Formato non supportato: usa JPG, PNG o WEBP" }, 400);
+        if (f.size > 5 * 1024 * 1024) return jsonRes({ detail: "Immagine troppo grande (max 5 MB)" }, 400);
+        const entry = await storeFileBlobEdge(user.id, `annunci/${annuncioId}`, f.bytes, mime, f.name, true);
+        const imageUrl = `/api/files/${entry.path}`;
+        const upd = await edgeQuery(
+          `UPDATE prodotti_marketplace SET immagine_url = $1 WHERE id = $2 RETURNING *`,
+          [imageUrl, pmNumId]
+        );
+        return jsonRes(
+          mapProdottoMarketplaceRow({
+            ...upd.rows[0],
+            nome_ditta: curPm.nome_ditta,
+            azienda_email: curPm.artigiano_email,
+            citta: curPm.citta,
+            azienda_id: curPm.az_id,
+            azienda_nome: curPm.az_nome,
+            azienda_telefono: curPm.az_telefono,
+            azienda_verified: curPm.az_verified,
+            rating: curPm.rating,
+            recensioni: curPm.recensioni,
+          })
+        );
+      }
       const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
@@ -4240,6 +4323,60 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const annuncioId = decodeURIComponent(annFotoDelMatch[1]);
       const fotoId = decodeURIComponent(annFotoDelMatch[2]);
+      if (annuncioId.startsWith("pm-")) {
+        const pmNumId = Number(annuncioId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          return jsonRes({ detail: "Prodotto non trovato" }, 404);
+        }
+        const { rows: pmRows } = await edgeQuery(
+          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
+                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1
+           LIMIT 1`,
+          [pmNumId]
+        );
+        const curPm = pmRows[0];
+        if (!curPm) return jsonRes({ detail: "Prodotto non trovato" }, 404);
+        const userEmail = String(user.email || "").trim().toLowerCase();
+        const isOwner =
+          user.role === "admin" ||
+          String(curPm.az_owner_id || "") === user.id ||
+          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) return jsonRes({ detail: "Permesso negato" }, 403);
+        const imgUrl = String(curPm.immagine_url || "").trim();
+        if (imgUrl.startsWith("/api/files/")) {
+          await markFileDeletedEdge(imgUrl.slice("/api/files/".length));
+        }
+        const upd = await edgeQuery(
+          `UPDATE prodotti_marketplace SET immagine_url = NULL WHERE id = $1 RETURNING *`,
+          [pmNumId]
+        );
+        return jsonRes(
+          mapProdottoMarketplaceRow({
+            ...upd.rows[0],
+            nome_ditta: curPm.nome_ditta,
+            azienda_email: curPm.artigiano_email,
+            citta: curPm.citta,
+            azienda_id: curPm.az_id,
+            azienda_nome: curPm.az_nome,
+            azienda_telefono: curPm.az_telefono,
+            azienda_verified: curPm.az_verified,
+            rating: curPm.rating,
+            recensioni: curPm.recensioni,
+          })
+        );
+      }
       const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
@@ -5193,15 +5330,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      try {
-        const { rows } = await edgeQuery(
-          `SELECT * FROM interventi WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 300`,
-          [user.id]
-        );
-        return jsonRes(rows.map((r: any) => mapInterventoRow(r)));
-      } catch {
-        return jsonRes([]);
-      }
+      const { rows } = await edgeQuery(
+        `SELECT * FROM interventi WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 300`,
+        [user.id]
+      );
+      return jsonRes(rows.map((r: any) => mapInterventoRow(r)));
     }
 
     if (method === "POST" && path === "/interventi") {
@@ -5209,9 +5342,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
-      const resolved = await resolveAziendaForUserEdge(user);
-      if (!resolved.mapped) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-      if (resolved.mapped.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
+      const azRaw = await ensureRealAziendaRowForUserEdge(user);
+      const az = azRaw ? mapAziendaRow(azRaw, false) : null;
+      if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
+      if (az.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
       const body = await readJsonBody(req);
       const titolo = String(body.titolo || "").trim();
       if (!titolo) return jsonRes({ detail: "Il titolo è obbligatorio" }, 400);
@@ -5239,7 +5373,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     }
 
     const intervStatoMatch = path.match(/^\/interventi\/([^/]+)\/stato$/);
-    if (method === "PATCH" && intervStatoMatch) {
+    if ((method === "PATCH" || method === "PUT") && intervStatoMatch) {
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
@@ -5257,15 +5391,57 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       return jsonRes({ ok: true, stato });
     }
 
-    const intervDelMatch = path.match(/^\/interventi\/([^/]+)$/);
-    if (method === "DELETE" && intervDelMatch) {
+    const intervIdMatch = path.match(/^\/interventi\/([^/]+)$/);
+    if ((method === "PATCH" || method === "PUT") && intervIdMatch) {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      const id = decodeURIComponent(intervIdMatch[1]);
+      const body = await readJsonBody(req);
+      const { rows: curRows } = await edgeQuery(
+        `SELECT * FROM interventi WHERE id::text = $1 AND user_id::text = $2 LIMIT 1`,
+        [id, user.id]
+      );
+      const cur = curRows[0];
+      if (!cur) return jsonRes({ detail: "Intervento non trovato" }, 404);
+      const titolo = body.titolo !== undefined ? String(body.titolo || "").trim() : cur.titolo;
+      if (!titolo) return jsonRes({ detail: "Il titolo è obbligatorio" }, 400);
+      const stato = body.stato !== undefined ? body.stato : cur.stato;
+      if (!["pianificato", "in_corso", "completato"].includes(stato)) {
+        return jsonRes({ detail: "Stato non valido" }, 400);
+      }
+      const cliente = body.cliente !== undefined ? String(body.cliente || "").trim() || null : cur.cliente;
+      const indirizzo = body.indirizzo !== undefined ? String(body.indirizzo || "").trim() || null : cur.indirizzo;
+      const dataField = body.data !== undefined ? String(body.data || "").trim() || null : cur.data;
+      const note = body.note !== undefined ? String(body.note || "").trim() || null : cur.note;
+      let importo = cur.importo;
+      if (body.importo !== undefined) {
+        if (body.importo === null || body.importo === "") {
+          importo = null;
+        } else {
+          const parsed = Number(body.importo);
+          importo = Number.isFinite(parsed) ? parsed : null;
+        }
+      }
+      const upd = await edgeQuery(
+        `UPDATE interventi
+         SET titolo = $1, cliente = $2, indirizzo = $3, data = $4, importo = $5, note = $6, stato = $7
+         WHERE id::text = $8 AND user_id::text = $9
+         RETURNING *`,
+        [titolo, cliente, indirizzo, dataField, importo, note, stato, id, user.id]
+      );
+      return jsonRes(mapInterventoRow(upd.rows[0]));
+    }
+
+    if (method === "DELETE" && intervIdMatch) {
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const del = await edgeQuery(
         `DELETE FROM interventi WHERE id::text = $1 AND user_id::text = $2 RETURNING id`,
-        [decodeURIComponent(intervDelMatch[1]), user.id]
+        [decodeURIComponent(intervIdMatch[1]), user.id]
       );
       if (!del.rows[0]) return jsonRes({ detail: "Intervento non trovato" }, 404);
       return jsonRes({ ok: true });

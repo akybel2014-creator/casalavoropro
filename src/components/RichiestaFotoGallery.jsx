@@ -3,12 +3,22 @@ import { Camera, Eye, Image as ImageIcon, ImagePlus, Loader2, Trash2, AlertCircl
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export function getProtectedFileUrl(path) {
-    if (!path) return "";
-    if (path.startsWith("http") || path.startsWith("data:")) return path;
+    if (!path || typeof path !== "string") return "";
+    const trimmed = path.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("http") || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) return trimmed;
     const token = localStorage.getItem("clpro_access_token");
-    const cleanPath = path.startsWith("/") ? path.slice(1) : path;
-    const url = `/api/files/${cleanPath}`;
-    return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+    let url;
+    if (trimmed.startsWith("/api/files/")) {
+        url = trimmed;
+    } else if (trimmed.startsWith("api/files/")) {
+        url = `/${trimmed}`;
+    } else {
+        const cleanPath = trimmed.replace(/^\/+/, "");
+        url = `/api/files/${cleanPath}`;
+    }
+    if (!token || url.includes("token=")) return url;
+    return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
 }
 
 export default function RichiestaFotoGallery({

@@ -10,10 +10,21 @@ const PLACEHOLDER = "https://images.unsplash.com/photo-1581092160607-ee22621dd75
 
 export function resolveFotoPath(path) {
     if (!path || typeof path !== "string") return null;
-    if (path.startsWith("http") || path.startsWith("/") || path.startsWith("data:")) {
-        return optimizeRemoteImg(path, 700);
+    const trimmed = path.trim();
+    if (!trimmed) return null;
+    if (
+        trimmed.startsWith("http://") ||
+        trimmed.startsWith("https://") ||
+        trimmed.startsWith("data:") ||
+        trimmed.startsWith("blob:")
+    ) {
+        return optimizeRemoteImg(trimmed, 700);
     }
-    return `${FILES_BASE}${path}`;
+    if (trimmed.startsWith("/api/files/")) return trimmed;
+    if (trimmed.startsWith("api/files/")) return `/${trimmed}`;
+    if (trimmed.startsWith("/casalavoripro/")) return `${FILES_BASE}${trimmed.slice(1)}`;
+    if (trimmed.startsWith("/")) return trimmed;
+    return `${FILES_BASE}${trimmed}`;
 }
 
 export function annuncioImg(a) {

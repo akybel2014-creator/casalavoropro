@@ -15,13 +15,12 @@ import { prepareWorkPhotoFile } from "@/lib/img";
 import LocationPicker from "@/components/LocationPicker";
 import ChatDialog from "@/components/ChatDialog";
 import { AnnunciPanel } from "@/components/AnnunciPanel";
-import { AnnuncioCard } from "@/components/AnnuncioCard";
+import { AnnuncioCard, resolveFotoPath } from "@/components/AnnuncioCard";
 import { OfferteLavoroPanel } from "@/components/OfferteLavoroPanel";
 import { InterventiPanel } from "@/components/InterventiPanel";
 import RichiestaFotoGallery from "@/components/RichiestaFotoGallery";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
-const FILES_BASE = "/api/files/";
 
 // Box arancione d'azione rapida: sfondo scuro profondo, testo bianco, bordo arancione pieno.
 function HubBox({ to, testid, Icon, title, desc }) {
@@ -257,9 +256,9 @@ export default function DashboardAzienda() {
                 fd.append("files", prepared.file, prepared.name);
             }
             const { data } = await api.post("/aziende/mine/foto", fd);
-            setMine((m) => ({ ...m, foto: data.foto }));
+            setMine((m) => ({ ...(m || {}), foto: data.foto }));
             toast.success("Foto caricate nel portfolio!");
-            refreshMe();
+            Promise.resolve(refreshMe()).catch(() => {});
         } catch (err) {
             toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento foto."));
         } finally {
@@ -271,8 +270,9 @@ export default function DashboardAzienda() {
     const eliminaFoto = async (fotoId) => {
         try {
             const { data } = await api.delete(`/aziende/mine/foto/${fotoId}`);
-            setMine((m) => ({ ...m, foto: data.foto }));
-            refreshMe();
+            setMine((m) => ({ ...(m || {}), foto: data.foto }));
+            toast.success("Foto rimossa dal portfolio.");
+            Promise.resolve(refreshMe()).catch(() => {});
         } catch (err) {
             toast.error(formatApiError(err));
         }
@@ -287,9 +287,9 @@ export default function DashboardAzienda() {
             const fd = new FormData();
             fd.append("file", prepared.file, prepared.name);
             const { data } = await api.post("/aziende/mine/logo", fd);
-            setMine((m) => ({ ...m, logo: data.logo }));
+            setMine((m) => ({ ...(m || {}), logo: data.logo }));
             toast.success("Logo aggiornato!");
-            refreshMe();
+            Promise.resolve(refreshMe()).catch(() => {});
         } catch (err) {
             toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento logo."));
         } finally {
@@ -302,9 +302,9 @@ export default function DashboardAzienda() {
         setLogoBusy(true);
         try {
             await api.delete("/aziende/mine/logo");
-            setMine((m) => ({ ...m, logo: null }));
+            setMine((m) => ({ ...(m || {}), logo: null }));
             toast.success("Logo rimosso");
-            refreshMe();
+            Promise.resolve(refreshMe()).catch(() => {});
         } catch (err) {
             toast.error(formatApiError(err));
         } finally {
@@ -531,7 +531,7 @@ export default function DashboardAzienda() {
 
                             <div className="mt-5 flex items-center gap-5">
                                 {mine?.logo ? (
-                                    <img src={mine.logo.startsWith("http") ? mine.logo : `${FILES_BASE}${mine.logo}`}
+                                    <img src={resolveFotoPath(mine.logo)}
                                         alt="Logo azienda" data-testid="logo-preview"
                                         className="h-20 w-20 rounded-2xl object-cover border border-white/15 bg-navy" />
                                 ) : (
@@ -541,7 +541,7 @@ export default function DashboardAzienda() {
                                     </div>
                                 )}
                                 <div className="flex flex-wrap gap-2">
-                                    <input ref={logoRef} type="file" accept="image/jpeg,image/png,image/webp"
+                                    <input ref={logoRef} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                                         className="hidden" data-testid="logo-upload-input" onChange={uploadLogo} />
                                     <Button type="button" disabled={logoBusy} data-testid="logo-upload-button"
                                         onClick={() => logoRef.current?.click()}
@@ -579,7 +579,7 @@ export default function DashboardAzienda() {
                             <input
                                 ref={fileRef}
                                 type="file"
-                                accept="image/jpeg,image/png,image/webp"
+                                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                                 multiple
                                 data-testid="gallery-upload-input"
                                 className="hidden"
@@ -601,7 +601,7 @@ export default function DashboardAzienda() {
                                 <div className="mt-6 grid grid-cols-2 md:grid-cols-3 gap-4" data-testid="gallery-grid">
                                     {foto.map((f) => (
                                         <div key={f.id} className="relative group rounded-2xl overflow-hidden border border-white/10" data-testid={`gallery-item-${f.id}`}>
-                                            <img src={`${FILES_BASE}${f.path}`} alt={f.filename || "Lavoro"} className="w-full h-40 object-cover" />
+                                            <img src={resolveFotoPath(f.path)} alt={f.filename || "Lavoro"} className="w-full h-40 object-cover" />
                                             <button
                                                 type="button"
                                                 data-testid={`gallery-delete-${f.id}`}

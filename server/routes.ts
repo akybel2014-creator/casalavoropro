@@ -276,6 +276,69 @@ async function resolveAziendaForUserExpress(user: {
   return { rawRow: null, mapped: null, isSyntheticProfilo: false };
 }
 
+async function ensureRealAziendaRowForUserExpress(user: {
+  id: string;
+  email?: string;
+  name?: string;
+  role?: string;
+  telefono?: string;
+  avatar_url?: string | null;
+  created_at?: string;
+}) {
+  const resolved = await resolveAziendaForUserExpress(user);
+  if (resolved.rawRow && !resolved.isSyntheticProfilo) {
+    return resolved.rawRow;
+  }
+  if (!resolved.isSyntheticProfilo || !resolved.mapped) {
+    return null;
+  }
+  const s = resolved.mapped;
+  if (isNeonConfigured()) {
+    const schemaMeta = await getNeonSchemaMeta();
+    const azId = adaptIdForColumn(schemaMeta, "aziende", "id", undefined, { allowNull: false, generateIfEmpty: true })!;
+    const ownerVal = adaptIdForColumn(schemaMeta, "aziende", "owner_id", user.id, { allowNull: false });
+    const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", Array.isArray(s.categorie) ? s.categorie : []);
+    const subParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", Array.isArray(s.sottocategorie) ? s.sottocategorie : []);
+    const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", Array.isArray(s.zone) ? s.zone : []);
+    const createdAt = nowIso();
+    const inserted = await neonQuery(
+      `INSERT INTO aziende (
+         id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
+         created_by_admin, is_claimed, verified, verificata, is_verified,
+         piano, plan, is_premium, suspended, created_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
+         FALSE, TRUE, TRUE, TRUE, TRUE,
+         'pro', 'pro', TRUE, FALSE, $10::timestamptz
+       ) RETURNING *`,
+      [
+        azId,
+        ownerVal,
+        s.nome || user.name || "Azienda",
+        String(s.email || user.email || "").trim().toLowerCase(),
+        s.telefono || user.telefono || "",
+        s.descrizione || "",
+        catParam.value,
+        subParam.value,
+        zoneParam.value,
+        createdAt,
+      ]
+    );
+    const row = inserted.rows[0] || null;
+    if (row) {
+      db.aziende.push(mapAziendaRow(row, false) as any);
+    }
+    return row;
+  }
+
+  let memAz = aziendaForUser(user.id);
+  if (!memAz) {
+    memAz = { ...s, id: newId(), owner_id: user.id };
+    db.aziende.push(memAz!);
+  }
+  return memAz;
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
@@ -284,21 +347,23 @@ const upload = multer({
 const ALLOWED_IMG_MIMES: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
+  "image/pjpeg": "jpg",
   "image/png": "png",
+  "image/x-png": "png",
   "image/webp": "webp",
 };
 
 function resolveUploadedImageMime(mime?: string, filename?: string): string | null {
   const cleanMime = String(mime || "").split(";")[0].trim().toLowerCase();
   if (ALLOWED_IMG_MIMES[cleanMime]) {
-    return cleanMime === "image/jpg" ? "image/jpeg" : cleanMime;
+    if (cleanMime === "image/jpg" || cleanMime === "image/pjpeg") return "image/jpeg";
+    if (cleanMime === "image/x-png") return "image/png";
+    return cleanMime;
   }
   const cleanName = String(filename || "").trim().toLowerCase();
-  if (!cleanMime || cleanMime === "application/octet-stream") {
-    if (cleanName.endsWith(".jpg") || cleanName.endsWith(".jpeg")) return "image/jpeg";
-    if (cleanName.endsWith(".png")) return "image/png";
-    if (cleanName.endsWith(".webp")) return "image/webp";
-  }
+  if (cleanName.endsWith(".jpg") || cleanName.endsWith(".jpeg")) return "image/jpeg";
+  if (cleanName.endsWith(".png")) return "image/png";
+  if (cleanName.endsWith(".webp")) return "image/webp";
   return null;
 }
 
@@ -1465,11 +1530,7 @@ apiRouter.post("/aziende/mine/foto", requireRoles("azienda"), upload.array("file
 
   if (isNeonConfigured()) {
     try {
-      const existing = await neonQuery(
-        `SELECT id, foto FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-        [req.user!.id]
-      );
-      const cur = existing.rows[0];
+      const cur = await ensureRealAziendaRowForUserExpress(req.user!);
       if (!cur) {
         res.status(404).json({ detail: "Profilo azienda non trovato" });
         return;
@@ -1495,7 +1556,7 @@ apiRouter.post("/aziende/mine/foto", requireRoles("azienda"), upload.array("file
     }
   }
 
-  const az = aziendaForUser(req.user!.id);
+  const az = (await ensureRealAziendaRowForUserExpress(req.user!)) || aziendaForUser(req.user!.id);
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
@@ -1515,11 +1576,7 @@ apiRouter.post("/aziende/mine/foto", requireRoles("azienda"), upload.array("file
 apiRouter.delete("/aziende/mine/foto/:foto_id", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
-      const existing = await neonQuery(
-        `SELECT id, foto FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-        [req.user!.id]
-      );
-      const cur = existing.rows[0];
+      const cur = await ensureRealAziendaRowForUserExpress(req.user!);
       if (!cur) {
         res.status(404).json({ detail: "Profilo azienda non trovato" });
         return;
@@ -1574,11 +1631,7 @@ apiRouter.post("/aziende/mine/logo", requireRoles("azienda"), upload.single("fil
 
   if (isNeonConfigured()) {
     try {
-      const existing = await neonQuery(
-        `SELECT id, logo_url FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-        [req.user!.id]
-      );
-      const cur = existing.rows[0];
+      const cur = await ensureRealAziendaRowForUserExpress(req.user!);
       if (!cur) {
         res.status(404).json({ detail: "Profilo azienda non trovato" });
         return;
@@ -1587,7 +1640,7 @@ apiRouter.post("/aziende/mine/logo", requireRoles("azienda"), upload.single("fil
       await neonQuery(`UPDATE aziende SET logo_url = $1 WHERE id::text = $2`, [entry.path, cur.id]);
       const memAz = aziendaForUser(req.user!.id);
       if (memAz) memAz.logo = entry.path;
-      res.json({ logo: entry.path });
+      res.json({ logo: entry.path, logo_url: entry.path });
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore durante il caricamento del logo.") });
@@ -1595,24 +1648,20 @@ apiRouter.post("/aziende/mine/logo", requireRoles("azienda"), upload.single("fil
     }
   }
 
-  const az = aziendaForUser(req.user!.id);
+  const az = (await ensureRealAziendaRowForUserExpress(req.user!)) || aziendaForUser(req.user!.id);
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
   }
   const entry = storeUploadedFile(req.user!.id, `logo/${az.id}`, f.buffer, resolvedMime, f.originalname);
   az.logo = entry.path;
-  res.json({ logo: az.logo });
+  res.json({ logo: az.logo, logo_url: az.logo });
 });
 
 apiRouter.delete("/aziende/mine/logo", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
-      const existing = await neonQuery(
-        `SELECT id, logo_url FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-        [req.user!.id]
-      );
-      const cur = existing.rows[0];
+      const cur = await ensureRealAziendaRowForUserExpress(req.user!);
       if (!cur) {
         res.status(404).json({ detail: "Profilo azienda non trovato" });
         return;
@@ -1623,7 +1672,7 @@ apiRouter.delete("/aziende/mine/logo", requireRoles("azienda"), async (req: Auth
       await neonQuery(`UPDATE aziende SET logo_url = NULL WHERE id::text = $1`, [cur.id]);
       const memAz = aziendaForUser(req.user!.id);
       if (memAz) memAz.logo = null;
-      res.json({ logo: null });
+      res.json({ logo: null, logo_url: null });
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore durante la rimozione del logo.") });
@@ -1640,7 +1689,7 @@ apiRouter.delete("/aziende/mine/logo", requireRoles("azienda"), async (req: Auth
     db.files.get(az.logo)!.is_deleted = true;
   }
   az.logo = null;
-  res.json({ logo: null });
+  res.json({ logo: null, logo_url: null });
 });
 
 apiRouter.get("/files/*", async (req, res) => {
@@ -1695,13 +1744,10 @@ apiRouter.get("/files/*", async (req, res) => {
     if (!isOwner && u.role === "azienda") {
       if (isNeonConfigured()) {
         try {
-          const azRes = await neonQuery(
-            `SELECT id, categorie FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-            [u.id]
-          );
-          if (azRes.rows[0]) {
-            const azId = String(azRes.rows[0].id);
-            const azCats = normalizeTextArray(azRes.rows[0].categorie);
+          const resolvedAz = await resolveAziendaForUserExpress(u);
+          if (resolvedAz.mapped) {
+            const azId = String(resolvedAz.mapped.id);
+            const azCats = normalizeTextArray(resolvedAz.mapped.categorie);
             const reqRes = await neonQuery(
               `SELECT id, categoria, stato, foto FROM richieste WHERE COALESCE(foto::text, '') ILIKE $1`,
               [`%${filePath}%`]
@@ -3615,8 +3661,8 @@ apiRouter.post("/annunci/ai-compila-foto", requireAuth, (_req: AuthedRequest, re
 });
 
 apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, res) => {
-  const resolved = await resolveAziendaForUserExpress(req.user!);
-  const az = resolved.mapped;
+  const realRaw = await ensureRealAziendaRowForUserExpress(req.user!);
+  const az = realRaw ? (isNeonConfigured() ? mapAziendaRow(realRaw, false) : cleanAzienda(realRaw as any)) : null;
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
@@ -4380,6 +4426,68 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
 
   if (isNeonConfigured()) {
     try {
+      if (annuncioId.startsWith("pm-")) {
+        const pmNumId = Number(annuncioId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const { rows: pmRows } = await neonQuery(
+          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
+                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1
+           LIMIT 1`,
+          [pmNumId]
+        );
+        const curPm = pmRows[0];
+        if (!curPm) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const userEmail = String(req.user!.email || "").trim().toLowerCase();
+        const isOwner =
+          req.user!.role === "admin" ||
+          String(curPm.az_owner_id || "") === req.user!.id ||
+          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) {
+          res.status(403).json({ detail: "Permesso negato" });
+          return;
+        }
+        const f = files[0];
+        const entry = await storeUploadedFilePersistent(req.user!.id, `annunci/${annuncioId}`, f.buffer, normalizedMimes[0], f.originalname, true);
+        const imageUrl = `/api/files/${entry.path}`;
+        const upd = await neonQuery(
+          `UPDATE prodotti_marketplace SET immagine_url = $1 WHERE id = $2 RETURNING *`,
+          [imageUrl, pmNumId]
+        );
+        res.json(
+          mapProdottoMarketplaceRow({
+            ...upd.rows[0],
+            nome_ditta: curPm.nome_ditta,
+            azienda_email: curPm.artigiano_email,
+            citta: curPm.citta,
+            azienda_id: curPm.az_id,
+            azienda_nome: curPm.az_nome,
+            azienda_telefono: curPm.az_telefono,
+            azienda_verified: curPm.az_verified,
+            rating: curPm.rating,
+            recensioni: curPm.recensioni,
+          })
+        );
+        return;
+      }
+
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) {
@@ -4483,6 +4591,69 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
 
   if (isNeonConfigured()) {
     try {
+      if (annuncioId.startsWith("pm-")) {
+        const pmNumId = Number(annuncioId.slice(3));
+        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const { rows: pmRows } = await neonQuery(
+          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
+                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+           FROM prodotti_marketplace pm
+           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN LATERAL (
+             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             FROM aziende
+             WHERE LOWER(email) = LOWER(a.email)
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) az ON TRUE
+           WHERE pm.id = $1
+           LIMIT 1`,
+          [pmNumId]
+        );
+        const curPm = pmRows[0];
+        if (!curPm) {
+          res.status(404).json({ detail: "Prodotto non trovato" });
+          return;
+        }
+        const userEmail = String(req.user!.email || "").trim().toLowerCase();
+        const isOwner =
+          req.user!.role === "admin" ||
+          String(curPm.az_owner_id || "") === req.user!.id ||
+          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
+        if (!isOwner) {
+          res.status(403).json({ detail: "Permesso negato" });
+          return;
+        }
+        const imgUrl = String(curPm.immagine_url || "").trim();
+        if (imgUrl.startsWith("/api/files/")) {
+          await markFileDeletedPersistent(imgUrl.slice("/api/files/".length));
+        }
+        const upd = await neonQuery(
+          `UPDATE prodotti_marketplace SET immagine_url = NULL WHERE id = $1 RETURNING *`,
+          [pmNumId]
+        );
+        res.json(
+          mapProdottoMarketplaceRow({
+            ...upd.rows[0],
+            nome_ditta: curPm.nome_ditta,
+            azienda_email: curPm.artigiano_email,
+            citta: curPm.citta,
+            azienda_id: curPm.az_id,
+            azienda_nome: curPm.az_nome,
+            azienda_telefono: curPm.az_telefono,
+            azienda_verified: curPm.az_verified,
+            rating: curPm.rating,
+            recensioni: curPm.recensioni,
+          })
+        );
+        return;
+      }
+
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) {
@@ -5295,8 +5466,8 @@ async function listInterventiMineHandler(req: AuthedRequest, res: express.Respon
       );
       res.json(rows.map((r) => mapInterventoRow(r)));
       return;
-    } catch {
-      res.json([]);
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento degli interventi.") });
       return;
     }
   }
@@ -5307,8 +5478,8 @@ apiRouter.get("/interventi", requireRoles("azienda"), listInterventiMineHandler)
 apiRouter.get("/interventi/mine", requireRoles("azienda"), listInterventiMineHandler);
 
 apiRouter.post("/interventi", requireRoles("azienda"), async (req: AuthedRequest, res) => {
-  const resolved = await resolveAziendaForUserExpress(req.user!);
-  const az = resolved.mapped;
+  const realRaw = await ensureRealAziendaRowForUserExpress(req.user!);
+  const az = realRaw ? (isNeonConfigured() ? mapAziendaRow(realRaw, false) : cleanAzienda(realRaw as any)) : null;
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
     return;
@@ -5356,7 +5527,7 @@ apiRouter.post("/interventi", requireRoles("azienda"), async (req: AuthedRequest
   res.json(doc);
 });
 
-apiRouter.patch("/interventi/:id/stato", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+async function updateInterventoStatoHandler(req: AuthedRequest, res: express.Response) {
   const stato = req.body?.stato;
   if (!["pianificato", "in_corso", "completato"].includes(stato)) {
     res.status(400).json({ detail: "Stato non valido" });
@@ -5386,7 +5557,74 @@ apiRouter.patch("/interventi/:id/stato", requireRoles("azienda"), async (req: Au
   }
   item.stato = stato;
   res.json({ ok: true, stato });
-});
+}
+
+apiRouter.patch("/interventi/:id/stato", requireRoles("azienda"), updateInterventoStatoHandler);
+apiRouter.put("/interventi/:id/stato", requireRoles("azienda"), updateInterventoStatoHandler);
+
+async function updateInterventoFullHandler(req: AuthedRequest, res: express.Response) {
+  const b = req.body || {};
+  if (isNeonConfigured()) {
+    try {
+      const curRes = await neonQuery(
+        `SELECT * FROM interventi WHERE id::text = $1 AND user_id::text = $2 LIMIT 1`,
+        [req.params.id, req.user!.id]
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        res.status(404).json({ detail: "Intervento non trovato" });
+        return;
+      }
+      const nextStato = ["pianificato", "in_corso", "completato"].includes(b.stato) ? b.stato : cur.stato;
+      const nextImporto =
+        b.importo === undefined
+          ? cur.importo
+          : b.importo === null || b.importo === ""
+            ? null
+            : Number.isFinite(Number(b.importo))
+              ? Number(b.importo)
+              : cur.importo;
+      const upd = await neonQuery(
+        `UPDATE interventi
+         SET titolo = $1, cliente = $2, indirizzo = $3, data = $4, importo = $5, note = $6, stato = $7
+         WHERE id::text = $8 AND user_id::text = $9
+         RETURNING *`,
+        [
+          b.titolo !== undefined ? String(b.titolo).trim() || cur.titolo : cur.titolo,
+          b.cliente !== undefined ? String(b.cliente || "").trim() || null : cur.cliente,
+          b.indirizzo !== undefined ? String(b.indirizzo || "").trim() || null : cur.indirizzo,
+          b.data !== undefined ? String(b.data || "").trim() || null : cur.data,
+          nextImporto,
+          b.note !== undefined ? String(b.note || "").trim() || null : cur.note,
+          nextStato,
+          req.params.id,
+          req.user!.id,
+        ]
+      );
+      res.json(mapInterventoRow(upd.rows[0]));
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento dell'intervento.") });
+      return;
+    }
+  }
+  const item = db.interventi.find((i) => i.id === req.params.id && i.user_id === req.user!.id);
+  if (!item) {
+    res.status(404).json({ detail: "Intervento non trovato" });
+    return;
+  }
+  if (b.titolo !== undefined && String(b.titolo).trim()) item.titolo = String(b.titolo).trim();
+  if (b.cliente !== undefined) item.cliente = String(b.cliente || "").trim() || null;
+  if (b.indirizzo !== undefined) item.indirizzo = String(b.indirizzo || "").trim() || null;
+  if (b.data !== undefined) item.data = String(b.data || "").trim() || null;
+  if (b.importo !== undefined) item.importo = b.importo === null || b.importo === "" ? null : Number(b.importo);
+  if (b.note !== undefined) item.note = String(b.note || "").trim() || null;
+  if (["pianificato", "in_corso", "completato"].includes(b.stato)) item.stato = b.stato;
+  res.json(item);
+}
+
+apiRouter.patch("/interventi/:id", requireRoles("azienda"), updateInterventoFullHandler);
+apiRouter.put("/interventi/:id", requireRoles("azienda"), updateInterventoFullHandler);
 
 apiRouter.delete("/interventi/:id", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {

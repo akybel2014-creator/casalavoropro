@@ -191,7 +191,13 @@ export async function neonQuery<T extends QueryResultRow = any>(
     return await p.query<T>(text, params);
   } catch (err: any) {
     const code = String(err?.code || "").toUpperCase();
-    if (code === "42703") {
+    const lowMsg = String(err?.message || "").toLowerCase();
+    if (
+      code === "42703" ||
+      code === "42P01" ||
+      (lowMsg.includes("column") && lowMsg.includes("does not exist")) ||
+      (lowMsg.includes("relation") && lowMsg.includes("does not exist"))
+    ) {
       schemaReady = false;
       schemaInitPromise = null;
       cachedSchemaMeta = null;

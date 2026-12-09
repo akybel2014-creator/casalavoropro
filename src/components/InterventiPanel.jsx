@@ -49,10 +49,13 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
         if (!form.titolo.trim()) { toast.error("Inserisci un titolo"); return; }
         setBusy(true);
         try {
-            await api.post("/interventi", {
+            const { data } = await api.post("/interventi", {
                 ...form,
                 importo: form.importo === "" ? null : Number(form.importo),
             });
+            if (data && data.id) {
+                setList((prev) => [data, ...(Array.isArray(prev) ? prev.filter((x) => x.id !== data.id) : [])]);
+            }
             toast.success("Intervento registrato!");
             setForm(EMPTY);
             load();

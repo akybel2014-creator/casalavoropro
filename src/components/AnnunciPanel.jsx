@@ -35,7 +35,8 @@ import {
     mergeAnnunciMeta,
     resolveAnnuncioCategory,
 } from "@/lib/serviceCategories";
-import { annuncioImg, prezzoLabel, FILES_BASE } from "@/components/AnnuncioCard";
+import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
+import { prepareWorkPhotoFile } from "@/lib/img";
 import { PrenotazioniList } from "@/components/PrenotazioniList";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
@@ -83,6 +84,9 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
     const [open, setOpen] = useState(false);
     const [form, setForm] = useState(() => toForm(annuncio, zoneDefault));
     const [customSubMode, setCustomSubMode] = useState(false);
+    const [pendingPhotos, setPendingPhotos] = useState([]);
+    const [photoBusy, setPhotoBusy] = useState(false);
+    const photoInputRef = useRef(null);
     const [busy, setBusy] = useState(false);
     const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
     const isNoleggio = form.tipo === "noleggio";
@@ -116,6 +120,12 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
         [meta]
     );
 
+    const clearPendingPhotos = useCallback((items) => {
+        items.forEach((p) => {
+            if (p?.preview) URL.revokeObjectURL(p.preview);
+        });
+    }, []);
+
     const openChange = (v) => {
         setOpen(v);
         if (v) {
@@ -123,7 +133,52 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
             setForm(nextForm);
             const list = getAnnunciSubcategoriesFor(nextForm.categoria, meta?.sottocategorie);
             setCustomSubMode(Boolean(nextForm.sottocategoria) && !list.includes(nextForm.sottocategoria));
+            setPendingPhotos((prev) => {
+                clearPendingPhotos(prev);
+                return [];
+            });
+        } else {
+            setPendingPhotos((prev) => {
+                clearPendingPhotos(prev);
+                return [];
+            });
         }
+    };
+
+    const handlePendingPhotos = async (e) => {
+        const rawFiles = Array.from(e.target.files || []);
+        e.target.value = "";
+        if (!rawFiles.length) return;
+        if (pendingPhotos.length + rawFiles.length > 10) {
+            toast.error(`Puoi allegare al massimo 10 foto (ne hai già selezionate ${pendingPhotos.length}).`);
+            return;
+        }
+        setPhotoBusy(true);
+        try {
+            const added = [];
+            for (const rawFile of rawFiles) {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                added.push({
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                    file: prepared.file,
+                    name: prepared.name,
+                    preview: URL.createObjectURL(prepared.file),
+                });
+            }
+            setPendingPhotos((prev) => [...prev, ...added]);
+        } catch (err) {
+            toast.error(err?.message || "Formato foto non supportato (usa JPG, PNG o WEBP).");
+        } finally {
+            setPhotoBusy(false);
+        }
+    };
+
+    const removePendingPhoto = (id) => {
+        setPendingPhotos((prev) => {
+            const target = prev.find((x) => x.id === id);
+            if (target?.preview) URL.revokeObjectURL(target.preview);
+            return prev.filter((x) => x.id !== id);
+        });
     };
 
     const handleTipoChange = (nextTipo) => {
@@ -182,11 +237,26 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                 return;
             }
             const { data } = await api.post("/annunci", body);
+            let finalAnnuncio = data;
+            if (pendingPhotos.length > 0 && data?.id) {
+                try {
+                    const fd = new FormData();
+                    pendingPhotos.forEach((p) => fd.append("files", p.file, p.name));
+                    const photoRes = await api.post(`/annunci/${data.id}/foto`, fd);
+                    if (photoRes?.data) finalAnnuncio = photoRes.data;
+                } catch (photoErr) {
+                    toast.error(`Annuncio creato, ma errore nel caricamento foto: ${formatApiError(photoErr)}`);
+                }
+            }
             toast.success("Annuncio pubblicato.");
             setOpen(false);
             setCustomSubMode(false);
+            setPendingPhotos((prev) => {
+                clearPendingPhotos(prev);
+                return [];
+            });
             setForm({ ...EMPTY, zona: zoneDefault || "" });
-            onCreated(data);
+            onCreated(finalAnnuncio);
         } catch (err) {
             toast.error(formatApiError(err));
         } finally {
@@ -395,9 +465,58 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                             className={inputCls}
                         />
                     </div>
+                    {!editing && (
+                        <div className="space-y-2 rounded-2xl border border-white/10 bg-navy/50 p-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <Label className="text-slate-300 text-xs">
+                                    Foto annuncio ({pendingPhotos.length}/10 · opzionale)
+                                </Label>
+                                <input
+                                    ref={photoInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                                    multiple
+                                    className="hidden"
+                                    onChange={handlePendingPhotos}
+                                    data-testid="annuncio-dialog-photo-input"
+                                />
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={photoBusy || busy || pendingPhotos.length >= 10}
+                                    onClick={() => photoInputRef.current?.click()}
+                                    data-testid="annuncio-dialog-photo-button"
+                                    className="rounded-full border-white/15 bg-white/5 text-white hover:bg-white/10 text-xs h-8"
+                                >
+                                    {photoBusy ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5 mr-1.5 text-brand" />}
+                                    {photoBusy ? "Elaborazione…" : pendingPhotos.length === 0 ? "Carica foto" : "Aggiungi foto"}
+                                </Button>
+                            </div>
+                            {pendingPhotos.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                    {pendingPhotos.map((p) => (
+                                        <div key={p.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/15">
+                                            <img src={p.preview} alt={p.name} className="h-full w-full object-cover" />
+                                            <button
+                                                type="button"
+                                                onClick={() => removePendingPhoto(p.id)}
+                                                aria-label="Rimuovi foto"
+                                                className="absolute inset-0 flex items-center justify-center bg-navy/80 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            <p className="text-[11px] text-slate-400">JPG, PNG o WEBP, max 5 MB ciascuna.</p>
+                        </div>
+                    )}
+
                     <Button
                         type="submit"
-                        disabled={busy || !form.categoria}
+                        disabled={busy || photoBusy}
                         data-testid="annuncio-submit-button"
                         className="w-full rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold"
                     >
@@ -784,17 +903,20 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
     const isNuovo = !noleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
 
     const upload = async (e) => {
-        const files = Array.from(e.target.files || []);
-        if (!files.length) return;
+        const rawFiles = Array.from(e.target.files || []);
+        if (!rawFiles.length) return;
         setUploading(true);
         try {
             const fd = new FormData();
-            files.forEach((f) => fd.append("files", f, f.name || "foto.jpg"));
+            for (const rawFile of rawFiles) {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                fd.append("files", prepared.file, prepared.name);
+            }
             const { data } = await api.post(`/annunci/${a.id}/foto`, fd);
             onChange(data);
             toast.success("Foto caricate!");
         } catch (err) {
-            toast.error(formatApiError(err));
+            toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento foto."));
         } finally {
             setUploading(false);
             if (fileRef.current) fileRef.current.value = "";
@@ -876,25 +998,33 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
                             </Button>
                         </div>
                     </div>
-                    {!isPmProduct && (
-                        <div className="mt-4 flex flex-wrap items-center gap-2">
-                            {a.foto?.map((f) => (
-                                <div key={f.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/10" data-testid={`my-annuncio-foto-${f.id}`}>
-                                    <img src={`${FILES_BASE}${f.path}`} alt="" className="h-full w-full object-cover" />
-                                    <button type="button" onClick={() => removeFoto(f.id)} aria-label="Elimina foto" data-testid={`my-annuncio-foto-delete-${f.id}`}
-                                        className="absolute inset-0 flex items-center justify-center bg-navy/80 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <Trash2 className="h-4 w-4" />
-                                    </button>
-                                </div>
-                            ))}
-                            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={upload} data-testid={`my-annuncio-upload-input-${a.id}`} />
-                            <Button type="button" size="sm" variant="outline" disabled={uploading || (a.foto?.length || 0) >= 10} onClick={() => fileRef.current?.click()} data-testid={`my-annuncio-upload-button-${a.id}`}
-                                className="rounded-full border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white">
-                                {uploading ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5 mr-1.5" />}
-                                {uploading ? "Caricamento…" : `Foto (${a.foto?.length || 0}/10)`}
-                            </Button>
-                        </div>
-                    )}
+                    {(() => {
+                        const maxFoto = isPmProduct ? 1 : 10;
+                        const rowFoto = Array.isArray(a.foto) && a.foto.length > 0
+                            ? a.foto
+                            : a.immagine_url
+                              ? [{ id: "main", path: a.immagine_url }]
+                              : [];
+                        return (
+                            <div className="mt-4 flex flex-wrap items-center gap-2">
+                                {rowFoto.map((f) => (
+                                    <div key={f.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/10" data-testid={`my-annuncio-foto-${f.id}`}>
+                                        <img src={resolveFotoPath(f.path)} alt="" className="h-full w-full object-cover" />
+                                        <button type="button" onClick={() => removeFoto(f.id)} aria-label="Elimina foto" data-testid={`my-annuncio-foto-delete-${f.id}`}
+                                            className="absolute inset-0 flex items-center justify-center bg-navy/80 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <Trash2 className="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                ))}
+                                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple={!isPmProduct} className="hidden" onChange={upload} data-testid={`my-annuncio-upload-input-${a.id}`} />
+                                <Button type="button" size="sm" variant="outline" disabled={uploading || rowFoto.length >= maxFoto} onClick={() => fileRef.current?.click()} data-testid={`my-annuncio-upload-button-${a.id}`}
+                                    className="rounded-full border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white">
+                                    {uploading ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5 mr-1.5" />}
+                                    {uploading ? "Caricamento…" : `Foto (${rowFoto.length}/${maxFoto})`}
+                                </Button>
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
         </div>

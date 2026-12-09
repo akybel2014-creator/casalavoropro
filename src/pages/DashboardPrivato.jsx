@@ -82,6 +82,7 @@ export default function DashboardPrivato() {
     const [photoErrorByReq, setPhotoErrorByReq] = useState({});
 
     const load = useCallback(async () => {
+        if (!user?.id) return;
         const [rRes, nRes, uRes, pRes, bRes] = await Promise.allSettled([
             api.get("/richieste/mine"),
             api.get("/notifiche"),
@@ -94,7 +95,7 @@ export default function DashboardPrivato() {
         setUnreadChat(uRes.status === "fulfilled" && uRes.value?.data?.per_risposta ? uRes.value.data.per_risposta : {});
         setPreferite(pRes.status === "fulfilled" && Array.isArray(pRes.value?.data) ? pRes.value.data : []);
         setPrenotazioni(bRes.status === "fulfilled" && Array.isArray(bRes.value?.data) ? bRes.value.data : []);
-    }, []);
+    }, [user?.id]);
 
     useEffect(() => { load(); }, [load]);
 

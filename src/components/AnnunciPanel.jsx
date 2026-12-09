@@ -29,6 +29,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
 import { buildBulkCsvTemplate, parseCsvBulkCatalog } from "@/lib/csvCatalog";
+import {
+    DEFAULT_ANNUNCI_META,
+    getAnnunciSubcategoriesFor,
+    mergeAnnunciMeta,
+    resolveAnnuncioCategory,
+} from "@/lib/serviceCategories";
 import { annuncioImg, prezzoLabel, FILES_BASE } from "@/components/AnnuncioCard";
 import { PrenotazioniList } from "@/components/PrenotazioniList";
 
@@ -58,11 +64,12 @@ function resolveInitialTipo(a) {
 function toForm(a, zoneDefault) {
     if (!a) return { ...EMPTY, zona: zoneDefault || "" };
     const resolvedTipo = resolveInitialTipo(a);
+    const resolvedCat = resolveAnnuncioCategory(a.categoria || "");
     return {
         tipo: resolvedTipo,
         titolo: a.titolo || "",
         descrizione: a.descrizione || "",
-        categoria: a.categoria || "",
+        categoria: resolvedCat,
         sottocategoria: a.sottocategoria || "",
         zona: a.zona || "",
         prezzo: a.prezzo !== undefined && a.prezzo !== null ? String(a.prezzo) : "",
@@ -82,12 +89,30 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
     const isNuovo = form.tipo === "nuovo";
     const isUsato = form.tipo === "usato";
 
+    const availableCategories = useMemo(() => {
+        const base = Array.isArray(meta?.categorie) && meta.categorie.length > 0
+            ? meta.categorie
+            : DEFAULT_ANNUNCI_META.categorie;
+        if (form.categoria && !base.includes(form.categoria)) {
+            return [...base, form.categoria];
+        }
+        return base;
+    }, [meta, form.categoria]);
+
     const presetSubs = useMemo(
-        () => (Array.isArray(meta?.sottocategorie?.[form.categoria]) ? meta.sottocategorie[form.categoria] : []),
+        () => getAnnunciSubcategoriesFor(form.categoria, meta?.sottocategorie),
         [meta, form.categoria]
     );
     const statiUsato = useMemo(
-        () => (Array.isArray(meta?.stati_usato) ? meta.stati_usato.filter((s) => s !== "Nuovo") : ["Ottimo", "Buono", "Revisionato", "Da sistemare"]),
+        () => (Array.isArray(meta?.stati_usato) && meta.stati_usato.length > 0
+            ? meta.stati_usato.filter((s) => s !== "Nuovo")
+            : ["Ottimo", "Buono", "Revisionato", "Da sistemare"]),
+        [meta]
+    );
+    const unitaList = useMemo(
+        () => (Array.isArray(meta?.unita) && meta.unita.length > 0
+            ? meta.unita.filter((u) => u !== "fisso")
+            : ["giorno", "settimana", "mese"]),
         [meta]
     );
 
@@ -96,9 +121,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
         if (v) {
             const nextForm = toForm(annuncio, zoneDefault);
             setForm(nextForm);
-            const list = Array.isArray(meta?.sottocategorie?.[nextForm.categoria])
-                ? meta.sottocategorie[nextForm.categoria]
-                : [];
+            const list = getAnnunciSubcategoriesFor(nextForm.categoria, meta?.sottocategorie);
             setCustomSubMode(Boolean(nextForm.sottocategoria) && !list.includes(nextForm.sottocategoria));
         }
     };
@@ -114,7 +137,11 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
 
     const handleCategoryChange = (nextCat) => {
         setCustomSubMode(false);
-        setForm((f) => ({ ...f, categoria: nextCat, sottocategoria: "" }));
+        setForm((f) => {
+            const nextSubs = getAnnunciSubcategoriesFor(nextCat, meta?.sottocategorie);
+            const keepSub = nextSubs.includes(f.sottocategoria) ? f.sottocategoria : "";
+            return { ...f, categoria: nextCat, sottocategoria: keepSub };
+        });
     };
 
     const handleSubcategorySelect = (val) => {
@@ -129,11 +156,17 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
 
     const submit = async (e) => {
         e.preventDefault();
+        const categoriaClean = String(form.categoria || "").trim();
+        if (!categoriaClean) {
+            toast.error("Seleziona una categoria per l'annuncio.");
+            return;
+        }
         setBusy(true);
         try {
             const condizione = isNoleggio ? null : isNuovo ? "nuovo" : "usato";
             const body = {
                 ...form,
+                categoria: categoriaClean,
                 sottocategoria: String(form.sottocategoria || "").trim() || null,
                 prezzo: parseFloat(form.prezzo),
                 unita: isNoleggio ? form.unita : "fisso",
@@ -161,7 +194,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
         }
     };
 
-    const selectSubValue = customSubMode ? CUSTOM_SUB_VALUE : presetSubs.includes(form.sottocategoria) ? form.sottocategoria : undefined;
+    const selectSubValue = customSubMode ? CUSTOM_SUB_VALUE : presetSubs.includes(form.sottocategoria) ? form.sottocategoria : "";
 
     return (
         <Dialog open={open} onOpenChange={openChange}>
@@ -250,7 +283,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                     <SelectValue placeholder="Scegli categoria…" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(meta.categorie || []).map((c) => (
+                                    {availableCategories.map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
                                 </SelectContent>
@@ -260,7 +293,8 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                         <div className="space-y-2">
                             <Label className="text-slate-300">Sottocategoria</Label>
                             <Select
-                                value={selectSubValue}
+                                key={form.categoria || "none"}
+                                value={selectSubValue || undefined}
                                 onValueChange={handleSubcategorySelect}
                                 disabled={!form.categoria}
                             >
@@ -317,7 +351,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                 <Select value={form.unita} onValueChange={set("unita")}>
                                     <SelectTrigger data-testid="annuncio-unita-select" className={inputCls}><SelectValue /></SelectTrigger>
                                     <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                        {(meta.unita || []).filter((u) => u !== "fisso").map((u) => (
+                                        {unitaList.map((u) => (
                                             <SelectItem key={u} value={u}>{u}</SelectItem>
                                         ))}
                                     </SelectContent>
@@ -389,8 +423,13 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
     const [busy, setBusy] = useState(false);
     const fileRef = useRef(null);
 
+    const availableBulkCategories = useMemo(
+        () => (Array.isArray(meta?.categorie) && meta.categorie.length > 0 ? meta.categorie : DEFAULT_ANNUNCI_META.categorie),
+        [meta]
+    );
+
     const presetSubs = useMemo(
-        () => (Array.isArray(meta?.sottocategorie?.[defaultCategoria]) ? meta.sottocategorie[defaultCategoria] : []),
+        () => getAnnunciSubcategoriesFor(defaultCategoria, meta?.sottocategorie),
         [meta, defaultCategoria]
     );
 
@@ -398,11 +437,11 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
         if (open) {
             setDittaNome(azienda?.nome || "");
             setDittaEmail(azienda?.email || "");
-            if (Array.isArray(meta?.categorie) && meta.categorie.length > 0 && !meta.categorie.includes(defaultCategoria)) {
-                setDefaultCategoria(meta.categorie[0]);
+            if (availableBulkCategories.length > 0 && !availableBulkCategories.includes(defaultCategoria)) {
+                setDefaultCategoria(availableBulkCategories[0]);
             }
         }
-    }, [open, azienda, meta, defaultCategoria]);
+    }, [open, azienda, availableBulkCategories, defaultCategoria]);
 
     const runParse = useCallback((text, cat, sub, cond) => {
         if (!text.trim()) {
@@ -570,7 +609,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                     <SelectValue placeholder="Scegli categoria…" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(meta.categorie || []).map((c) => (
+                                    {availableBulkCategories.map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
                                 </SelectContent>
@@ -580,7 +619,8 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Sottocategoria predefinita</Label>
                             <Select
-                                value={subSelectVal}
+                                key={defaultCategoria || "bulk-none"}
+                                value={subSelectVal || undefined}
                                 onValueChange={(val) => {
                                     if (val === CUSTOM_SUB_VALUE) {
                                         setCustomSubMode(true);
@@ -590,9 +630,10 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                         setDefaultSottocategoria(val);
                                     }
                                 }}
+                                disabled={!defaultCategoria}
                             >
                                 <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
-                                    <SelectValue placeholder="Opzionale…" />
+                                    <SelectValue placeholder={defaultCategoria ? "Opzionale…" : "Scegli prima la categoria"} />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {presetSubs.map((s) => (
@@ -863,18 +904,36 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
 export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
     const [items, setItems] = useState(null);
     const [prenotazioni, setPrenotazioni] = useState(null);
-    const [meta, setMeta] = useState({ categorie: [], sottocategorie: {}, unita: [], stati_usato: [] });
+    const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [bulkOpen, setBulkOpen] = useState(false);
     const isPro = !azienda?.suspended;
 
     const load = useCallback(async () => {
-        try {
-            const [m, a, p] = await Promise.all([api.get("/annunci/meta"), api.get("/annunci/mine"), api.get("/prenotazioni/azienda")]);
-            setMeta(m.data);
-            setItems(a.data);
-            setPrenotazioni(p.data);
-        } catch (e) {
-            toast.error(formatApiError(e));
+        const [mRes, aRes, pRes] = await Promise.allSettled([
+            api.get("/annunci/meta"),
+            api.get("/annunci/mine"),
+            api.get("/prenotazioni/azienda"),
+        ]);
+
+        if (mRes.status === "fulfilled" && mRes.value?.data) {
+            setMeta(mergeAnnunciMeta(mRes.value.data));
+        } else {
+            setMeta(DEFAULT_ANNUNCI_META);
+        }
+
+        if (aRes.status === "fulfilled" && Array.isArray(aRes.value?.data)) {
+            setItems(aRes.value.data);
+        } else {
+            setItems((prev) => prev ?? []);
+            if (aRes.status === "rejected" && aRes.reason?.response?.status !== 401) {
+                toast.error(formatApiError(aRes.reason));
+            }
+        }
+
+        if (pRes.status === "fulfilled" && Array.isArray(pRes.value?.data)) {
+            setPrenotazioni(pRes.value.data);
+        } else {
+            setPrenotazioni((prev) => prev ?? []);
         }
     }, []);
 

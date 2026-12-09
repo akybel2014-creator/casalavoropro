@@ -130,6 +130,7 @@ export default function DashboardAzienda() {
     }, [azienda]);
 
     const load = useCallback(async () => {
+        if (!user?.id || user.role !== "azienda") return;
         const [mRes, fRes, uRes] = await Promise.allSettled([
             api.get("/aziende/mine"),
             api.get("/richieste/feed"),
@@ -153,18 +154,19 @@ export default function DashboardAzienda() {
         } else {
             setUnreadChat({});
         }
-    }, [azienda]);
+    }, [azienda, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
 
     const loadPreferiti = useCallback(async () => {
+        if (!user?.id) return;
         try {
             const { data } = await api.get("/preferiti-annunci");
             setPreferiti(Array.isArray(data) ? data : []);
         } catch {
             setPreferiti([]);
         }
-    }, []);
+    }, [user?.id]);
 
     useEffect(() => { if (section === "preferiti") loadPreferiti(); }, [section, loadPreferiti]);
 

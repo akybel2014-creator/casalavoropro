@@ -4,6 +4,7 @@ import {
     clearStoredTokens,
     formatApiError,
     getStoredRefreshToken,
+    hasAuthAttemptMaterial,
     setStoredTokens,
 } from "@/lib/api";
 
@@ -57,6 +58,11 @@ export function AuthProvider({ children }) {
     const [loading, setLoading] = useState(true);
 
     const refreshMe = useCallback(async () => {
+        if (!hasAuthAttemptMaterial()) {
+            setUser(null);
+            setAzienda(null);
+            return false;
+        }
         try {
             const { data } = await api.get("/auth/me");
             if (data?.user) {
@@ -83,6 +89,8 @@ export function AuthProvider({ children }) {
                 } catch {
                     clearStoredTokens();
                 }
+            } else {
+                clearStoredTokens();
             }
         }
         setUser(null);
@@ -93,6 +101,25 @@ export function AuthProvider({ children }) {
     useEffect(() => {
         refreshMe().finally(() => setLoading(false));
     }, [refreshMe]);
+
+    useEffect(() => {
+        const onAuthInvalid = (ev) => {
+            const url = String(ev?.detail?.url || "");
+            if (url.includes("/auth/refresh")) {
+                clearStoredTokens();
+                setUser(null);
+                setAzienda(null);
+                return;
+            }
+            if (!getStoredRefreshToken()) {
+                clearStoredTokens();
+                setUser(null);
+                setAzienda(null);
+            }
+        };
+        window.addEventListener("clpro:auth-invalid", onAuthInvalid);
+        return () => window.removeEventListener("clpro:auth-invalid", onAuthInvalid);
+    }, []);
 
     const login = useCallback(async (email, password) => {
         const cleanEmail = String(email || "").trim().toLowerCase();

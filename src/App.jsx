@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "rea
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider, useAuth, dashboardPathFor } from "@/context/AuthContext";
-import Header from "@/components/site/Header";
+import Header, { scrollToSection } from "@/components/site/Header";
 import Footer from "@/components/site/Footer";
 import CookieBanner from "@/components/CookieBanner";
 import Home from "@/pages/Home";
@@ -59,11 +59,15 @@ class ErrorBoundary extends Component {
 }
 
 function ScrollToTop() {
-    const { pathname } = useLocation();
+    const { pathname, hash } = useLocation();
     useEffect(() => {
+        if (hash) {
+            scrollToSection(hash);
+            return;
+        }
         if (window.__lenis) window.__lenis.scrollTo(0, { immediate: true });
         else window.scrollTo(0, 0);
-    }, [pathname]);
+    }, [pathname, hash]);
     return null;
 }
 

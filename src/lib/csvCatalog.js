@@ -1,3 +1,5 @@
+import { resolveAnnuncioCategory } from "@/lib/serviceCategories";
+
 export function parseCatalogCsvRows(text) {
     const cleaned = String(text || "").replace(/^\uFEFF/, "").trim();
     if (!cleaned) return [];
@@ -101,7 +103,7 @@ export function normalizeCatalogCondizione(raw, fallback = "nuovo") {
 
 export function parseCsvBulkCatalog(text, defaults = {}) {
     const rawRows = parseCatalogCsvRows(text);
-    const defaultCat = String(defaults.categoria || "").trim() || "Colori e Vernici";
+    const defaultCat = resolveAnnuncioCategory(defaults.categoria) || "Colori e Vernici";
     const defaultSub = String(defaults.sottocategoria || "").trim() || "";
     const defaultCond = normalizeCatalogCondizione(defaults.condizione, "nuovo");
 
@@ -131,7 +133,8 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
             continue;
         }
 
-        const categoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || defaultCat;
+        const rawCategoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim();
+        const categoria = rawCategoria ? resolveAnnuncioCategory(rawCategoria) : defaultCat;
         const sottocategoria =
             String(
                 entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? entries.reparto_dettaglio ?? ""

@@ -2,11 +2,13 @@ import axios from "axios";
 
 const TOKEN_KEY = "clpro_access_token";
 const REFRESH_KEY = "clpro_refresh_token";
+const SESSION_HINT_KEY = "clpro_session_hint";
 
 export function setStoredTokens(accessToken, refreshToken) {
     try {
         if (accessToken) localStorage.setItem(TOKEN_KEY, accessToken);
         if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+        if (accessToken || refreshToken) localStorage.setItem(SESSION_HINT_KEY, "1");
     } catch {
         // Ignore storage errors in restricted environments
     }
@@ -16,6 +18,7 @@ export function clearStoredTokens() {
     try {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(REFRESH_KEY);
+        localStorage.removeItem(SESSION_HINT_KEY);
     } catch {
         // Ignore storage errors
     }
@@ -26,6 +29,18 @@ export function getStoredRefreshToken() {
         return localStorage.getItem(REFRESH_KEY) || "";
     } catch {
         return "";
+    }
+}
+
+export function hasAuthAttemptMaterial() {
+    try {
+        return Boolean(
+            localStorage.getItem(TOKEN_KEY) ||
+            localStorage.getItem(REFRESH_KEY) ||
+            localStorage.getItem(SESSION_HINT_KEY)
+        );
+    } catch {
+        return false;
     }
 }
 
@@ -55,6 +70,25 @@ api.interceptors.request.use((config) => {
     }
     return config;
 });
+
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        if (error?.response?.status === 401) {
+            const url = String(error?.config?.url || "");
+            const isCredentialSubmit =
+                url.includes("/auth/login") ||
+                url.includes("/auth/register") ||
+                url.includes("/auth/forgot-password") ||
+                url.includes("/auth/reset-password") ||
+                url.includes("/imposta-password");
+            if (!isCredentialSubmit && typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("clpro:auth-invalid", { detail: { url } }));
+            }
+        }
+        return Promise.reject(error);
+    }
+);
 
 export const CANONICAL_SITE_ORIGIN = "https://casalavoropro.com";
 

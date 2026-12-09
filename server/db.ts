@@ -7,6 +7,7 @@ import {
   CATEGORY_SYNONYMS_SERVER,
   HOME_CATEGORY_CARD_LIST,
   HOME_CATEGORY_SYNONYM_MAP,
+  LEGACY_CATEGORIE_ANNUNCI_KEYS,
   NEON_SCHEMA_STATEMENTS,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
@@ -36,8 +37,10 @@ import {
   isValidUuid,
   mapAziendaRow,
   mapCompanyReviewRow,
+  mapInterventoRow,
   mapMercatinoRow,
   mapMessaggioRow,
+  mapPrenotazioneRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
   mapProfiloToAziendaFallback,
@@ -57,6 +60,7 @@ import {
   normalizeTextArray,
   parseCsvRows,
   parseImportPayload,
+  resolveAnnuncioCategoryCore,
   sanitizePgError,
 } from "./neon-core.ts";
 
@@ -67,6 +71,7 @@ export {
   CATEGORY_SYNONYMS_SERVER,
   HOME_CATEGORY_CARD_LIST,
   HOME_CATEGORY_SYNONYM_MAP,
+  LEGACY_CATEGORIE_ANNUNCI_KEYS,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
   PUBLIC_AZIENDA_SQL,
@@ -94,8 +99,10 @@ export {
   isValidUuid,
   mapAziendaRow,
   mapCompanyReviewRow,
+  mapInterventoRow,
   mapMercatinoRow,
   mapMessaggioRow,
+  mapPrenotazioneRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
   mapProfiloToAziendaFallback,
@@ -114,6 +121,7 @@ export {
   normalizeTextArray,
   parseCsvRows,
   parseImportPayload,
+  resolveAnnuncioCategoryCore,
   sanitizePgError,
 };
 
@@ -223,7 +231,16 @@ export async function ensureNeonSchema(): Promise<void> {
 
   schemaInitPromise = (async () => {
     for (const stmt of NEON_SCHEMA_STATEMENTS) {
-      await p.query(stmt);
+      try {
+        await p.query(stmt);
+      } catch (err: any) {
+        const code = String(err?.code || "").toUpperCase();
+        // Ignora errori DDL innocui/idempotenti su tabelle legacy pre-esistenti (colonna/tabella/indice già esistenti)
+        if (code === "42701" || code === "42P07" || code === "42710" || code === "42P16" || code === "23505") {
+          continue;
+        }
+        throw err;
+      }
     }
     await refreshSchemaMeta(p);
     schemaReady = true;

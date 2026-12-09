@@ -51,8 +51,10 @@ import {
   isValidAnnuncioCategory,
   mapAziendaRow,
   mapCompanyReviewRow,
+  mapInterventoRow,
   mapMercatinoRow,
   mapMessaggioRow,
+  mapPrenotazioneRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
   mapProfiloToAziendaFallback,
@@ -70,6 +72,7 @@ import {
   normalizeTextArray,
   nowIsoCore,
   parseImportPayload,
+  resolveAnnuncioCategoryCore,
   sanitizePgError,
   verifyPasswordCore,
 } from "../../server/neon-core.ts";
@@ -120,7 +123,21 @@ async function ensureNeonSchemaEdge(forceVerify = false) {
     }
   }
 
-  await sql.transaction((txn: any) => NEON_SCHEMA_STATEMENTS.map((stmt) => txn.query(stmt, [])));
+  try {
+    await sql.transaction((txn: any) => NEON_SCHEMA_STATEMENTS.map((stmt) => txn.query(stmt, [])));
+  } catch {
+    for (const stmt of NEON_SCHEMA_STATEMENTS) {
+      try {
+        await sql.query(stmt, []);
+      } catch (stmtErr: any) {
+        const code = String(stmtErr?.code || stmtErr?.sourceError?.code || "").toUpperCase();
+        if (code === "42701" || code === "42P07" || code === "42710" || code === "42P16" || code === "23505") {
+          continue;
+        }
+        throw stmtErr;
+      }
+    }
+  }
   await fetchEdgeSchemaMeta(sql, conn);
   schemaInitializedForConn = conn;
   return sql;
@@ -488,6 +505,106 @@ async function fetchActiveAziendeAndProfiliEdge(dropOwner = true) {
       ),
   ]);
   return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
+}
+
+async function resolveAziendaForUserEdge(
+  user: { id: string; email?: string; name?: string; role?: string; telefono?: string } | null,
+  opts?: { skipProfiliFallback?: boolean }
+) {
+  if (!user || !isNeonConfiguredCore()) {
+    return { rawRow: null as any, mapped: null as any, isSyntheticProfilo: false };
+  }
+  const byOwner = await edgeQuery(
+    `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
+    [user.id]
+  ).catch(() => ({ rows: [] as any[] }));
+  if (byOwner.rows[0]) {
+    return { rawRow: byOwner.rows[0], mapped: mapAziendaRow(byOwner.rows[0], false), isSyntheticProfilo: false };
+  }
+  const cleanEmail = String(user.email || "").trim().toLowerCase();
+  if (cleanEmail) {
+    const byEmail = await edgeQuery(
+      `SELECT * FROM aziende WHERE LOWER(email) = $1 ORDER BY created_at DESC LIMIT 1`,
+      [cleanEmail]
+    ).catch(() => ({ rows: [] as any[] }));
+    if (byEmail.rows[0]) {
+      const row = byEmail.rows[0];
+      if (!row.owner_id || String(row.owner_id).trim() === "") {
+        await edgeQuery(
+          `UPDATE aziende SET owner_id = $1, is_claimed = TRUE WHERE id::text = $2`,
+          [user.id, String(row.id)]
+        ).catch(() => {});
+        row.owner_id = user.id;
+        row.is_claimed = true;
+      }
+      return { rawRow: row, mapped: mapAziendaRow(row, false), isSyntheticProfilo: false };
+    }
+  }
+  if (!opts?.skipProfiliFallback && user.role === "azienda") {
+    const pRes = await edgeQuery(`SELECT * FROM profili WHERE id::text = $1 LIMIT 1`, [user.id]).catch(() => ({
+      rows: [] as any[],
+    }));
+    if (pRes.rows[0]) {
+      const mapped = mapProfiloToAziendaFallback(pRes.rows[0], false);
+      if (mapped) {
+        return { rawRow: pRes.rows[0], mapped, isSyntheticProfilo: true };
+      }
+    }
+  }
+  return { rawRow: null as any, mapped: null as any, isSyntheticProfilo: false };
+}
+
+async function ensureRealAziendaRowForUserEdge(
+  user: { id: string; email?: string; name?: string; role?: string; telefono?: string },
+  schemaMeta?: NeonSchemaMeta | null
+) {
+  const resolved = await resolveAziendaForUserEdge(user);
+  if (resolved.rawRow && !resolved.isSyntheticProfilo) {
+    return resolved.rawRow;
+  }
+  if (!resolved.isSyntheticProfilo || !resolved.mapped) {
+    return null;
+  }
+  const meta = schemaMeta ?? (await getEdgeSchemaMeta());
+  const azId = newUuidOrHex();
+  const s = resolved.mapped;
+  const catParam = adaptArrayForColumn(meta, "aziende", "categorie", Array.isArray(s.categorie) ? s.categorie : []);
+  const subParam = adaptArrayForColumn(meta, "aziende", "sottocategorie", Array.isArray(s.sottocategorie) ? s.sottocategorie : []);
+  const zoneParam = adaptArrayForColumn(meta, "aziende", "zone", Array.isArray(s.zone) ? s.zone : []);
+  const inserted = await edgeQuery(
+    `INSERT INTO aziende (
+       id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
+       created_by_admin, is_claimed, verified, verificata, is_verified,
+       piano, plan, is_premium, suspended, created_at
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
+       FALSE, TRUE, TRUE, TRUE, TRUE,
+       'pro', 'pro', TRUE, FALSE, $10::timestamptz
+     ) RETURNING *`,
+    [
+      azId,
+      user.id,
+      s.nome || user.name || "Azienda",
+      String(s.email || user.email || "").trim().toLowerCase(),
+      s.telefono || user.telefono || "",
+      s.descrizione || "",
+      catParam.value,
+      subParam.value,
+      zoneParam.value,
+      nowIsoCore(),
+    ]
+  );
+  return inserted.rows[0] || null;
+}
+
+function calcolaTotaleEdge(prezzo: number, unita: string, giorni: number): number {
+  if (unita === "settimana") return Math.round(prezzo * Math.ceil(giorni / 7) * 100) / 100;
+  if (unita === "mese") return Math.round(prezzo * Math.ceil(giorni / 30) * 100) / 100;
+  return Math.round(prezzo * giorni * 100) / 100;
+}
+
+function calcolaCaparraEdge(totale: number): number {
+  return Math.round(Math.max(10, totale * 0.2) * 100) / 100;
 }
 
 async function storeFileBlobEdge(
@@ -2344,60 +2461,64 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ items: [], total: 0, average_rating: 0 });
       }
-      await ensureNeonSchemaEdge();
-      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 24)));
-      const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
-      const category = String(url.searchParams.get("category") || "").trim();
-      const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
+      try {
+        await ensureNeonSchemaEdge();
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 24)));
+        const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+        const category = String(url.searchParams.get("category") || "").trim();
+        const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
 
-      const baseConds = [
-        "COALESCE(cr.is_active, TRUE) = TRUE",
-        "(cr.azienda_id IS NULL OR a.id IS NULL OR COALESCE(a.suspended, FALSE) = FALSE)",
-      ];
-      const baseParams: any[] = [];
-      let baseIdx = 1;
-      if (aziendaId) {
-        baseConds.push(`cr.azienda_id::text = $${baseIdx++}`);
-        baseParams.push(aziendaId);
-      }
+        const baseConds = [
+          "COALESCE(cr.is_active, TRUE) = TRUE",
+          "(cr.azienda_id IS NULL OR a.id IS NULL OR COALESCE(a.suspended, FALSE) = FALSE)",
+        ];
+        const baseParams: any[] = [];
+        let baseIdx = 1;
+        if (aziendaId) {
+          baseConds.push(`cr.azienda_id::text = $${baseIdx++}`);
+          baseParams.push(aziendaId);
+        }
 
-      const listConds = [...baseConds];
-      const listParams = [...baseParams];
-      let listIdx = baseIdx;
-      if (category) {
-        listConds.push(`COALESCE(cr.service_category, '') ILIKE $${listIdx++}`);
-        listParams.push(category);
+        const listConds = [...baseConds];
+        const listParams = [...baseParams];
+        let listIdx = baseIdx;
+        if (category) {
+          listConds.push(`COALESCE(cr.service_category, '') ILIKE $${listIdx++}`);
+          listParams.push(category);
+        }
+        const baseWhereSql = `WHERE ${baseConds.join(" AND ")}`;
+        const listWhereSql = `WHERE ${listConds.join(" AND ")}`;
+        const [listRes, statsRes] = await Promise.all([
+          edgeQuery(
+            `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
+                    cr.author_name, cr.author_meta, cr.avatar_url, cr.rating, cr.comment, cr.positiva,
+                    cr.location, cr.service_category, cr.period_label, cr.is_active, cr.created_at
+             FROM company_reviews cr
+             LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
+             ${listWhereSql}
+             ORDER BY cr.created_at DESC
+             LIMIT $${listIdx++} OFFSET $${listIdx++}`,
+            [...listParams, limit, offset]
+          ),
+          edgeQuery(
+            `SELECT
+               COUNT(*)::int AS total,
+               COALESCE(ROUND(AVG(cr.rating)::numeric, 1), 0)::float AS average_rating
+             FROM company_reviews cr
+             LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
+             ${baseWhereSql}`,
+            baseParams
+          ),
+        ]);
+        const stats = statsRes.rows[0] || {};
+        return jsonRes({
+          items: listRes.rows.map((r: any) => mapCompanyReviewRow(r)),
+          total: Number(stats.total ?? 0),
+          average_rating: Number(stats.average_rating ?? 0),
+        });
+      } catch {
+        return jsonRes({ items: [], total: 0, average_rating: 0 });
       }
-      const baseWhereSql = `WHERE ${baseConds.join(" AND ")}`;
-      const listWhereSql = `WHERE ${listConds.join(" AND ")}`;
-      const [listRes, statsRes] = await Promise.all([
-        edgeQuery(
-          `SELECT cr.id, cr.azienda_id, COALESCE(NULLIF(BTRIM(cr.azienda_nome), ''), a.nome) AS azienda_nome,
-                  cr.author_name, cr.author_meta, cr.avatar_url, cr.rating, cr.comment, cr.positiva,
-                  cr.location, cr.service_category, cr.period_label, cr.is_active, cr.created_at
-           FROM company_reviews cr
-           LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
-           ${listWhereSql}
-           ORDER BY cr.created_at DESC
-           LIMIT $${listIdx++} OFFSET $${listIdx++}`,
-          [...listParams, limit, offset]
-        ),
-        edgeQuery(
-          `SELECT
-             COUNT(*)::int AS total,
-             COALESCE(ROUND(AVG(cr.rating)::numeric, 1), 0)::float AS average_rating
-           FROM company_reviews cr
-           LEFT JOIN aziende a ON a.id::text = cr.azienda_id::text
-           ${baseWhereSql}`,
-          baseParams
-        ),
-      ]);
-      const stats = statsRes.rows[0] || {};
-      return jsonRes({
-        items: listRes.rows.map((r: any) => mapCompanyReviewRow(r)),
-        total: Number(stats.total ?? 0),
-        average_rating: Number(stats.average_rating ?? 0),
-      });
     }
 
     // 4. Auth Endpoints
@@ -2539,11 +2660,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes({ detail: "Account sospeso. Contatta l'assistenza." }, 403);
       }
       const mappedUser = mapProfiloRow(row)!;
-      const azRes = await edgeQuery(
-        `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-        [mappedUser.id]
-      );
-      const mappedAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+      const resolvedAz = mappedUser.role === "azienda" ? await resolveAziendaForUserEdge(mappedUser) : null;
+      const mappedAz = resolvedAz?.mapped || null;
       const headers = new Headers();
       const tokens = appendAuthCookies(headers, req, mappedUser.id, mappedUser.email);
       return jsonRes(
@@ -2571,11 +2689,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       let az = null;
       if (user.role === "azienda") {
-        const { rows } = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-          [user.id]
-        );
-        az = rows[0] ? mapAziendaRow(rows[0], false) : null;
+        const resolved = await resolveAziendaForUserEdge(user);
+        az = resolved.mapped || null;
       }
       return jsonRes({
         user,
@@ -2799,23 +2914,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       if (method === "GET") {
-        const { rows } = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-          [user.id]
-        );
-        if (!rows[0]) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-        return jsonRes(mapAziendaRow(rows[0], false));
+        const resolved = await resolveAziendaForUserEdge(user);
+        if (!resolved.mapped) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
+        return jsonRes(resolved.mapped);
       }
 
       if (method === "PUT") {
         const schemaMeta = await getEdgeSchemaMeta();
         const body = await readJsonBody(req);
-        const existing = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-          [user.id]
-        );
-        if (!existing.rows[0]) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-        const cur = existing.rows[0];
+        const cur = await ensureRealAziendaRowForUserEdge(user, schemaMeta);
+        if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
         const nextLocation =
           typeof body.lat === "number" && typeof body.lng === "number"
             ? { type: "Point", coordinates: [body.lng, body.lat] }
@@ -2899,8 +3007,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (f.size > 5 * 1024 * 1024) return jsonRes({ detail: "Immagine troppo grande (max 5 MB)" }, 400);
         mimes.push(mime);
       }
-      const azRes = await edgeQuery(`SELECT id, foto FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      const cur = azRes.rows[0];
+      const cur = await ensureRealAziendaRowForUserEdge(user);
       if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       const curFoto = normalizeJsonb(cur.foto, [], "foto") as any[];
       if (curFoto.length + files.length > 6) {
@@ -2922,8 +3029,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       await ensureNeonSchemaEdge();
       const fotoId = decodeURIComponent(azMineFotoDelMatch[1]);
-      const azRes = await edgeQuery(`SELECT id, foto FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      const cur = azRes.rows[0];
+      const resolvedCur = await resolveAziendaForUserEdge(user, { skipProfiliFallback: true });
+      const cur = resolvedCur.rawRow;
       if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       const curFoto = normalizeJsonb(cur.foto, [], "foto") as any[];
       const target = curFoto.find((f) => f.id === fotoId);
@@ -2940,8 +3047,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       await ensureNeonSchemaEdge();
-      const azRes = await edgeQuery(`SELECT id, logo_url FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      const cur = azRes.rows[0];
+      const cur = await ensureRealAziendaRowForUserEdge(user);
       if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       if (method === "DELETE") {
         if (cur.logo_url) await markFileDeletedEdge(String(cur.logo_url));
@@ -2977,10 +3083,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const isOwner = String(rec.owner_id || "") === user.id || user.role === "admin";
         let isAuthorizedAzienda = false;
         if (!isOwner && user.role === "azienda") {
-          const azRes = await edgeQuery(`SELECT id, categorie FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-          if (azRes.rows[0]) {
-            const azId = String(azRes.rows[0].id);
-            const azCats = normalizeTextArray(azRes.rows[0].categorie);
+          const resolvedAz = await resolveAziendaForUserEdge(user);
+          if (resolvedAz.mapped) {
+            const azId = String(resolvedAz.mapped.id);
+            const azCats = Array.isArray(resolvedAz.mapped.categorie) ? resolvedAz.mapped.categorie : [];
             const reqRes = await edgeQuery(`SELECT id, categoria, stato, foto FROM richieste WHERE COALESCE(foto::text, '') ILIKE $1`, [`%${filePath}%`]);
             for (const r of reqRes.rows) {
               const fotos = normalizeJsonb(r.foto, [], "foto") as any[];
@@ -3456,7 +3562,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (rawDefaultCat && !isValidAnnuncioCategory(rawDefaultCat)) {
         return jsonRes({ detail: "Categoria predefinita non valida." }, 400);
       }
-      const defaultCategoria = rawDefaultCat || "Colori e Vernici";
+      const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Colori e Vernici";
       const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
 
       const normalizedItems: NormalizedMarketplaceProduct[] = [];
@@ -3485,11 +3591,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const requestedAzId = String(b.azienda_id || "").trim();
       let targetAz: any = null;
       if (user.role === "azienda") {
-        const azRes = await edgeQuery(
-          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-          [user.id]
-        );
-        targetAz = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+        const resolvedAz = await resolveAziendaForUserEdge(user);
+        targetAz = resolvedAz.mapped || null;
         if (!targetAz) return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         if (targetAz.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo." }, 403);
       } else if (requestedAzId) {
@@ -3592,7 +3695,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             docId,
             String(b.titolo || "").trim(),
             String(b.descrizione || "").trim(),
-            String(b.categoria).trim(),
+            resolveAnnuncioCategoryCore(String(b.categoria).trim()),
             String(b.sottocategoria || "").trim() || null,
             zona,
             zona,
@@ -3611,8 +3714,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
-      const azRes = await edgeQuery(`SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      const az = azRes.rows[0] ? mapAziendaRow(azRes.rows[0], false) : null;
+      const azRaw = await ensureRealAziendaRowForUserEdge(user);
+      const az = azRaw ? mapAziendaRow(azRaw, false) : null;
       if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       if (az.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
       const tipo = String(b.tipo || "").trim().toLowerCase();
@@ -3649,7 +3752,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           tipo,
           String(b.titolo || "").trim(),
           String(b.descrizione || "").trim(),
-          String(b.categoria).trim(),
+          resolveAnnuncioCategoryCore(String(b.categoria).trim()),
           String(b.sottocategoria || "").trim() || null,
           zona,
           zona,
@@ -3777,7 +3880,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [
               b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
               b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
-              b.categoria !== undefined ? String(b.categoria).trim() : curPm.categoria,
+              b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : curPm.categoria,
               b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : curPm.sottocategoria,
               nextCond,
               nextCond,
@@ -3843,7 +3946,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           [
             b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
-            b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria,
+            b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : cur.categoria,
             b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : cur.sottocategoria,
             nextZona,
             nextZona,
@@ -4016,22 +4119,68 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      const { rows } = await edgeQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1`, [user.id]);
-      return jsonRes(rows.map((r: any) => r.annuncio_id));
+      try {
+        await ensureNeonSchemaEdge();
+        const { rows } = await edgeQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1`, [user.id]);
+        return jsonRes(rows.map((r: any) => String(r.annuncio_id)));
+      } catch {
+        return jsonRes([]);
+      }
     }
 
     if (path === "/preferiti-annunci" && method === "GET") {
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      const { rows } = await edgeQuery(
-        `SELECT m.* FROM preferiti_annunci p
-         JOIN mercatino m ON m.id::text = p.annuncio_id::text
-         WHERE p.user_id::text = $1
-         ORDER BY p.created_at DESC`,
-        [user.id]
-      );
-      return jsonRes(rows.map((r: any) => mapMercatinoRow(r, true)));
+      try {
+        await ensureNeonSchemaEdge();
+        const { rows } = await edgeQuery(
+          `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY created_at DESC`,
+          [user.id]
+        );
+        const favIds = rows.map((r: any) => String(r.annuncio_id));
+        if (favIds.length === 0) return jsonRes([]);
+        const pmNums = favIds
+          .filter((id) => id.startsWith("pm-"))
+          .map((id) => Number(id.slice(3)))
+          .filter((n) => Number.isInteger(n) && n > 0);
+        const mercIds = favIds.filter((id) => !id.startsWith("pm-"));
+        const [mercRes, pmRes] = await Promise.all([
+          mercIds.length > 0
+            ? edgeQuery(`SELECT * FROM mercatino WHERE id::text = ANY($1::text[])`, [mercIds]).catch(() => ({ rows: [] as any[] }))
+            : Promise.resolve({ rows: [] as any[] }),
+          pmNums.length > 0
+            ? edgeQuery(
+                `SELECT pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+                        pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita, pm.immagine_url, pm.creato_il,
+                        a.nome_ditta, a.email AS azienda_email, a.citta,
+                        az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+                        COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+                        COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
+                 FROM prodotti_marketplace pm
+                 JOIN artigiani a ON a.id = pm.artigiano_id
+                 LEFT JOIN LATERAL (
+                   SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
+                   FROM aziende WHERE LOWER(email) = LOWER(a.email) ORDER BY created_at DESC LIMIT 1
+                 ) az ON TRUE
+                 WHERE pm.id = ANY($1::int[])`,
+                [pmNums]
+              ).catch(() => ({ rows: [] as any[] }))
+            : Promise.resolve({ rows: [] as any[] }),
+        ]);
+        const byId = new Map<string, any>();
+        for (const r of mercRes.rows) {
+          const m = mapMercatinoRow(r, true);
+          if (m) byId.set(String(m.id), m);
+        }
+        for (const r of pmRes.rows) {
+          const p = mapProdottoMarketplaceRow(r);
+          if (p) byId.set(String(p.id), p);
+        }
+        return jsonRes(favIds.map((id) => byId.get(id)).filter(Boolean));
+      } catch {
+        return jsonRes([]);
+      }
     }
 
     const prefAnnMatch = path.match(/^\/preferiti-annunci\/([^/]+)$/);
@@ -4040,6 +4189,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       const annId = decodeURIComponent(prefAnnMatch[1]);
       if (!isNeonConfiguredCore()) return jsonRes({ ok: true, saved: method === "PUT" });
+      await ensureNeonSchemaEdge();
       if (method === "PUT") {
         await edgeQuery(
           `INSERT INTO preferiti_annunci (user_id, annuncio_id, created_at) VALUES ($1, $2, NOW()) ON CONFLICT DO NOTHING`,
@@ -4264,21 +4414,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      await ensureNeonSchemaEdge();
-      const azRes = await edgeQuery(`SELECT id, categorie FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      if (!azRes.rows[0]) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-      const azId = String(azRes.rows[0].id);
-      const azCats = normalizeTextArray(azRes.rows[0].categorie);
-      const [reqRes, rispRes] = await Promise.all([
-        edgeQuery(`SELECT * FROM richieste ORDER BY created_at DESC LIMIT 200`),
-        edgeQuery(`SELECT id, richiesta_id FROM risposte WHERE azienda_id::text = $1`, [azId]),
-      ]);
-      const respondedMap = new Map<string, string>(rispRes.rows.map((x: any) => [String(x.richiesta_id), String(x.id)]));
-      const out = reqRes.rows
-        .map((r: any) => mapRichiestaRow(r)!)
-        .filter((r: any) => respondedMap.has(r.id) || (r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria)))
-        .map((r: any) => ({ ...r, risposto: respondedMap.has(r.id), risposta_id: respondedMap.get(r.id) || null }));
-      return jsonRes(out);
+      try {
+        await ensureNeonSchemaEdge();
+        const resolved = await resolveAziendaForUserEdge(user);
+        if (!resolved.mapped) return jsonRes([]);
+        const azId = String(resolved.mapped.id);
+        const azCats = Array.isArray(resolved.mapped.categorie) ? resolved.mapped.categorie : [];
+        const [reqRes, rispRes] = await Promise.all([
+          edgeQuery(`SELECT * FROM richieste ORDER BY created_at DESC LIMIT 200`),
+          edgeQuery(`SELECT id, richiesta_id FROM risposte WHERE azienda_id::text = $1`, [azId]),
+        ]);
+        const respondedMap = new Map<string, string>(rispRes.rows.map((x: any) => [String(x.richiesta_id), String(x.id)]));
+        const out = reqRes.rows
+          .map((r: any) => mapRichiestaRow(r)!)
+          .filter((r: any) => respondedMap.has(r.id) || (r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria)))
+          .map((r: any) => ({ ...r, risposto: respondedMap.has(r.id), risposta_id: respondedMap.get(r.id) || null }));
+        return jsonRes(out);
+      } catch {
+        return jsonRes([]);
+      }
     }
 
     const reqRisposteMatch = path.match(/^\/richieste\/([^/]+)\/risposte$/);
@@ -4304,8 +4458,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const messaggio = String(body.messaggio || "").trim();
       if (!(prezzo > 0)) return jsonRes({ detail: "Prezzo non valido" }, 400);
       if (messaggio.length < 10) return jsonRes({ detail: "Il messaggio deve avere almeno 10 caratteri" }, 400);
-      const azRes = await edgeQuery(`SELECT id, nome, verified, verificata, is_verified FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-      const az = azRes.rows[0];
+      const az = await ensureRealAziendaRowForUserEdge(user);
       if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       const rRes = await edgeQuery(`SELECT id, client_id, titolo, stato FROM richieste WHERE id::text = $1 LIMIT 1`, [richiestaId]);
       const r = rRes.rows[0];
@@ -4419,8 +4572,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       let ruolo: "privato" | "azienda" | null = null;
       if (user.role === "privato" && String(reqDoc.client_id || "") === user.id) ruolo = "privato";
       if (user.role === "azienda") {
-        const azRes = await edgeQuery(`SELECT id FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
-        if (azRes.rows[0] && String(azRes.rows[0].id) === String(risp.azienda_id)) ruolo = "azienda";
+        const resolvedAz = await resolveAziendaForUserEdge(user, { skipProfiliFallback: true });
+        if (resolvedAz.mapped && String(resolvedAz.mapped.id) === String(risp.azienda_id)) ruolo = "azienda";
       }
       if (!ruolo) return jsonRes({ detail: "Permesso negato" }, 403);
       if (method === "GET") {
@@ -4508,34 +4661,439 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes({ total: 0, per_risposta: {} });
+      try {
+        await ensureNeonSchemaEdge();
+        let rispostaIds: string[] = [];
+        if (user.role === "privato") {
+          const resIds = await edgeQuery(
+            `SELECT r.id FROM risposte r JOIN richieste rq ON rq.id::text = r.richiesta_id::text WHERE rq.client_id::text = $1`,
+            [user.id]
+          );
+          rispostaIds = resIds.rows.map((x: any) => String(x.id));
+        } else if (user.role === "azienda") {
+          const cleanEmail = String(user.email || "").trim().toLowerCase();
+          const resIds = await edgeQuery(
+            `SELECT r.id
+             FROM risposte r
+             JOIN aziende a ON a.id::text = r.azienda_id::text
+             WHERE a.owner_id::text = $1 OR ($2 <> '' AND LOWER(COALESCE(a.email, '')) = $2)`,
+            [user.id, cleanEmail]
+          );
+          rispostaIds = resIds.rows.map((x: any) => String(x.id));
+        }
+        if (rispostaIds.length === 0) return jsonRes({ total: 0, per_risposta: {} });
+        const { rows } = await edgeQuery(
+          `SELECT risposta_id, COUNT(*)::int AS cnt FROM messaggi WHERE risposta_id::text = ANY($1::text[]) AND sender_id::text <> $2 AND COALESCE(letto, FALSE) = FALSE GROUP BY risposta_id`,
+          [rispostaIds, user.id]
+        );
+        const per_risposta: Record<string, number> = {};
+        let total = 0;
+        for (const row of rows) {
+          const cnt = Number(row.cnt || 0);
+          per_risposta[String(row.risposta_id)] = cnt;
+          total += cnt;
+        }
+        return jsonRes({ total, per_risposta });
+      } catch {
+        return jsonRes({ total: 0, per_risposta: {} });
+      }
+    }
+
+    // 8b. Prenotazioni Noleggio & Interventi / Cantieri
+    const annDispMatch = path.match(/^\/annunci\/([^/]+)\/disponibilita$/);
+    if (method === "GET" && annDispMatch) {
+      if (!isNeonConfiguredCore()) return jsonRes([]);
+      const annId = decodeURIComponent(annDispMatch[1]);
+      const today = new Date().toISOString().slice(0, 10);
+      try {
+        await ensureNeonSchemaEdge();
+        const { rows } = await edgeQuery(
+          `SELECT dal, al, stato FROM prenotazioni WHERE annuncio_id::text = $1 AND stato IN ('richiesta', 'confermata') AND al >= $2 ORDER BY dal ASC`,
+          [annId, today]
+        );
+        return jsonRes(rows.map((p: any) => ({ dal: String(p.dal), al: String(p.al), stato: String(p.stato) })));
+      } catch {
+        return jsonRes([]);
+      }
+    }
+
+    const annPrenMatch = path.match(/^\/annunci\/([^/]+)\/prenotazioni$/);
+    if (method === "POST" && annPrenMatch) {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       await ensureNeonSchemaEdge();
-      let rispostaIds: string[] = [];
-      if (user.role === "privato") {
-        const resIds = await edgeQuery(
-          `SELECT r.id FROM risposte r JOIN richieste rq ON rq.id::text = r.richiesta_id::text WHERE rq.client_id::text = $1`,
-          [user.id]
-        );
-        rispostaIds = resIds.rows.map((x: any) => String(x.id));
-      } else if (user.role === "azienda") {
-        const resIds = await edgeQuery(
-          `SELECT r.id FROM risposte r JOIN aziende a ON a.id::text = r.azienda_id::text WHERE a.owner_id::text = $1`,
-          [user.id]
-        );
-        rispostaIds = resIds.rows.map((x: any) => String(x.id));
+
+      const annId = decodeURIComponent(annPrenMatch[1]);
+      const body = await readJsonBody(req);
+      const dal = String(body.dal || "").trim();
+      const al = String(body.al || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dal) || !/^\d{4}-\d{2}-\d{2}$/.test(al)) {
+        return jsonRes({ detail: "Data non valida (formato AAAA-MM-GG)" }, 400);
       }
-      if (rispostaIds.length === 0) return jsonRes({ total: 0, per_risposta: {} });
+      const today = new Date().toISOString().slice(0, 10);
+      if (dal < today) return jsonRes({ detail: "La data di inizio non può essere nel passato" }, 400);
+      if (al < dal) return jsonRes({ detail: "La data di fine deve essere successiva all'inizio" }, 400);
+      const giorni = Math.round((new Date(al).getTime() - new Date(dal).getTime()) / (1000 * 60 * 60 * 24)) + 1;
+      if (giorni > 180) return jsonRes({ detail: "Massimo 180 giorni per prenotazione" }, 400);
+
       const { rows } = await edgeQuery(
-        `SELECT risposta_id, COUNT(*)::int AS cnt FROM messaggi WHERE risposta_id::text = ANY($1::text[]) AND sender_id::text <> $2 AND COALESCE(letto, FALSE) = FALSE GROUP BY risposta_id`,
-        [rispostaIds, user.id]
+        `SELECT * FROM mercatino WHERE id::text = $1 AND COALESCE(attivo, TRUE) = TRUE LIMIT 1`,
+        [annId]
       );
-      const per_risposta: Record<string, number> = {};
-      let total = 0;
-      for (const row of rows) {
-        const cnt = Number(row.cnt || 0);
-        per_risposta[String(row.risposta_id)] = cnt;
-        total += cnt;
+      const annRow = rows[0];
+      if (!annRow) return jsonRes({ detail: "Annuncio non trovato" }, 404);
+      const ann = mapMercatinoRow(annRow, false)!;
+      if (ann.tipo !== "noleggio") {
+        return jsonRes({ detail: "Le prenotazioni sono disponibili solo per il noleggio" }, 400);
       }
-      return jsonRes({ total, per_risposta });
+      const overlapRes = await edgeQuery(
+        `SELECT 1 FROM prenotazioni WHERE annuncio_id::text = $1 AND stato IN ('richiesta', 'confermata') AND dal <= $2 AND al >= $3 LIMIT 1`,
+        [ann.id, al, dal]
+      );
+      if (overlapRes.rows.length > 0) {
+        return jsonRes({ detail: "Il mezzo non è disponibile in queste date: scegli un altro periodo" }, 409);
+      }
+      const totale = calcolaTotaleEdge(ann.prezzo, ann.unita || "giorno", giorni);
+      const doc = {
+        id: newUuidOrHex(),
+        annuncio_id: ann.id,
+        annuncio_titolo: ann.titolo,
+        azienda_id: ann.azienda_id || "",
+        azienda_nome: ann.azienda_nome || "",
+        owner_id: String(annRow.owner_id || ""),
+        client_id: user.id,
+        client_name: user.name,
+        dal,
+        al,
+        giorni,
+        prezzo: ann.prezzo,
+        unita: ann.unita || "giorno",
+        totale,
+        nota: String(body.nota || "").trim(),
+        stato: "richiesta" as const,
+        created_at: nowIsoCore(),
+      };
+      await edgeQuery(
+        `INSERT INTO prenotazioni (
+           id, annuncio_id, annuncio_titolo, azienda_id, azienda_nome, owner_id,
+           client_id, client_name, dal, al, giorni, prezzo, unita, totale, nota, stato, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11, $12, $13, $14, $15, 'richiesta', $16::timestamptz
+         )`,
+        [
+          doc.id,
+          doc.annuncio_id,
+          doc.annuncio_titolo,
+          doc.azienda_id,
+          doc.azienda_nome,
+          doc.owner_id,
+          doc.client_id,
+          doc.client_name,
+          doc.dal,
+          doc.al,
+          doc.giorni,
+          doc.prezzo,
+          doc.unita,
+          doc.totale,
+          doc.nota,
+          doc.created_at,
+        ]
+      );
+      await notifyEdge(
+        doc.owner_id,
+        "Nuova richiesta di noleggio",
+        `${user.name} chiede «${ann.titolo}» dal ${dal} al ${al} (${giorni} gg).`,
+        "/dashboard"
+      );
+      const { owner_id: _drop, ...out } = doc;
+      return jsonRes(out);
+    }
+
+    if (method === "GET" && path === "/prenotazioni/mine") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes([]);
+      try {
+        await ensureNeonSchemaEdge();
+        const { rows } = await edgeQuery(
+          `SELECT * FROM prenotazioni WHERE client_id::text = $1 ORDER BY dal ASC LIMIT 200`,
+          [user.id]
+        );
+        return jsonRes(rows.map((r: any) => mapPrenotazioneRow(r, true)));
+      } catch {
+        return jsonRes([]);
+      }
+    }
+
+    if (method === "GET" && path === "/prenotazioni/azienda") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes([]);
+      try {
+        await ensureNeonSchemaEdge();
+        const resolved = await resolveAziendaForUserEdge(user);
+        const azId = String(resolved.mapped?.id || "");
+        const { rows } = await edgeQuery(
+          `SELECT * FROM prenotazioni WHERE owner_id::text = $1 OR ($2 <> '' AND azienda_id::text = $2) ORDER BY dal ASC LIMIT 200`,
+          [user.id, azId]
+        );
+        return jsonRes(rows.map((r: any) => mapPrenotazioneRow(r, true)));
+      } catch {
+        return jsonRes([]);
+      }
+    }
+
+    const prenActionMatch = path.match(/^\/prenotazioni\/([^/]+)\/(stato|annulla|annulla-azienda|caparra\/checkout|recensione)$/);
+    if (prenActionMatch && method === "POST") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      await ensureNeonSchemaEdge();
+
+      const prenId = decodeURIComponent(prenActionMatch[1]);
+      const action = prenActionMatch[2];
+      const body = await readJsonBody(req);
+      const { rows } = await edgeQuery(`SELECT * FROM prenotazioni WHERE id::text = $1 LIMIT 1`, [prenId]);
+      const p = rows[0];
+      if (!p) return jsonRes({ detail: "Prenotazione non trovata" }, 404);
+
+      if (action === "stato") {
+        if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+        const stato = body.stato;
+        if (stato !== "confermata" && stato !== "rifiutata") {
+          return jsonRes({ detail: "Stato non valido" }, 400);
+        }
+        const resolved = await resolveAziendaForUserEdge(user);
+        const azId = String(resolved.mapped?.id || "");
+        if (String(p.owner_id || "") !== user.id && (!azId || String(p.azienda_id || "") !== azId)) {
+          return jsonRes({ detail: "Permesso negato" }, 403);
+        }
+        if (p.stato !== "richiesta") {
+          return jsonRes({ detail: "La prenotazione è già stata gestita" }, 400);
+        }
+        const updatedAt = nowIsoCore();
+        const caparraImporto = stato === "confermata" ? calcolaCaparraEdge(Number(p.totale || 0)) : p.caparra_importo;
+        const caparraStato = stato === "confermata" ? "da_pagare" : p.caparra_stato;
+        const upd = await edgeQuery(
+          `UPDATE prenotazioni SET stato = $1, updated_at = $2::timestamptz, caparra_importo = $3, caparra_stato = $4 WHERE id::text = $5 RETURNING *`,
+          [stato, updatedAt, caparraImporto, caparraStato, p.id]
+        );
+        const label = stato === "confermata" ? "confermato" : "rifiutato";
+        await notifyEdge(
+          String(p.client_id),
+          `Noleggio ${label}`,
+          `${p.azienda_nome} ha ${label} il noleggio di «${p.annuncio_titolo}» dal ${p.dal} al ${p.al}.`,
+          "/area-privato"
+        );
+        return jsonRes(mapPrenotazioneRow(upd.rows[0], true));
+      }
+
+      if (action === "annulla") {
+        if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+        if (String(p.client_id || "") !== user.id) return jsonRes({ detail: "Permesso negato" }, 403);
+        if (p.stato !== "richiesta" && p.stato !== "confermata") {
+          return jsonRes({ detail: "La prenotazione non può più essere annullata" }, 400);
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        if (today > String(p.dal)) {
+          return jsonRes({ detail: "Non puoi annullare un noleggio già iniziato" }, 400);
+        }
+        const caparraRefunded = p.caparra_stato === "pagata";
+        const upd = await edgeQuery(
+          `UPDATE prenotazioni SET stato = 'annullata', annullata_da = 'cliente', updated_at = $1::timestamptz,
+             caparra_stato = COALESCE($2, caparra_stato), caparra_refunded_at = COALESCE($3::timestamptz, caparra_refunded_at)
+           WHERE id::text = $4 RETURNING *`,
+          [nowIsoCore(), caparraRefunded ? "rimborsata" : null, caparraRefunded ? nowIsoCore() : null, p.id]
+        );
+        await notifyEdge(
+          String(p.owner_id),
+          "Prenotazione annullata dal cliente",
+          `${user.name} ha annullato «${p.annuncio_titolo}» (${p.dal}–${p.al}).`,
+          "/dashboard"
+        );
+        return jsonRes(mapPrenotazioneRow(upd.rows[0], true));
+      }
+
+      if (action === "annulla-azienda") {
+        if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+        const resolved = await resolveAziendaForUserEdge(user);
+        const azId = String(resolved.mapped?.id || "");
+        if (String(p.owner_id || "") !== user.id && (!azId || String(p.azienda_id || "") !== azId)) {
+          return jsonRes({ detail: "Permesso negato" }, 403);
+        }
+        if (p.stato !== "richiesta" && p.stato !== "confermata") {
+          return jsonRes({ detail: "La prenotazione non può più essere annullata" }, 400);
+        }
+        const caparraRefunded = p.caparra_stato === "pagata";
+        const motivo = String(body.motivo || "").trim();
+        const upd = await edgeQuery(
+          `UPDATE prenotazioni SET stato = 'annullata', annullata_da = 'azienda', motivo_annullamento = $1,
+             updated_at = $2::timestamptz, caparra_stato = COALESCE($3, caparra_stato),
+             caparra_refunded_at = COALESCE($4::timestamptz, caparra_refunded_at)
+           WHERE id::text = $5 RETURNING *`,
+          [motivo, nowIsoCore(), caparraRefunded ? "rimborsata" : null, caparraRefunded ? nowIsoCore() : null, p.id]
+        );
+        await notifyEdge(
+          String(p.client_id),
+          "Prenotazione annullata dal noleggiatore",
+          `${p.azienda_nome} ha annullato «${p.annuncio_titolo}» (${p.dal}–${p.al}).${motivo ? ` Motivo: ${motivo}` : ""}`,
+          "/area-privato"
+        );
+        return jsonRes(mapPrenotazioneRow(upd.rows[0], true));
+      }
+
+      if (action === "caparra/checkout") {
+        if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+        if (String(p.client_id || "") !== user.id) return jsonRes({ detail: "Permesso negato" }, 403);
+        if (p.stato !== "confermata") {
+          return jsonRes({ detail: "La caparra si può versare solo dopo la conferma dell'azienda" }, 400);
+        }
+        if (p.caparra_stato === "pagata") {
+          return jsonRes({ detail: "Caparra già versata" }, 400);
+        }
+        const originUrl = resolveBaseAppOrigin(String(body.origin_url || "") || url.origin);
+        const importo = Number(p.caparra_importo || calcolaCaparraEdge(Number(p.totale || 0)));
+        const upd = await edgeQuery(
+          `UPDATE prenotazioni SET caparra_importo = $1, caparra_stato = 'pagata', caparra_paid_at = $2::timestamptz, updated_at = $2::timestamptz
+           WHERE id::text = $3 RETURNING *`,
+          [importo, nowIsoCore(), p.id]
+        );
+        await notifyEdge(
+          String(p.owner_id),
+          "Caparra versata dal cliente",
+          `${user.name} ha versato € ${importo.toFixed(2)} di caparra per «${p.annuncio_titolo}».`,
+          "/dashboard"
+        );
+        return jsonRes({
+          checkout_url: `${originUrl}/pagamento-ok?tipo=caparra&prenotazione_id=${encodeURIComponent(String(p.id))}`,
+          importo,
+          prenotazione: mapPrenotazioneRow(upd.rows[0], true),
+        });
+      }
+
+      if (action === "recensione") {
+        if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+        if (String(p.client_id || "") !== user.id) return jsonRes({ detail: "Permesso negato" }, 403);
+        if (p.stato !== "confermata") {
+          return jsonRes({ detail: "Puoi recensire solo un noleggio confermato" }, 400);
+        }
+        if (p.recensione) {
+          return jsonRes({ detail: "Hai già inviato una recensione per questo noleggio" }, 400);
+        }
+        const voto = Number(body.voto || 0);
+        const commento = String(body.commento || "").trim();
+        if (voto < 1 || voto > 5) return jsonRes({ detail: "Voto da 1 a 5" }, 400);
+        if (commento.length < 3) return jsonRes({ detail: "Commento troppo breve" }, 400);
+        const rec = {
+          id: newUuidOrHex(),
+          annuncio_id: String(p.annuncio_id),
+          prenotazione_id: String(p.id),
+          client_id: user.id,
+          client_name: user.name,
+          voto,
+          commento,
+          created_at: nowIsoCore(),
+        };
+        await edgeQuery(`UPDATE prenotazioni SET recensione = $1::jsonb, updated_at = $2::timestamptz WHERE id::text = $3`, [
+          JSON.stringify(rec),
+          nowIsoCore(),
+          p.id,
+        ]);
+        await notifyEdge(String(p.owner_id), `Nuova recensione (${voto}★)`, `${user.name} ha recensito «${p.annuncio_titolo}».`, "/dashboard");
+        return jsonRes(rec);
+      }
+    }
+
+    if (method === "GET" && (path === "/interventi" || path === "/interventi/mine")) {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes([]);
+      try {
+        await ensureNeonSchemaEdge();
+        const { rows } = await edgeQuery(
+          `SELECT * FROM interventi WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 300`,
+          [user.id]
+        );
+        return jsonRes(rows.map((r: any) => mapInterventoRow(r)));
+      } catch {
+        return jsonRes([]);
+      }
+    }
+
+    if (method === "POST" && path === "/interventi") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      await ensureNeonSchemaEdge();
+      const resolved = await resolveAziendaForUserEdge(user);
+      if (!resolved.mapped) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
+      if (resolved.mapped.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
+      const body = await readJsonBody(req);
+      const titolo = String(body.titolo || "").trim();
+      if (!titolo) return jsonRes({ detail: "Il titolo è obbligatorio" }, 400);
+      const statoRaw = body.stato;
+      const stato = ["pianificato", "in_corso", "completato"].includes(statoRaw) ? statoRaw : "pianificato";
+      const importoVal = body.importo != null && body.importo !== "" ? Number(body.importo) : null;
+      const doc = {
+        id: newUuidOrHex(),
+        user_id: user.id,
+        titolo,
+        cliente: String(body.cliente || "").trim() || null,
+        indirizzo: String(body.indirizzo || "").trim() || null,
+        data: String(body.data || "").trim() || null,
+        importo: importoVal !== null && Number.isFinite(importoVal) ? importoVal : null,
+        note: String(body.note || "").trim() || null,
+        stato,
+        created_at: nowIsoCore(),
+      };
+      const inserted = await edgeQuery(
+        `INSERT INTO interventi (id, user_id, titolo, cliente, indirizzo, data, importo, note, stato, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz) RETURNING *`,
+        [doc.id, doc.user_id, doc.titolo, doc.cliente, doc.indirizzo, doc.data, doc.importo, doc.note, doc.stato, doc.created_at]
+      );
+      return jsonRes(mapInterventoRow(inserted.rows[0]));
+    }
+
+    const intervStatoMatch = path.match(/^\/interventi\/([^/]+)\/stato$/);
+    if (method === "PATCH" && intervStatoMatch) {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      await ensureNeonSchemaEdge();
+      const body = await readJsonBody(req);
+      const stato = body.stato;
+      if (!["pianificato", "in_corso", "completato"].includes(stato)) {
+        return jsonRes({ detail: "Stato non valido" }, 400);
+      }
+      const upd = await edgeQuery(
+        `UPDATE interventi SET stato = $1 WHERE id::text = $2 AND user_id::text = $3 RETURNING id, stato`,
+        [stato, decodeURIComponent(intervStatoMatch[1]), user.id]
+      );
+      if (!upd.rows[0]) return jsonRes({ detail: "Intervento non trovato" }, 404);
+      return jsonRes({ ok: true, stato });
+    }
+
+    const intervDelMatch = path.match(/^\/interventi\/([^/]+)$/);
+    if (method === "DELETE" && intervDelMatch) {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      await ensureNeonSchemaEdge();
+      const del = await edgeQuery(
+        `DELETE FROM interventi WHERE id::text = $1 AND user_id::text = $2 RETURNING id`,
+        [decodeURIComponent(intervDelMatch[1]), user.id]
+      );
+      if (!del.rows[0]) return jsonRes({ detail: "Intervento non trovato" }, 404);
+      return jsonRes({ ok: true });
     }
 
     // 9. Optional Proxy Fallback verso backend Node esterno (se BACKEND_ORIGIN è configurato)

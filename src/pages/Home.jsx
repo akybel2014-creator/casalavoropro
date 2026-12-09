@@ -32,7 +32,7 @@ export default function Home() {
             <LazySection minHeight={600}>
                 <Suspense fallback={null}><NoleggioUsato /></Suspense>
             </LazySection>
-            <LazySection minHeight={500}>
+            <LazySection minHeight={500} anchorId="come-funziona">
                 <Suspense fallback={null}><HowItWorks /></Suspense>
             </LazySection>
             <LazySection minHeight={400}>
@@ -41,10 +41,10 @@ export default function Home() {
             <LazySection minHeight={420}>
                 <Suspense fallback={null}><CompanyReviewsSection maxItems={6} /></Suspense>
             </LazySection>
-            <LazySection minHeight={500}>
+            <LazySection minHeight={500} anchorId="per-le-aziende">
                 <Suspense fallback={null}><CtaBoxes /></Suspense>
             </LazySection>
-            <LazySection minHeight={500}>
+            <LazySection minHeight={500} anchorId="faq">
                 <Suspense fallback={null}><FaqSection /></Suspense>
             </LazySection>
         </>

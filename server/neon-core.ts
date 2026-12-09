@@ -319,6 +319,8 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Sicurezza e DPI",
     "Materiali edili",
     "Betoniere e Impastatrici",
+    "Casseforme e Puntelli",
+    "Malte, Cementi e Premiscelati",
   ],
   "Colori e Vernici": [
     "Idropitture",
@@ -327,6 +329,8 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Stucchi e Rasanti",
     "Pennelli e Rulli",
     "Nastri e Coperture",
+    "Sverniciatori e Solventi",
+    "Resine e Protettivi",
   ],
   "Idraulica e Termoidraulica": [
     "Tubi e Raccordi",
@@ -334,6 +338,8 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Caldaie e Scaldabagni",
     "Climatizzazione e Pompe di Calore",
     "Pompe e Disgorgatrici",
+    "Radiatori e Valvole",
+    "Addolcitori e Filtri Acqua",
   ],
   "Elettricità e Illuminazione": [
     "Cavi e Canalizzazioni",
@@ -341,6 +347,8 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Illuminazione LED",
     "Domotica e Sicurezza",
     "Strumenti di misura",
+    "Fotovoltaico e Inverter",
+    "Prese, Placche e Serie Civili",
   ],
   "Serramenti e Infissi": [
     "Finestre e Portefinestre",
@@ -348,6 +356,7 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Tapparelle e Persiane",
     "Zanzariere e Tende",
     "Accessori e Maniglie",
+    "Vetri e Guarnizioni",
   ],
   "Ferramenta e Fissaggi": [
     "Viteria e Bulloneria",
@@ -355,6 +364,7 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Serrature e Cerniere",
     "Colle e Sigillanti",
     "Dischi e Punte",
+    "Scale, Scaffali e Bancali",
   ],
   "Giardinaggio e Esterni": [
     "Tagliaerba e Decespugliatori",
@@ -362,6 +372,7 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Irrigazione",
     "Arredo e Recinzioni",
     "Terricci e Concimi",
+    "Idropulitrici da esterno",
   ],
   "Mezzi e Attrezzature": [
     "Escavatori e Miniescavatori",
@@ -369,8 +380,16 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
     "Carrelli elevatori e Transpallet",
     "Generatori e Compressori",
     "Idropulitrici e Pulizia industriale",
+    "Furgoni e Mezzi da trasporto",
   ],
-  Altro: ["Altro"],
+  "Pavimenti e Rivestimenti": [
+    "Piastrelle e Gres Porcellanato",
+    "Parquet e Laminati",
+    "Resine e Microcemento",
+    "Colle, Stucchi e Distanziatori",
+    "Battiscopa e Profili",
+  ],
+  Altro: ["Attrezzature varie", "Materiali vari", "Altro"],
 };
 
 export const LEGACY_CATEGORIE_ANNUNCI_KEYS: readonly string[] = [
@@ -385,10 +404,40 @@ export const LEGACY_CATEGORIE_ANNUNCI_KEYS: readonly string[] = [
   "Pulizia industriale",
 ] as const;
 
+function normAnnuncioKeyCore(val: unknown): string {
+  return String(val || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
+export function resolveAnnuncioCategoryCore(raw: unknown): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  const norm = normAnnuncioKeyCore(clean);
+  const direct = Object.keys(CATEGORIE_ANNUNCI_CORE).find((k) => normAnnuncioKeyCore(k) === norm);
+  if (direct) return direct;
+  const legacy = LEGACY_CATEGORIE_ANNUNCI_KEYS.find((k) => normAnnuncioKeyCore(k) === norm);
+  if (legacy) return legacy;
+  const svc = SERVICE_CATEGORIES_CORE.find((k) => normAnnuncioKeyCore(k) === norm);
+  if (svc) return svc;
+  for (const [catName, subs] of Object.entries(CATEGORIE_ANNUNCI_CORE)) {
+    if (subs.some((s) => normAnnuncioKeyCore(s) === norm)) return catName;
+  }
+  return clean;
+}
+
 export function isValidAnnuncioCategory(cat: unknown): boolean {
-  const s = String(cat || "").trim();
-  if (!s) return false;
-  return Boolean(CATEGORIE_ANNUNCI_CORE[s]) || LEGACY_CATEGORIE_ANNUNCI_KEYS.includes(s);
+  const clean = String(cat || "").trim();
+  if (!clean) return false;
+  const norm = normAnnuncioKeyCore(clean);
+  if (Object.keys(CATEGORIE_ANNUNCI_CORE).some((k) => normAnnuncioKeyCore(k) === norm)) return true;
+  if (LEGACY_CATEGORIE_ANNUNCI_KEYS.some((k) => normAnnuncioKeyCore(k) === norm)) return true;
+  if (SERVICE_CATEGORIES_CORE.some((k) => normAnnuncioKeyCore(k) === norm)) return true;
+  return Object.values(CATEGORIE_ANNUNCI_CORE).some((subs) =>
+    subs.some((s) => normAnnuncioKeyCore(s) === norm)
+  );
 }
 
 export function normalizeProductCondizione(raw: unknown, fallback: "nuovo" | "usato" = "nuovo"): "nuovo" | "usato" {
@@ -796,6 +845,64 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_file_blobs_owner ON file_blobs (owner_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS interventi (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    titolo TEXT NOT NULL,
+    cliente TEXT,
+    indirizzo TEXT,
+    data TEXT,
+    importo NUMERIC(12,2),
+    note TEXT,
+    stato TEXT NOT NULL DEFAULT 'pianificato',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS cliente TEXT`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS indirizzo TEXT`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS data TEXT`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS importo NUMERIC(12,2)`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS note TEXT`,
+  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS stato TEXT NOT NULL DEFAULT 'pianificato'`,
+  `CREATE INDEX IF NOT EXISTS idx_interventi_user ON interventi (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS prenotazioni (
+    id TEXT PRIMARY KEY,
+    annuncio_id TEXT NOT NULL,
+    annuncio_titolo TEXT NOT NULL DEFAULT '',
+    azienda_id TEXT NOT NULL DEFAULT '',
+    azienda_nome TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    client_id TEXT NOT NULL DEFAULT '',
+    client_name TEXT NOT NULL DEFAULT '',
+    dal TEXT NOT NULL,
+    al TEXT NOT NULL,
+    giorni INTEGER NOT NULL DEFAULT 1,
+    prezzo NUMERIC(12,2) NOT NULL DEFAULT 0,
+    unita TEXT NOT NULL DEFAULT 'giorno',
+    totale NUMERIC(12,2) NOT NULL DEFAULT 0,
+    nota TEXT DEFAULT '',
+    stato TEXT NOT NULL DEFAULT 'richiesta',
+    annullata_da TEXT,
+    motivo_annullamento TEXT,
+    caparra_importo NUMERIC(12,2),
+    caparra_stato TEXT,
+    caparra_paid_at TIMESTAMPTZ,
+    caparra_refunded_at TIMESTAMPTZ,
+    recensione JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ
+  )`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS annullata_da TEXT`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS motivo_annullamento TEXT`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_importo NUMERIC(12,2)`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_stato TEXT`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_paid_at TIMESTAMPTZ`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_refunded_at TIMESTAMPTZ`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS recensione JSONB`,
+  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
+  `CREATE INDEX IF NOT EXISTS idx_prenotazioni_owner_dal ON prenotazioni (owner_id, dal)`,
+  `CREATE INDEX IF NOT EXISTS idx_prenotazioni_client_dal ON prenotazioni (client_id, dal)`,
+  `CREATE INDEX IF NOT EXISTS idx_prenotazioni_annuncio ON prenotazioni (annuncio_id, stato)`,
   `CREATE TABLE IF NOT EXISTS categorie_servizi (
     slug TEXT PRIMARY KEY,
     nome TEXT UNIQUE NOT NULL,
@@ -1497,6 +1604,61 @@ export function mapMessaggioRow(r: any) {
   };
 }
 
+export function mapInterventoRow(r: any) {
+  if (!r) return null;
+  const statoRaw = String(r.stato || "pianificato").trim();
+  const stato = ["pianificato", "in_corso", "completato"].includes(statoRaw) ? statoRaw : "pianificato";
+  return {
+    id: String(r.id),
+    user_id: String(r.user_id || ""),
+    titolo: String(r.titolo || ""),
+    cliente: r.cliente != null && String(r.cliente).trim() !== "" ? String(r.cliente).trim() : null,
+    indirizzo: r.indirizzo != null && String(r.indirizzo).trim() !== "" ? String(r.indirizzo).trim() : null,
+    data: r.data != null && String(r.data).trim() !== "" ? String(r.data).trim() : null,
+    importo: r.importo !== null && r.importo !== undefined && r.importo !== "" ? Number(r.importo) : null,
+    note: r.note != null && String(r.note).trim() !== "" ? String(r.note).trim() : null,
+    stato: stato as "pianificato" | "in_corso" | "completato",
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
+export function mapPrenotazioneRow(r: any, dropOwner = true) {
+  if (!r) return null;
+  const out: any = {
+    id: String(r.id),
+    annuncio_id: String(r.annuncio_id || ""),
+    annuncio_titolo: String(r.annuncio_titolo || ""),
+    azienda_id: String(r.azienda_id || ""),
+    azienda_nome: String(r.azienda_nome || ""),
+    client_id: String(r.client_id || ""),
+    client_name: String(r.client_name || ""),
+    dal: String(r.dal || ""),
+    al: String(r.al || ""),
+    giorni: Number(r.giorni || 1),
+    prezzo: Number(r.prezzo || 0),
+    unita: String(r.unita || "giorno"),
+    totale: Number(r.totale || 0),
+    nota: String(r.nota || ""),
+    stato: String(r.stato || "richiesta"),
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+  if (r.annullata_da) out.annullata_da = String(r.annullata_da);
+  if (r.motivo_annullamento) out.motivo_annullamento = String(r.motivo_annullamento);
+  if (r.caparra_importo !== null && r.caparra_importo !== undefined) out.caparra_importo = Number(r.caparra_importo);
+  if (r.caparra_stato) out.caparra_stato = String(r.caparra_stato);
+  if (r.caparra_paid_at) {
+    out.caparra_paid_at = r.caparra_paid_at instanceof Date ? r.caparra_paid_at.toISOString() : String(r.caparra_paid_at);
+  }
+  if (r.caparra_refunded_at) {
+    out.caparra_refunded_at =
+      r.caparra_refunded_at instanceof Date ? r.caparra_refunded_at.toISOString() : String(r.caparra_refunded_at);
+  }
+  if (r.recensione) out.recensione = normalizeJsonb(r.recensione, null, "object");
+  if (r.updated_at) out.updated_at = r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at);
+  if (!dropOwner) out.owner_id = String(r.owner_id || "");
+  return out;
+}
+
 export function normalizeReviewCreatedAt(raw: unknown): string {
   const s = String(raw ?? "").trim();
   if (!s) return nowIsoCore();
@@ -1677,6 +1839,34 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
   ],
   notifiche: ["id", "user_id", "titolo", "testo", "link", "letto", "created_at"],
   file_blobs: ["path", "owner_id", "content_type", "filename", "data_base64", "size_bytes", "is_public", "is_deleted", "created_at"],
+  interventi: ["id", "user_id", "titolo", "cliente", "indirizzo", "data", "importo", "note", "stato", "created_at"],
+  prenotazioni: [
+    "id",
+    "annuncio_id",
+    "annuncio_titolo",
+    "azienda_id",
+    "azienda_nome",
+    "owner_id",
+    "client_id",
+    "client_name",
+    "dal",
+    "al",
+    "giorni",
+    "prezzo",
+    "unita",
+    "totale",
+    "nota",
+    "stato",
+    "annullata_da",
+    "motivo_annullamento",
+    "caparra_importo",
+    "caparra_stato",
+    "caparra_paid_at",
+    "caparra_refunded_at",
+    "recensione",
+    "created_at",
+    "updated_at",
+  ],
   categorie_servizi: ["slug", "nome", "ordine", "attiva"],
   sottocategorie_servizi: ["slug", "categoria_slug", "nome", "ordine", "attiva"],
 };

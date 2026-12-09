@@ -19,10 +19,26 @@ export const NAV_ITEMS = [
 ];
 
 export function scrollToSection(hash) {
-    const id = hash.replace(/^#/, "");
-    if (!id) return;
-    if (window.__lenis) window.__lenis.scrollTo(`#${id}`, { offset: -84 });
-    else document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+    const id = String(hash || "").replace(/^#/, "").trim();
+    if (!id || typeof document === "undefined") return;
+    window.dispatchEvent(new CustomEvent("clpro:scroll-to-section", { detail: { id } }));
+
+    const tryScroll = (attemptsLeft) => {
+        const targetEl = document.getElementById(id);
+        if (targetEl) {
+            if (window.__lenis) {
+                window.__lenis.scrollTo(targetEl, { offset: -84 });
+            } else {
+                targetEl.scrollIntoView({ behavior: "smooth" });
+            }
+            return;
+        }
+        if (attemptsLeft > 0) {
+            setTimeout(() => tryScroll(attemptsLeft - 1), 60);
+        }
+    };
+
+    requestAnimationFrame(() => tryScroll(16));
 }
 
 export default function Header() {
@@ -36,28 +52,35 @@ export default function Header() {
     const navItems = NAV_ITEMS;
 
     useEffect(() => {
-        if (!user) {
+        if (!user?.id) {
             setUnread(0);
             return undefined;
         }
         let alive = true;
+        let intervalId = null;
         const fetchCount = async () => {
             try {
                 const { data } = await api.get("/chat/unread-count");
-                if (alive) setUnread(data.total);
-            } catch {
-                /* silenzioso: il poll riprova */
+                if (alive) setUnread(Number(data?.total || 0));
+            } catch (err) {
+                if (err?.response?.status === 401) {
+                    if (alive) setUnread(0);
+                    if (intervalId) {
+                        clearInterval(intervalId);
+                        intervalId = null;
+                    }
+                }
             }
         };
         fetchCount();
-        const t = setInterval(fetchCount, 20000);
+        intervalId = setInterval(fetchCount, 20000);
         window.addEventListener("chat-read", fetchCount);
         return () => {
             alive = false;
-            clearInterval(t);
+            if (intervalId) clearInterval(intervalId);
             window.removeEventListener("chat-read", fetchCount);
         };
-    }, [user]);
+    }, [user?.id]);
 
     useEffect(() => {
         const onScroll = () => setScrolled(window.scrollY > 24);

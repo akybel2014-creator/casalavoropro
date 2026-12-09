@@ -9,6 +9,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
 import { annuncioImg, prezzoLabel, FILES_BASE } from "@/components/AnnuncioCard";
+import { useAuth } from "@/context/AuthContext";
+import {
+    DEFAULT_ANNUNCI_META,
+    getAnnunciSubcategoriesFor,
+    mergeAnnunciMeta,
+    resolveAnnuncioCategory,
+} from "@/lib/serviceCategories";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const MAX = 10;
@@ -30,9 +37,10 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     useEffect(() => {
         if (open) {
             if (record) {
-                const subList = Array.isArray(meta?.sottocategorie?.[record.categoria]) ? meta.sottocategorie[record.categoria] : [];
+                const resolvedCat = resolveAnnuncioCategory(record.categoria);
+                const subList = getAnnunciSubcategoriesFor(resolvedCat, meta?.sottocategorie);
                 setF({
-                    titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: record.categoria || "",
+                    titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: resolvedCat || "",
                     sottocategoria: record.sottocategoria || "", zona: record.zona || "", prezzo: record.prezzo ?? "",
                     stato: record.stato || "Buono", telefono: record.azienda_telefono || "",
                 });
@@ -47,7 +55,8 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     }, [open, record, meta]);
 
     const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-    const sottocats = Array.isArray(meta?.sottocategorie?.[f.categoria]) ? meta.sottocategorie[f.categoria] : [];
+    const effectiveMeta = meta || DEFAULT_ANNUNCI_META;
+    const sottocats = getAnnunciSubcategoriesFor(f.categoria, effectiveMeta?.sottocategorie);
     const safeFoto = Array.isArray(foto) ? foto : [];
     const safeStaged = Array.isArray(staged) ? staged : [];
     const total = safeFoto.length + safeStaged.length;
@@ -191,13 +200,14 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                             <Select value={f.categoria} onValueChange={(v) => { setCustomSubMode(false); set("categoria", v); set("sottocategoria", ""); }}>
                                 <SelectTrigger data-testid="vendi-categoria" className={inputCls}><SelectValue placeholder="Scegli" /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(Array.isArray(meta?.categorie) ? meta.categorie : []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                                    {(Array.isArray(effectiveMeta?.categorie) ? effectiveMeta.categorie : []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         </div>
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Sottocategoria</Label>
                             <Select
+                                key={f.categoria || "none"}
                                 value={customSubMode ? "__custom__" : sottocats.includes(f.sottocategoria) ? f.sottocategoria : undefined}
                                 onValueChange={(v) => {
                                     if (v === "__custom__") {
@@ -210,7 +220,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                                 }}
                                 disabled={!f.categoria}
                             >
-                                <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="(facoltativa)" /></SelectTrigger>
+                                <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Scegli sottocategoria (facoltativa)" : "Prima scegli una categoria"} /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                                     <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
@@ -242,7 +252,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                             <Select value={f.stato} onValueChange={(v) => set("stato", v)}>
                                 <SelectTrigger data-testid="vendi-stato" className={inputCls}><SelectValue /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(Array.isArray(meta?.stati_usato) ? meta.stati_usato : []).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                                    {(Array.isArray(effectiveMeta?.stati_usato) ? effectiveMeta.stati_usato : []).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -310,18 +320,23 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
 }
 
 export function VenditePrivato() {
+    const { user } = useAuth();
     const [items, setItems] = useState(null);
-    const [meta, setMeta] = useState(null);
+    const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
 
     const load = useCallback(async () => {
+        if (!user?.id) {
+            setItems([]);
+            return;
+        }
         const [mRes, rRes] = await Promise.allSettled([api.get("/annunci/meta"), api.get("/annunci/mine")]);
-        if (mRes.status === "fulfilled" && mRes.value?.data && typeof mRes.value.data === "object" && Array.isArray(mRes.value.data.categorie)) {
-            setMeta(mRes.value.data);
+        if (mRes.status === "fulfilled" && mRes.value?.data && typeof mRes.value.data === "object") {
+            setMeta(mergeAnnunciMeta(mRes.value.data));
         } else {
-            setMeta(null);
+            setMeta(DEFAULT_ANNUNCI_META);
         }
         setItems(rRes.status === "fulfilled" && Array.isArray(rRes.value?.data) ? rRes.value.data : []);
-    }, []);
+    }, [user?.id]);
 
     useEffect(() => { load(); }, [load]);
 

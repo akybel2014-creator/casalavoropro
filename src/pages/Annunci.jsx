@@ -14,6 +14,12 @@ import {
     CheckCircle2,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
+import {
+    ANNUNCI_CATEGORIES,
+    DEFAULT_ANNUNCI_META,
+    getAnnunciSubcategoriesFor,
+    mergeAnnunciMeta,
+} from "@/lib/serviceCategories";
 import { useAuth } from "@/context/AuthContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -41,15 +47,7 @@ const COPY = {
 
 export const PRESET_CATEGORIES = [
     "Tutti",
-    "Edilizia e Cantiere",
-    "Colori e Vernici",
-    "Idraulica e Termoidraulica",
-    "Elettricità e Illuminazione",
-    "Serramenti e Infissi",
-    "Ferramenta e Fissaggi",
-    "Giardinaggio e Esterni",
-    "Mezzi e Attrezzature",
-    "Altro",
+    ...ANNUNCI_CATEGORIES,
 ];
 
 const inputWrap = "flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-navy/80 border border-white/10";
@@ -99,7 +97,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         min: params.get("min") || "",
         max: params.get("max") || "",
     });
-    const [metaInfo, setMetaInfo] = useState({ categorie: [], sottocategorie: {} });
+    const [metaInfo, setMetaInfo] = useState(DEFAULT_ANNUNCI_META);
 
     const [items, setItems] = useState([]);
     const [page, setPage] = useState(0);
@@ -114,10 +112,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         api.get("/annunci/meta")
             .then(({ data }) => {
                 if (data && typeof data === "object") {
-                    setMetaInfo({
-                        categorie: Array.isArray(data.categorie) ? data.categorie : [],
-                        sottocategorie: data.sottocategorie && typeof data.sottocategorie === "object" ? data.sottocategorie : {},
-                    });
+                    setMetaInfo(mergeAnnunciMeta(data));
                 }
             })
             .catch(() => {});
@@ -258,8 +253,8 @@ export default function Annunci({ tipo = "noleggio" }) {
 
     const availableSubcategories = useMemo(() => {
         const set = new Set();
-        if (categoria && categoria !== "Tutti" && Array.isArray(metaInfo.sottocategorie?.[categoria])) {
-            metaInfo.sottocategorie[categoria].forEach((s) => {
+        if (categoria && categoria !== "Tutti") {
+            getAnnunciSubcategoriesFor(categoria, metaInfo?.sottocategorie).forEach((s) => {
                 if (s) set.add(s);
             });
         }

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api, formatApiError } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { ProUpsell } from "@/components/ProUpsell";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
@@ -19,20 +20,27 @@ const STATO_STYLES = {
 const EMPTY = { titolo: "", cliente: "", indirizzo: "", data: "", importo: "", note: "", stato: "pianificato" };
 
 export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
+    const { user } = useAuth();
     const [list, setList] = useState(null);
     const [form, setForm] = useState(EMPTY);
     const [busy, setBusy] = useState(false);
     const [filter, setFilter] = useState("tutti");
 
     const load = useCallback(async () => {
-        if (!isPro) return;
+        if (!isPro || !user?.id || user.role !== "azienda") {
+            setList([]);
+            return;
+        }
         try {
             const { data } = await api.get("/interventi/mine");
-            setList(data);
+            setList(Array.isArray(data) ? data : []);
         } catch (e) {
-            toast.error(formatApiError(e));
+            setList([]);
+            if (e?.response?.status !== 401) {
+                toast.error(formatApiError(e));
+            }
         }
-    }, [isPro]);
+    }, [isPro, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
 

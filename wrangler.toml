@@ -2,3 +2,13 @@ name = "casalavoropro"
 pages_build_output_dir = "./dist"
 compatibility_date = "2026-08-04"
 compatibility_flags = ["nodejs_compat"]
+
+# Limiti Cloudflare Workers / Pages Functions:
+# Il piano Free ha un tetto fisso di 50 subrequest per singola invocazione (non estendibile via wrangler.toml;
+# decommentare `subrequests` sopra 50 su piano Free può bloccare il deploy).
+# Grazie alla cache di istanza Worker e ai blocchi DDL idempotenti (max 2 query), le rotte REST usano 1-4 subrequest.
+# Se il progetto è su piano Workers Paid ($5/mese), puoi decommentare in sicurezza `[limits]` qui sotto:
+#
+# [limits]
+# cpu_ms = 30000
+# subrequests = 10000

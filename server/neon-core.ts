@@ -465,7 +465,69 @@ export function haversineKmCore(lat1: number, lon1: number, lat2: number, lon2: 
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
+const CATEGORIE_SERVIZI_SEED_SQL = (() => {
+  const rows = SERVICE_CATEGORY_CATALOG_CORE.map((cat, catIdx) => {
+    const safeSlug = cat.slug.replace(/'/g, "''");
+    const safeName = cat.name.replace(/'/g, "''");
+    return `('${safeSlug}', '${safeName}', ${catIdx + 1}, TRUE)`;
+  });
+  return `INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
+VALUES ${rows.join(", ")}
+ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+})();
+
+const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
+  const rows = SERVICE_CATEGORY_CATALOG_CORE.flatMap((cat) => {
+    const safeCatSlug = cat.slug.replace(/'/g, "''");
+    return cat.subcategories.map((sub, subIdx) => {
+      const subSlug = `${cat.slug}-${sub
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")}`;
+      const safeSubName = sub.replace(/'/g, "''");
+      return `('${subSlug}', '${safeCatSlug}', '${safeSubName}', ${subIdx + 1}, TRUE)`;
+    });
+  });
+  return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
+VALUES ${rows.join(", ")}
+ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+})();
+
+const LEGACY_CLEANUP_BLOCK_BODY = `DECLARE r RECORD;
+BEGIN
+  BEGIN ALTER TABLE mercatino ALTER COLUMN azienda_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+  BEGIN ALTER TABLE mercatino ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+  BEGIN ALTER TABLE offerte_lavoro ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+  FOR r IN
+    SELECT tc.table_name, tc.constraint_name
+    FROM information_schema.table_constraints tc
+    JOIN information_schema.constraint_column_usage ccu
+      ON tc.constraint_name = ccu.constraint_name
+     AND tc.constraint_schema = ccu.constraint_schema
+    WHERE tc.constraint_type = 'FOREIGN KEY'
+      AND tc.table_schema = 'public'
+      AND tc.table_name IN ('profili', 'aziende', 'mercatino')
+      AND ccu.table_schema = 'auth'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT IF EXISTS %I', r.table_name, r.constraint_name);
+  END LOOP;
+  FOR r IN
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name IN ('profili', 'aziende', 'mercatino')
+      AND is_nullable = 'NO'
+      AND column_default IS NULL
+      AND column_name NOT IN ('id', 'email', 'password_hash', 'name', 'nome', 'titolo', 'prezzo')
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
+  END LOOP;
+EXCEPTION WHEN others THEN NULL;
+END;`;
+
+const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS profili (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
@@ -478,15 +540,16 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS email TEXT`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'privato'`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT ''`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE profili ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE profili
+    ADD COLUMN IF NOT EXISTS email TEXT,
+    ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'privato',
+    ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+    ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS aziende (
     id TEXT PRIMARY KEY,
     owner_id TEXT,
@@ -532,48 +595,49 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS nome TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS owner_id TEXT`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS categorie TEXT[] NOT NULL DEFAULT '{}'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS sottocategorie TEXT[] NOT NULL DEFAULT '{}'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS zone TEXT[] NOT NULL DEFAULT '{}'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS piva TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS tipo_telefono TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS email TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo_2 TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS indirizzo_3 TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS sito TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS whatsapp TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS logo_url TEXT`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS docs JSONB NOT NULL DEFAULT '[]'::jsonb`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS docs_uploaded_at TIMESTAMPTZ`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verificata BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_claimed BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'verificata'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS piano TEXT NOT NULL DEFAULT 'free'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none'`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS founder50 BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS trial_used BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_weekend BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_notturno BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS emergenze_telefono TEXT DEFAULT ''`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS location JSONB`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS recensioni_count INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE aziende ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE aziende
+    ADD COLUMN IF NOT EXISTS nome TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS owner_id TEXT,
+    ADD COLUMN IF NOT EXISTS categorie TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS sottocategorie TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS zone TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS piva TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tipo_telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS indirizzo_2 TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS indirizzo_3 TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS sito TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS whatsapp TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS logo_url TEXT,
+    ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS docs JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS docs_uploaded_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS verificata BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS is_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'verificata',
+    ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free',
+    ADD COLUMN IF NOT EXISTS piano TEXT NOT NULL DEFAULT 'free',
+    ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS founder50 BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS trial_used BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS emergenze BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS emergenze_weekend BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS emergenze_notturno BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS emergenze_telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS location JSONB,
+    ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS recensioni_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_created_at ON aziende (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_owner_id ON aziende (owner_id)`,
   `CREATE TABLE IF NOT EXISTS mercatino (
@@ -589,6 +653,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     unita TEXT NOT NULL DEFAULT 'giorno',
     unita_misura TEXT NOT NULL DEFAULT 'giorno',
     stato TEXT,
+    condizione TEXT,
     cauzione NUMERIC(12,2),
     disponibile BOOLEAN NOT NULL DEFAULT TRUE,
     attivo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -607,35 +672,36 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'noleggio'`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS categoria TEXT NOT NULL DEFAULT 'Altro'`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS sottocategoria TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS comune TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS zona TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS prezzo NUMERIC(12,2) NOT NULL DEFAULT 0`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita TEXT NOT NULL DEFAULT 'giorno'`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno'`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS stato TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS condizione TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2)`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS disponibile BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS venduto BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_id TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_nome TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_verified BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS azienda_telefono TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS contatto_telefono TEXT DEFAULT ''`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS venditore_privato BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS owner_id TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS immagine_url TEXT`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS recensioni INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE`,
-  `ALTER TABLE mercatino ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE mercatino
+    ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'noleggio',
+    ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS categoria TEXT NOT NULL DEFAULT 'Altro',
+    ADD COLUMN IF NOT EXISTS sottocategoria TEXT,
+    ADD COLUMN IF NOT EXISTS comune TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS zona TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS prezzo NUMERIC(12,2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS unita TEXT NOT NULL DEFAULT 'giorno',
+    ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno',
+    ADD COLUMN IF NOT EXISTS stato TEXT,
+    ADD COLUMN IF NOT EXISTS condizione TEXT,
+    ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2),
+    ADD COLUMN IF NOT EXISTS disponibile BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS venduto BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT,
+    ADD COLUMN IF NOT EXISTS azienda_nome TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS azienda_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS azienda_telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS contatto_telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS venditore_privato BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS owner_id TEXT,
+    ADD COLUMN IF NOT EXISTS immagine_url TEXT,
+    ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS recensioni INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_tipo_created ON mercatino (tipo, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_disponibile ON mercatino (disponibile, attivo, venduto)`,
   `CREATE TABLE IF NOT EXISTS statistiche_sito (
@@ -709,21 +775,25 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS azienda_id TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS azienda_nome TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS author_meta TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS positiva TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS location TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS service_category TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS period_label TEXT`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE company_reviews ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE company_reviews
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT,
+    ADD COLUMN IF NOT EXISTS azienda_nome TEXT,
+    ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS author_meta TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+    ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5,
+    ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS positiva TEXT,
+    ADD COLUMN IF NOT EXISTS location TEXT,
+    ADD COLUMN IF NOT EXISTS service_category TEXT,
+    ADD COLUMN IF NOT EXISTS period_label TEXT,
+    ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_active_created ON company_reviews (is_active, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_azienda_id ON company_reviews (azienda_id, is_active, created_at DESC)`,
+];
+
+const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS artigiani (
     id SERIAL PRIMARY KEY,
     nome_ditta TEXT NOT NULL,
@@ -737,16 +807,17 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     reset_token_scadenza TIMESTAMP WITH TIME ZONE,
     creato_il TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS nome_ditta TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS email TEXT`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS password_hash TEXT`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS categoria TEXT`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS citta TEXT`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS recensioni JSONB NOT NULL DEFAULT '[]'::jsonb`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT TRUE`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS reset_token TEXT`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS reset_token_scadenza TIMESTAMP WITH TIME ZONE`,
-  `ALTER TABLE artigiani ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE artigiani
+    ADD COLUMN IF NOT EXISTS nome_ditta TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS email TEXT,
+    ADD COLUMN IF NOT EXISTS password_hash TEXT,
+    ADD COLUMN IF NOT EXISTS categoria TEXT,
+    ADD COLUMN IF NOT EXISTS citta TEXT,
+    ADD COLUMN IF NOT EXISTS recensioni JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS reset_token TEXT,
+    ADD COLUMN IF NOT EXISTS reset_token_scadenza TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_artigiani_reset_token ON artigiani (reset_token) WHERE reset_token IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS prodotti_marketplace (
     id SERIAL PRIMARY KEY,
@@ -762,17 +833,18 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     immagine_url TEXT,
     creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()
   )`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS artigiano_id INTEGER`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici'`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS sottocategoria TEXT`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS condizione TEXT DEFAULT 'nuovo'`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS stato_prodotto TEXT DEFAULT 'nuovo'`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS descrizione TEXT`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS prezzo NUMERIC(10,2)`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS disponibilita BOOLEAN DEFAULT TRUE`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS immagine_url TEXT`,
-  `ALTER TABLE prodotti_marketplace ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
+  `ALTER TABLE prodotti_marketplace
+    ADD COLUMN IF NOT EXISTS artigiano_id INTEGER,
+    ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici',
+    ADD COLUMN IF NOT EXISTS sottocategoria TEXT,
+    ADD COLUMN IF NOT EXISTS condizione TEXT DEFAULT 'nuovo',
+    ADD COLUMN IF NOT EXISTS stato_prodotto TEXT DEFAULT 'nuovo',
+    ADD COLUMN IF NOT EXISTS descrizione TEXT,
+    ADD COLUMN IF NOT EXISTS prezzo NUMERIC(10,2),
+    ADD COLUMN IF NOT EXISTS disponibilita BOOLEAN DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS immagine_url TEXT,
+    ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_artigiano ON prodotti_marketplace (artigiano_id, creato_il DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_cat_sub ON prodotti_marketplace (categoria, sottocategoria, condizione)`,
   `CREATE TABLE IF NOT EXISTS richieste (
@@ -792,10 +864,11 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     foto JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS sottocategoria TEXT DEFAULT ''`,
-  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb`,
-  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS risposte_count INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE richieste ADD COLUMN IF NOT EXISTS risposta_accettata TEXT`,
+  `ALTER TABLE richieste
+    ADD COLUMN IF NOT EXISTS sottocategoria TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS risposte_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS risposta_accettata TEXT`,
   `CREATE INDEX IF NOT EXISTS idx_richieste_client ON richieste (client_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_richieste_cat_stato ON richieste (categoria, stato, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS risposte (
@@ -857,13 +930,14 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     stato TEXT NOT NULL DEFAULT 'pianificato',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT ''`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS cliente TEXT`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS indirizzo TEXT`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS data TEXT`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS importo NUMERIC(12,2)`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS note TEXT`,
-  `ALTER TABLE interventi ADD COLUMN IF NOT EXISTS stato TEXT NOT NULL DEFAULT 'pianificato'`,
+  `ALTER TABLE interventi
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS cliente TEXT,
+    ADD COLUMN IF NOT EXISTS indirizzo TEXT,
+    ADD COLUMN IF NOT EXISTS data TEXT,
+    ADD COLUMN IF NOT EXISTS importo NUMERIC(12,2),
+    ADD COLUMN IF NOT EXISTS note TEXT,
+    ADD COLUMN IF NOT EXISTS stato TEXT NOT NULL DEFAULT 'pianificato'`,
   `CREATE INDEX IF NOT EXISTS idx_interventi_user ON interventi (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS prenotazioni (
     id TEXT PRIMARY KEY,
@@ -892,14 +966,15 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ
   )`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS annullata_da TEXT`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS motivo_annullamento TEXT`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_importo NUMERIC(12,2)`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_stato TEXT`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_paid_at TIMESTAMPTZ`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS caparra_refunded_at TIMESTAMPTZ`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS recensione JSONB`,
-  `ALTER TABLE prenotazioni ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
+  `ALTER TABLE prenotazioni
+    ADD COLUMN IF NOT EXISTS annullata_da TEXT,
+    ADD COLUMN IF NOT EXISTS motivo_annullamento TEXT,
+    ADD COLUMN IF NOT EXISTS caparra_importo NUMERIC(12,2),
+    ADD COLUMN IF NOT EXISTS caparra_stato TEXT,
+    ADD COLUMN IF NOT EXISTS caparra_paid_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS caparra_refunded_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS recensione JSONB,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS idx_prenotazioni_owner_dal ON prenotazioni (owner_id, dal)`,
   `CREATE INDEX IF NOT EXISTS idx_prenotazioni_client_dal ON prenotazioni (client_id, dal)`,
   `CREATE INDEX IF NOT EXISTS idx_prenotazioni_annuncio ON prenotazioni (annuncio_id, stato)`,
@@ -917,68 +992,37 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
     attiva BOOLEAN NOT NULL DEFAULT TRUE,
     UNIQUE (categoria_slug, nome)
   )`,
-  ...SERVICE_CATEGORY_CATALOG_CORE.flatMap((cat, catIdx) => {
-    const safeCatSlug = cat.slug.replace(/'/g, "''");
-    const safeCatName = cat.name.replace(/'/g, "''");
-    return [
-      `DO $$ BEGIN
-         INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
-         VALUES ('${safeCatSlug}', '${safeCatName}', ${catIdx + 1}, TRUE)
-         ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE;
-       EXCEPTION WHEN others THEN NULL;
-       END $$`,
-      ...cat.subcategories.map((sub, subIdx) => {
-        const subSlug = `${cat.slug}-${sub
-          .toLowerCase()
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")}`;
-        const safeSubName = sub.replace(/'/g, "''");
-        return `DO $$ BEGIN
-          INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
-          VALUES ('${subSlug}', '${safeCatSlug}', '${safeSubName}', ${subIdx + 1}, TRUE)
-          ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE;
-        EXCEPTION WHEN others THEN NULL;
-        END $$`;
-      }),
-    ];
-  }),
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
-  `DO $$
-   DECLARE r RECORD;
-   BEGIN
-     -- Rende nullable eventuali colonne opzionali/legacy che non devono bloccare gli insert
-     BEGIN ALTER TABLE mercatino ALTER COLUMN azienda_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
-     BEGIN ALTER TABLE mercatino ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
-     BEGIN ALTER TABLE offerte_lavoro ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
-     -- Rimuove eventuali FK legacy verso auth.users di Supabase su profili/aziende
-     FOR r IN
-       SELECT tc.table_name, tc.constraint_name
-       FROM information_schema.table_constraints tc
-       JOIN information_schema.constraint_column_usage ccu
-         ON tc.constraint_name = ccu.constraint_name
-        AND tc.constraint_schema = ccu.constraint_schema
-       WHERE tc.constraint_type = 'FOREIGN KEY'
-         AND tc.table_schema = 'public'
-         AND tc.table_name IN ('profili', 'aziende', 'mercatino')
-         AND ccu.table_schema = 'auth'
-     LOOP
-       EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT IF EXISTS %I', r.table_name, r.constraint_name);
-     END LOOP;
-     -- Rende nullable colonne extra legacy prive di default che bloccherebbero registrazioni/insert
-     FOR r IN
-       SELECT table_name, column_name
-       FROM information_schema.columns
-       WHERE table_schema = 'public'
-         AND table_name IN ('profili', 'aziende', 'mercatino')
-         AND is_nullable = 'NO'
-         AND column_default IS NULL
-         AND column_name NOT IN ('id', 'email', 'password_hash', 'name', 'nome', 'titolo', 'prezzo')
-     LOOP
-       EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
-     END LOOP;
-   END $$`,
+];
+
+export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
+  ...NEON_CORE_DDL_STATEMENTS,
+  ...NEON_FEATURE_DDL_STATEMENTS,
+  `DO $$ BEGIN ${CATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
+  `DO $$ BEGIN ${SOTTOCATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
+  `DO $$ ${LEGACY_CLEANUP_BLOCK_BODY} $$`,
+];
+
+function wrapStatementsInSafeEdgeBlock(tag: string, statements: readonly string[], extraInnerBlocks: string[] = []): string {
+  const inner = statements.map(
+    (s) =>
+      `  BEGIN\n    ${s};\n  EXCEPTION WHEN duplicate_column OR duplicate_table OR duplicate_object OR invalid_table_definition OR unique_violation THEN NULL;\n  END;`
+  );
+  return `DO $${tag}$
+BEGIN
+${inner.join("\n")}
+${extraInnerBlocks.join("\n")}
+END $${tag}$;`;
+}
+
+// 2 blocchi PL/pgSQL idempotenti per Cloudflare Edge: garantiscono al massimo 2 subrequests di migrazione.
+export const NEON_EDGE_DDL_BLOCKS: readonly string[] = [
+  wrapStatementsInSafeEdgeBlock("clpro_edge_core", NEON_CORE_DDL_STATEMENTS),
+  wrapStatementsInSafeEdgeBlock("clpro_edge_feat", NEON_FEATURE_DDL_STATEMENTS, [
+    `  BEGIN\n    ${CATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
+    `  BEGIN\n    ${SOTTOCATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
+    `  ${LEGACY_CLEANUP_BLOCK_BODY}`,
+  ]),
 ];
 
 export function sanitizePgError(error: any, _fallback?: string): string {

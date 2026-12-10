@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import express from "express";
@@ -9,6 +10,24 @@ import { serverEnv } from "./server/env.ts";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const STATIC_MANIFEST_FALLBACK = {
+  id: "/",
+  name: "CasaLavoroPRO",
+  short_name: "CasaLavoro",
+  description:
+    "App Gestionale Mobile e marketplace italiano per lavori in casa, preventivi gratuiti e professionisti verificati.",
+  theme_color: "#0B132B",
+  background_color: "#0B132B",
+  display: "standalone",
+  start_url: "/",
+  scope: "/",
+  icons: [
+    { src: "/pwa-192x192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+    { src: "/pwa-512x512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+    { src: "/pwa-maskable-512x512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+};
+
 async function startServer() {
   const app = express();
   app.set("trust proxy", 1);
@@ -16,31 +35,29 @@ async function startServer() {
   app.use(cookieParser());
   app.use(express.json({ limit: "15mb" }));
 
-  // Mount API routes
+  // Static /manifest.webmanifest served directly without SSR/Vite latency
+  const distPath = path.join(__dirname, "dist");
+  const publicPath = path.join(__dirname, "public");
+  app.get("/manifest.webmanifest", (_req, res) => {
+    const distManifest = path.join(distPath, "manifest.webmanifest");
+    const publicManifest = path.join(publicPath, "manifest.webmanifest");
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (fs.existsSync(distManifest)) {
+      return res.sendFile(distManifest);
+    }
+    if (fs.existsSync(publicManifest)) {
+      return res.sendFile(publicManifest);
+    }
+    return res.json(STATIC_MANIFEST_FALLBACK);
+  });
+
+  // Mount API routes before SPA/SSR catch-all
   app.use("/api", apiRouter);
 
   const isProd = serverEnv.isProd;
 
   if (!isProd) {
-    app.get("/manifest.webmanifest", (_req, res) => {
-      res.type("application/manifest+json").json({
-        id: "/",
-        name: "CasaLavoroPRO",
-        short_name: "CasaLavoro",
-        description:
-          "App Gestionale Mobile e marketplace italiano per lavori in casa, preventivi gratuiti e professionisti verificati.",
-        theme_color: "#0B132B",
-        background_color: "#0B132B",
-        display: "standalone",
-        start_url: "/",
-        scope: "/",
-        icons: [
-          { src: "/pwa-192x192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: "/pwa-512x512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-          { src: "/pwa-maskable-512x512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
-        ],
-      });
-    });
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa",
@@ -70,10 +87,25 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(__dirname, "dist");
-    app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === "sw.js") {
+            res.setHeader("Cache-Control", "max-age=0, must-revalidate");
+            res.setHeader("Service-Worker-Allowed", "/");
+          } else if (base === "manifest.webmanifest") {
+            res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+        },
+      })
+    );
+    app.get("*", (req, res) => {
+      if (req.path === "/api" || req.path.startsWith("/api/")) {
+        return res.status(404).json({ detail: "Endpoint API non trovato" });
+      }
+      return res.sendFile(path.join(distPath, "index.html"));
     });
   }
 

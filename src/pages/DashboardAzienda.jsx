@@ -158,14 +158,17 @@ export default function DashboardAzienda() {
     useEffect(() => { load(); }, [load]);
 
     const loadPreferiti = useCallback(async () => {
-        if (!user?.id) return;
+        if (!user?.id || user.role !== "azienda") {
+            setPreferiti([]);
+            return;
+        }
         try {
             const { data } = await api.get("/preferiti-annunci");
             setPreferiti(Array.isArray(data) ? data : []);
         } catch {
             setPreferiti([]);
         }
-    }, [user?.id]);
+    }, [user?.id, user?.role]);
 
     useEffect(() => { if (section === "preferiti") loadPreferiti(); }, [section, loadPreferiti]);
 

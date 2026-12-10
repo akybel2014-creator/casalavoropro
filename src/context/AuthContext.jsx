@@ -63,6 +63,31 @@ export function AuthProvider({ children }) {
             setAzienda(null);
             return false;
         }
+        const tryRefreshToken = async () => {
+            const refreshToken = getStoredRefreshToken();
+            if (!refreshToken) {
+                clearStoredTokens();
+                return false;
+            }
+            try {
+                const { data: refData } = await api.post("/auth/refresh", {
+                    refresh_token: refreshToken,
+                });
+                if (refData?.access_token) {
+                    setStoredTokens(refData.access_token, refData.refresh_token);
+                    const { data: meData } = await api.get("/auth/me");
+                    if (meData?.user) {
+                        setUser(normalizeUserRow(meData.user));
+                        setAzienda(normalizeAziendaRow(meData.azienda));
+                        return true;
+                    }
+                }
+            } catch {
+                // fall through to clearStoredTokens
+            }
+            clearStoredTokens();
+            return false;
+        };
         try {
             const { data } = await api.get("/auth/me");
             if (data?.user) {
@@ -70,27 +95,12 @@ export function AuthProvider({ children }) {
                 setAzienda(normalizeAziendaRow(data.azienda));
                 return true;
             }
+            if (await tryRefreshToken()) {
+                return true;
+            }
         } catch {
-            const refreshToken = getStoredRefreshToken();
-            if (refreshToken) {
-                try {
-                    const { data: refData } = await api.post("/auth/refresh", {
-                        refresh_token: refreshToken,
-                    });
-                    if (refData?.access_token) {
-                        setStoredTokens(refData.access_token, refData.refresh_token);
-                        const { data: meData } = await api.get("/auth/me");
-                        if (meData?.user) {
-                            setUser(normalizeUserRow(meData.user));
-                            setAzienda(normalizeAziendaRow(meData.azienda));
-                            return true;
-                        }
-                    }
-                } catch {
-                    clearStoredTokens();
-                }
-            } else {
-                clearStoredTokens();
+            if (await tryRefreshToken()) {
+                return true;
             }
         }
         setUser(null);

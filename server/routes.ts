@@ -294,41 +294,53 @@ async function ensureRealAziendaRowForUserExpress(user: {
   }
   const s = resolved.mapped;
   if (isNeonConfigured()) {
-    const schemaMeta = await getNeonSchemaMeta();
-    const azId = adaptIdForColumn(schemaMeta, "aziende", "id", undefined, { allowNull: false, generateIfEmpty: true })!;
-    const ownerVal = adaptIdForColumn(schemaMeta, "aziende", "owner_id", user.id, { allowNull: false });
-    const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", Array.isArray(s.categorie) ? s.categorie : []);
-    const subParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", Array.isArray(s.sottocategorie) ? s.sottocategorie : []);
-    const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", Array.isArray(s.zone) ? s.zone : []);
-    const createdAt = nowIso();
-    const inserted = await neonQuery(
-      `INSERT INTO aziende (
-         id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
-         created_by_admin, is_claimed, verified, verificata, is_verified,
-         piano, plan, is_premium, suspended, created_at
-       ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
-         FALSE, TRUE, TRUE, TRUE, TRUE,
-         'pro', 'pro', TRUE, FALSE, $10::timestamptz
-       ) RETURNING *`,
-      [
-        azId,
-        ownerVal,
-        s.nome || user.name || "Azienda",
-        String(s.email || user.email || "").trim().toLowerCase(),
-        s.telefono || user.telefono || "",
-        s.descrizione || "",
-        catParam.value,
-        subParam.value,
-        zoneParam.value,
-        createdAt,
-      ]
-    );
-    const row = inserted.rows[0] || null;
-    if (row) {
-      db.aziende.push(mapAziendaRow(row, false) as any);
+    const cleanEmail = String(s.email || user.email || "").trim().toLowerCase();
+    try {
+      const schemaMeta = await getNeonSchemaMeta();
+      const azId = adaptIdForColumn(schemaMeta, "aziende", "id", undefined, { allowNull: false, generateIfEmpty: true })!;
+      const ownerVal = adaptIdForColumn(schemaMeta, "aziende", "owner_id", user.id, { allowNull: false });
+      const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", Array.isArray(s.categorie) ? s.categorie : []);
+      const subParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", Array.isArray(s.sottocategorie) ? s.sottocategorie : []);
+      const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", Array.isArray(s.zone) ? s.zone : []);
+      const createdAt = nowIso();
+      const inserted = await neonQuery(
+        `INSERT INTO aziende (
+           id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
+           created_by_admin, is_claimed, verified, verificata, is_verified,
+           piano, plan, is_premium, suspended, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
+           FALSE, TRUE, TRUE, TRUE, TRUE,
+           'pro', 'pro', TRUE, FALSE, $10::timestamptz
+         ) RETURNING *`,
+        [
+          azId,
+          ownerVal,
+          s.nome || user.name || "Azienda",
+          cleanEmail,
+          s.telefono || user.telefono || "",
+          s.descrizione || "",
+          catParam.value,
+          subParam.value,
+          zoneParam.value,
+          createdAt,
+        ]
+      );
+      const row = inserted.rows[0] || null;
+      if (row) {
+        db.aziende.push(mapAziendaRow(row, false) as any);
+      }
+      return row;
+    } catch {
+      const existing = await neonQuery(
+        `SELECT * FROM aziende
+         WHERE owner_id::text = $1 OR ($2 <> '' AND LOWER(COALESCE(email, '')) = $2)
+         ORDER BY (CASE WHEN owner_id::text = $1 THEN 0 ELSE 1 END), created_at DESC
+         LIMIT 1`,
+        [String(user.id || "").trim(), cleanEmail]
+      ).catch(() => ({ rows: [] as any[] }));
+      return existing.rows[0] || null;
     }
-    return row;
   }
 
   let memAz = aziendaForUser(user.id);
@@ -343,6 +355,21 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
 });
+
+function handleAnyUpload(req: express.Request, res: express.Response, next: express.NextFunction) {
+  upload.any()(req, res, (err: any) => {
+    if (err) {
+      res.status(400).json({ detail: err?.message || "Errore durante il caricamento del file." });
+      return;
+    }
+    next();
+  });
+}
+
+function extractUploadedImageFiles(req: express.Request): Express.Multer.File[] {
+  const raw = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : req.file ? [req.file] : [];
+  return raw.filter((f) => f && (f.fieldname === "files" || f.fieldname === "file" || f.fieldname === "foto" || String(f.mimetype || "").startsWith("image/")));
+}
 
 const ALLOWED_IMG_MIMES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -962,13 +989,42 @@ apiRouter.post("/auth/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
-apiRouter.get("/auth/me", requireAuth, async (req: AuthedRequest, res) => {
-  if (req.user!.role === "azienda") {
-    const resolved = await resolveAziendaForUserExpress(req.user!);
-    res.json({ user: req.user, azienda: resolved.mapped });
+apiRouter.get("/auth/me", async (req: AuthedRequest, res) => {
+  const emptyPro = {
+    plan: null,
+    pro_active: false,
+    subscription_status: null,
+    trial: false,
+    trial_days_left: 0,
+    trial_ends_at: null,
+  };
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json({ authenticated: false, user: null, azienda: null, pro: emptyPro });
     return;
   }
-  res.json({ user: req.user, azienda: null });
+  const user = cleanUser(rawUser);
+  let az: any = null;
+  if (user.role === "azienda") {
+    try {
+      const resolved = await resolveAziendaForUserExpress(user);
+      az = resolved.mapped || mapProfiloToAziendaFallback(user, false);
+    } catch {
+      az = mapProfiloToAziendaFallback(user, false);
+    }
+  }
+  const active = user.role === "azienda" && Boolean(az) && !Boolean(az.suspended);
+  const pro = user.role === "azienda" && az
+    ? {
+        plan: active ? "pro" : az.plan || "free",
+        pro_active: active,
+        subscription_status: active ? "active" : az.subscription_status || "none",
+        trial: false,
+        trial_days_left: 0,
+        trial_ends_at: null,
+      }
+    : emptyPro;
+  res.json({ authenticated: true, user, azienda: az, pro });
 });
 
 apiRouter.post("/auth/refresh", async (req, res) => {
@@ -1282,20 +1338,23 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
   res.json(aggregateCategoryCounts(activeAziende));
 });
 
-apiRouter.get("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
-  if (req.user?.deve_cambiare_password) {
-    res.status(403).json({
-      detail: "Cambio password obbligatorio al primo accesso.",
-      code: "PASSWORD_CHANGE_REQUIRED",
-    });
+apiRouter.get("/aziende/mine", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json(null);
     return;
   }
-  const resolved = await resolveAziendaForUserExpress(req.user!);
-  if (!resolved.mapped) {
-    res.status(404).json({ detail: "Profilo azienda non trovato" });
+  const u = cleanUser(rawUser);
+  if (u.role !== "azienda") {
+    res.json(null);
     return;
   }
-  res.json(resolved.mapped);
+  try {
+    const resolved = await resolveAziendaForUserExpress(u);
+    res.json(resolved.mapped || mapProfiloToAziendaFallback(u, false));
+  } catch {
+    res.json(mapProfiloToAziendaFallback(u, false));
+  }
 });
 
 apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedRequest, res) => {
@@ -1508,8 +1567,41 @@ apiRouter.post("/aziende/mine/verifica", requireRoles("azienda"), (req: AuthedRe
   res.json({ ok: true, verification_status: "in_attesa" });
 });
 
-apiRouter.post("/aziende/mine/foto", requireRoles("azienda"), upload.array("files", 6), async (req: AuthedRequest, res) => {
-  const files = (req.files as Express.Multer.File[]) || [];
+apiRouter.get("/aziende/mine/foto", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json({ foto: [] });
+    return;
+  }
+  const u = cleanUser(rawUser);
+  if (u.role !== "azienda") {
+    res.json({ foto: [] });
+    return;
+  }
+  if (isNeonConfigured()) {
+    try {
+      const cleanEmail = String(u.email || "").trim().toLowerCase();
+      const { rows } = await neonQuery(
+        `SELECT foto FROM aziende
+         WHERE owner_id::text = $1 OR ($2 <> '' AND LOWER(COALESCE(email, '')) = $2)
+         ORDER BY (CASE WHEN owner_id::text = $1 THEN 0 ELSE 1 END), created_at DESC
+         LIMIT 1`,
+        [u.id, cleanEmail]
+      );
+      const foto = rows[0] ? (normalizeJsonb(rows[0].foto, [], "foto") as FotoEntry[]) : [];
+      res.json({ foto });
+      return;
+    } catch {
+      res.json({ foto: [] });
+      return;
+    }
+  }
+  const az = aziendaForUser(u.id);
+  res.json({ foto: Array.isArray(az?.foto) ? az.foto : [] });
+});
+
+apiRouter.post("/aziende/mine/foto", requireRoles("azienda"), handleAnyUpload, async (req: AuthedRequest, res) => {
+  const files = extractUploadedImageFiles(req).slice(0, 6);
   if (files.length === 0) {
     res.status(400).json({ detail: "Seleziona almeno una foto da caricare" });
     return;
@@ -1617,8 +1709,8 @@ apiRouter.delete("/aziende/mine/foto/:foto_id", requireRoles("azienda"), async (
   res.json({ foto: az.foto });
 });
 
-apiRouter.post("/aziende/mine/logo", requireRoles("azienda"), upload.single("file"), async (req: AuthedRequest, res) => {
-  const f = req.file;
+apiRouter.post("/aziende/mine/logo", requireRoles("azienda"), handleAnyUpload, async (req: AuthedRequest, res) => {
+  const f = extractUploadedImageFiles(req)[0];
   const resolvedMime = f ? resolveUploadedImageMime(f.mimetype, f.originalname) : null;
   if (!f || !resolvedMime) {
     res.status(400).json({ detail: "Formato non supportato: usa JPG, PNG o WEBP" });
@@ -2385,10 +2477,20 @@ apiRouter.get("/richieste/mine", requireRoles("privato"), async (req: AuthedRequ
   res.json(out);
 });
 
-apiRouter.get("/richieste/feed", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json([]);
+    return;
+  }
+  const u = cleanUser(rawUser);
+  if (u.role !== "azienda") {
+    res.json([]);
+    return;
+  }
   if (isNeonConfigured()) {
     try {
-      const resolved = await resolveAziendaForUserExpress(req.user!);
+      const resolved = await resolveAziendaForUserExpress(u);
       const az = resolved.mapped;
       if (!az) {
         res.json([]);
@@ -2397,7 +2499,12 @@ apiRouter.get("/richieste/feed", requireRoles("azienda"), async (req: AuthedRequ
       const azId = String(az.id);
       const azCats = normalizeTextArray(az.categorie);
       const [reqRes, rispRes] = await Promise.all([
-        neonQuery(`SELECT * FROM richieste ORDER BY created_at DESC LIMIT 200`),
+        neonQuery(
+          `SELECT id, client_id, client_name, titolo, categoria, sottocategoria, zona, budget, descrizione, urgente, stato, risposte_count, risposta_accettata, foto, created_at
+           FROM richieste
+           ORDER BY created_at DESC
+           LIMIT 100`
+        ).catch(() => ({ rows: [] as any[] })),
         neonQuery(`SELECT id, richiesta_id FROM risposte WHERE azienda_id::text = $1`, [azId]).catch(() => ({
           rows: [] as any[],
         })),
@@ -2406,7 +2513,8 @@ apiRouter.get("/richieste/feed", requireRoles("azienda"), async (req: AuthedRequ
         rispRes.rows.map((x) => [String(x.richiesta_id), String(x.id)])
       );
       const out = reqRes.rows
-        .map((r) => mapRichiestaRow(r)!)
+        .map((r) => mapRichiestaRow(r))
+        .filter((r): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
         .filter((r) => {
           if (respondedMap.has(r.id)) return true;
           if (r.stato === "chiusa") return false;
@@ -2426,7 +2534,7 @@ apiRouter.get("/richieste/feed", requireRoles("azienda"), async (req: AuthedRequ
     }
   }
 
-  const resolvedMem = await resolveAziendaForUserExpress(req.user!);
+  const resolvedMem = await resolveAziendaForUserExpress(u);
   const az = resolvedMem.mapped;
   if (!az) {
     res.json([]);
@@ -2981,41 +3089,48 @@ apiRouter.post("/risposte/:risposta_id/messaggi", requireAuth, async (req: Authe
   res.json(doc);
 });
 
-apiRouter.get("/chat/unread-count", requireAuth, async (req: AuthedRequest, res) => {
-  const u = req.user!;
+apiRouter.get("/chat/unread-count", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json({ total: 0, per_risposta: {} });
+    return;
+  }
+  const u = cleanUser(rawUser);
   if (isNeonConfigured()) {
     try {
-      let rispostaIds: string[] = [];
+      const userEmail = String(u.email || "").trim().toLowerCase();
+      let rows: any[] = [];
       if (u.role === "privato") {
-        const rispRes = await neonQuery(
-          `SELECT r.id FROM risposte r
+        const resUnread = await neonQuery(
+          `SELECT m.risposta_id, COUNT(*)::int AS cnt
+           FROM messaggi m
+           JOIN risposte r ON r.id::text = m.risposta_id::text
            JOIN richieste rq ON rq.id::text = r.richiesta_id::text
-           WHERE rq.client_id::text = $1`,
+           WHERE rq.client_id::text = $1
+             AND m.sender_id::text <> $1
+             AND COALESCE(m.letto, FALSE) = FALSE
+           GROUP BY m.risposta_id`,
           [u.id]
         );
-        rispostaIds = rispRes.rows.map((x) => String(x.id));
+        rows = resUnread.rows;
       } else if (u.role === "azienda") {
-        const userEmail = String(u.email || "").trim().toLowerCase();
-        const rispRes = await neonQuery(
-          `SELECT r.id FROM risposte r
-           JOIN aziende a ON a.id::text = r.azienda_id::text
-           WHERE a.owner_id::text = $1
-              OR ($2 <> '' AND LOWER(COALESCE(a.email, '')) = $2)`,
-          [u.id, userEmail]
+        const resUnread = await neonQuery(
+          `SELECT m.risposta_id, COUNT(*)::int AS cnt
+           FROM messaggi m
+           JOIN risposte r ON r.id::text = m.risposta_id::text
+           LEFT JOIN aziende a ON a.id::text = r.azienda_id::text
+           WHERE m.sender_id::text <> $1
+             AND COALESCE(m.letto, FALSE) = FALSE
+             AND (
+               r.azienda_id::text = $3
+               OR a.owner_id::text = $1
+               OR ($2 <> '' AND LOWER(COALESCE(a.email, '')) = $2)
+             )
+           GROUP BY m.risposta_id`,
+          [u.id, userEmail, `profilo-${u.id}`]
         );
-        rispostaIds = rispRes.rows.map((x) => String(x.id));
+        rows = resUnread.rows;
       }
-      if (rispostaIds.length === 0) {
-        res.json({ total: 0, per_risposta: {} });
-        return;
-      }
-      const { rows } = await neonQuery(
-        `SELECT risposta_id, COUNT(*)::int AS cnt
-         FROM messaggi
-         WHERE risposta_id::text = ANY($1::text[]) AND sender_id::text <> $2 AND COALESCE(letto, FALSE) = FALSE
-         GROUP BY risposta_id`,
-        [rispostaIds, u.id]
-      );
       const per_risposta: Record<string, number> = {};
       let total = 0;
       for (const row of rows) {
@@ -3037,7 +3152,8 @@ apiRouter.get("/chat/unread-count", requireAuth, async (req: AuthedRequest, res)
     rispostaIds = db.risposte.filter((x) => reqIds.has(x.richiesta_id)).map((x) => x.id);
   } else if (u.role === "azienda") {
     const az = aziendaForUser(u.id);
-    if (az) rispostaIds = db.risposte.filter((x) => x.azienda_id === az.id).map((x) => x.id);
+    const matchIds = new Set([`profilo-${u.id}`, ...(az ? [az.id] : [])]);
+    rispostaIds = db.risposte.filter((x) => matchIds.has(x.azienda_id)).map((x) => x.id);
   }
   const allowed = new Set(rispostaIds);
   const per_risposta: Record<string, number> = {};
@@ -3200,11 +3316,19 @@ apiRouter.delete("/preferiti/:azienda_id", requireRoles("privato"), async (req: 
   res.json({ ok: true, saved: false });
 });
 
-apiRouter.get("/preferiti-annunci/ids", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti-annunci/ids", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json([]);
+    return;
+  }
+  const u = cleanUser(rawUser);
   if (isNeonConfigured()) {
     try {
-      await ensureNeonSchema();
-      const { rows } = await neonQuery(`SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1`, [req.user!.id]);
+      const { rows } = await neonQuery(
+        `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 LIMIT 100`,
+        [u.id]
+      );
       res.json(rows.map((r) => String(r.annuncio_id)));
       return;
     } catch {
@@ -3212,61 +3336,80 @@ apiRouter.get("/preferiti-annunci/ids", requireRoles("azienda", "privato", "admi
       return;
     }
   }
-  res.json(db.preferiti_annunci.filter((p) => p.user_id === req.user!.id).map((p) => p.annuncio_id));
+  res.json(db.preferiti_annunci.filter((p) => p.user_id === u.id).map((p) => p.annuncio_id));
 });
 
-apiRouter.get("/preferiti-annunci", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
+apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json([]);
+    return;
+  }
+  const u = cleanUser(rawUser);
   if (isNeonConfigured()) {
     try {
-      await ensureNeonSchema();
+      const { rows } = await neonQuery(
+        `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 100`,
+        [u.id]
+      );
+      const favIds = rows.map((r) => String(r.annuncio_id));
+      if (favIds.length === 0) {
+        res.json([]);
+        return;
+      }
+      const pmNums = favIds
+        .filter((id) => id.startsWith("pm-"))
+        .map((id) => Number(id.slice(3)))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      const mercIds = favIds.filter((id) => !id.startsWith("pm-"));
       const [mercRes, pmRes] = await Promise.all([
-        neonQuery(
-          `SELECT m.*
-           FROM preferiti_annunci p
-           JOIN mercatino m ON m.id::text = p.annuncio_id::text
-           WHERE p.user_id::text = $1
-           ORDER BY p.created_at DESC
-           LIMIT 100`,
-          [req.user!.id]
-        ),
-        neonQuery(
-          `SELECT
-             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-             pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
-             pm.immagine_url, pm.creato_il,
-             a.nome_ditta, a.email AS azienda_email, a.citta,
-             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
-             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-             COALESCE(az.rating, 0) AS rating,
-             COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM preferiti_annunci p
-           JOIN prodotti_marketplace pm ON ('pm-' || pm.id::text) = p.annuncio_id::text
-           JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
-             FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE p.user_id::text = $1
-           ORDER BY p.created_at DESC
-           LIMIT 100`,
-          [req.user!.id]
-        ).catch(() => ({ rows: [] as any[] })),
+        mercIds.length > 0
+          ? neonQuery(`SELECT * FROM mercatino WHERE id::text = ANY($1::text[])`, [mercIds]).catch(() => ({
+              rows: [] as any[],
+            }))
+          : Promise.resolve({ rows: [] as any[] }),
+        pmNums.length > 0
+          ? neonQuery(
+              `SELECT
+                 pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+                 pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
+                 pm.immagine_url, pm.creato_il,
+                 a.nome_ditta, a.email AS azienda_email, a.citta,
+                 az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+                 COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+                 COALESCE(az.rating, 0) AS rating,
+                 COALESCE(az.recensioni_count, 0) AS recensioni
+               FROM prodotti_marketplace pm
+               JOIN artigiani a ON a.id = pm.artigiano_id
+               LEFT JOIN LATERAL (
+                 SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
+                 FROM aziende
+                 WHERE LOWER(email) = LOWER(a.email)
+                 ORDER BY created_at DESC
+                 LIMIT 1
+               ) az ON TRUE
+               WHERE pm.id = ANY($1::int[])`,
+              [pmNums]
+            ).catch(() => ({ rows: [] as any[] }))
+          : Promise.resolve({ rows: [] as any[] }),
       ]);
-      const combined = [
-        ...mercRes.rows.map((r) => mapMercatinoRow(r, true)),
-        ...pmRes.rows.map((r) => mapProdottoMarketplaceRow(r)).filter(Boolean),
-      ];
-      res.json(combined);
+      const byId = new Map<string, any>();
+      for (const r of mercRes.rows) {
+        const m = mapMercatinoRow(r, true);
+        if (m) byId.set(String(m.id), m);
+      }
+      for (const r of pmRes.rows) {
+        const p = mapProdottoMarketplaceRow(r);
+        if (p) byId.set(String(p.id), p);
+      }
+      res.json(favIds.map((id) => byId.get(id)).filter(Boolean));
       return;
     } catch {
       res.json([]);
       return;
     }
   }
-  const prefs = db.preferiti_annunci.filter((p) => p.user_id === req.user!.id);
+  const prefs = db.preferiti_annunci.filter((p) => p.user_id === u.id);
   const out = [];
   for (const p of prefs) {
     const a = db.annunci.find((x) => x.id === p.annuncio_id);
@@ -4934,17 +5077,27 @@ apiRouter.get("/prenotazioni/mine", requireRoles("privato"), async (req: AuthedR
   res.json(docs);
 });
 
-apiRouter.get("/prenotazioni/azienda", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+apiRouter.get("/prenotazioni/azienda", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json([]);
+    return;
+  }
+  const u = cleanUser(rawUser);
+  if (u.role !== "azienda") {
+    res.json([]);
+    return;
+  }
   if (isNeonConfigured()) {
     try {
-      const resolved = await resolveAziendaForUserExpress(req.user!);
+      const resolved = await resolveAziendaForUserExpress(u);
       const azId = String(resolved.mapped?.id || "");
       const { rows } = await neonQuery(
         `SELECT * FROM prenotazioni
          WHERE owner_id::text = $1 OR ($2 <> '' AND azienda_id::text = $2)
          ORDER BY dal ASC
          LIMIT 200`,
-        [req.user!.id, azId]
+        [u.id, azId]
       );
       res.json(rows.map((r) => mapPrenotazioneRow(r, true)));
       return;
@@ -4953,10 +5106,10 @@ apiRouter.get("/prenotazioni/azienda", requireRoles("azienda"), async (req: Auth
       return;
     }
   }
-  const resolvedMem = await resolveAziendaForUserExpress(req.user!);
+  const resolvedMem = await resolveAziendaForUserExpress(u);
   const azId = String(resolvedMem.mapped?.id || "");
   const docs = db.prenotazioni
-    .filter((p) => p.owner_id === req.user!.id || (azId && p.azienda_id === azId))
+    .filter((p) => p.owner_id === u.id || (azId && p.azienda_id === azId))
     .sort((a, b) => a.dal.localeCompare(b.dal))
     .map(({ owner_id, ...rest }) => rest);
   res.json(docs);
@@ -5458,24 +5611,34 @@ apiRouter.delete("/offerte-lavoro/:id", requireRoles("azienda"), (req: AuthedReq
 });
 
 async function listInterventiMineHandler(req: AuthedRequest, res: express.Response) {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.json([]);
+    return;
+  }
+  const u = cleanUser(rawUser);
+  if (u.role !== "azienda") {
+    res.json([]);
+    return;
+  }
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(
         `SELECT * FROM interventi WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 200`,
-        [req.user!.id]
+        [u.id]
       );
-      res.json(rows.map((r) => mapInterventoRow(r)));
+      res.json(rows.map((r) => mapInterventoRow(r)).filter(Boolean));
       return;
-    } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento degli interventi.") });
+    } catch {
+      res.json([]);
       return;
     }
   }
-  res.json(db.interventi.filter((i) => i.user_id === req.user!.id));
+  res.json(db.interventi.filter((i) => i.user_id === u.id));
 }
 
-apiRouter.get("/interventi", requireRoles("azienda"), listInterventiMineHandler);
-apiRouter.get("/interventi/mine", requireRoles("azienda"), listInterventiMineHandler);
+apiRouter.get("/interventi", listInterventiMineHandler);
+apiRouter.get("/interventi/mine", listInterventiMineHandler);
 
 apiRouter.post("/interventi", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   const realRaw = await ensureRealAziendaRowForUserExpress(req.user!);
@@ -8253,4 +8416,8 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     }
     res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'importazione dell'artigiano su Neon.") });
   }
+});
+
+apiRouter.use((_req, res) => {
+  res.status(404).json({ detail: "Endpoint API non trovato" });
 });

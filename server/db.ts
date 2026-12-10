@@ -8,6 +8,8 @@ import {
   HOME_CATEGORY_CARD_LIST,
   HOME_CATEGORY_SYNONYM_MAP,
   LEGACY_CATEGORIE_ANNUNCI_KEYS,
+  NEON_DDL_TIMEOUT_MS,
+  NEON_QUERY_TIMEOUT_MS,
   NEON_SCHEMA_STATEMENTS,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
@@ -23,6 +25,7 @@ import {
   aggregateCategoryCounts,
   buildImportStatement,
   buildSchemaMetaFromInfoRows,
+  executeWithTimeout,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
   hasAllRequiredSchemaColumns,
@@ -145,7 +148,9 @@ export function getPool(): Pool | null {
       connectionString: conn,
       max: 10,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
+      connectionTimeoutMillis: 6000,
+      query_timeout: NEON_QUERY_TIMEOUT_MS,
+      statement_timeout: NEON_QUERY_TIMEOUT_MS,
       ssl: isLocal ? undefined : { rejectUnauthorized: false },
     });
 
@@ -158,11 +163,16 @@ export function getPool(): Pool | null {
 
 async function refreshSchemaMeta(p: Pool): Promise<NeonSchemaMeta> {
   const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
-  const { rows } = await p.query(
-    `SELECT table_name, column_name, data_type, udt_name, is_nullable
-     FROM information_schema.columns
-     WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
-    [tables]
+  const { rows } = await executeWithTimeout(
+    () =>
+      p.query(
+        `SELECT table_name, column_name, data_type, udt_name, is_nullable
+         FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+        [tables]
+      ),
+    NEON_DDL_TIMEOUT_MS,
+    "Neon schema meta"
   );
   cachedSchemaMeta = buildSchemaMetaFromInfoRows(rows);
   return cachedSchemaMeta;
@@ -188,7 +198,7 @@ export async function neonQuery<T extends QueryResultRow = any>(
   }
   await ensureNeonSchema();
   try {
-    return await p.query<T>(text, params);
+    return await executeWithTimeout(() => p.query<T>(text, params), NEON_QUERY_TIMEOUT_MS, "Neon query");
   } catch (err: any) {
     const code = String(err?.code || "").toUpperCase();
     const lowMsg = String(err?.message || "").toLowerCase();
@@ -202,7 +212,7 @@ export async function neonQuery<T extends QueryResultRow = any>(
       schemaInitPromise = null;
       cachedSchemaMeta = null;
       await ensureNeonSchema();
-      return p.query<T>(text, params);
+      return await executeWithTimeout(() => p.query<T>(text, params), NEON_QUERY_TIMEOUT_MS, "Neon query retry");
     }
     throw err;
   }

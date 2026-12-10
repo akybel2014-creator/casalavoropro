@@ -28,6 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { buildBulkCsvTemplate, parseCsvBulkCatalog } from "@/lib/csvCatalog";
 import {
     DEFAULT_ANNUNCI_META,
@@ -1032,6 +1033,7 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
 }
 
 export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
+    const { user, loading: authLoading } = useAuth();
     const [items, setItems] = useState(null);
     const [prenotazioni, setPrenotazioni] = useState(null);
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
@@ -1039,6 +1041,19 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
     const isPro = !azienda?.suspended;
 
     const load = useCallback(async () => {
+        if (authLoading) return;
+        if (!user?.id || user.role !== "azienda") {
+            try {
+                const mRes = await api.get("/annunci/meta");
+                setMeta(mRes?.data ? mergeAnnunciMeta(mRes.data) : DEFAULT_ANNUNCI_META);
+            } catch {
+                setMeta(DEFAULT_ANNUNCI_META);
+            }
+            setItems([]);
+            setPrenotazioni([]);
+            return;
+        }
+
         const [mRes, aRes, pRes] = await Promise.allSettled([
             api.get("/annunci/meta"),
             api.get("/annunci/mine"),
@@ -1065,7 +1080,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
         } else {
             setPrenotazioni((prev) => prev ?? []);
         }
-    }, []);
+    }, [authLoading, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
 

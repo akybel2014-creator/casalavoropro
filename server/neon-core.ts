@@ -23,6 +23,35 @@ export function isNeonConfiguredCore(): boolean {
   return /^postgres(?:ql)?:\/\//i.test(conn);
 }
 
+export const NEON_QUERY_TIMEOUT_MS = 7000;
+export const NEON_DDL_TIMEOUT_MS = 10000;
+
+export async function executeWithTimeout<T>(
+  run: (signal?: AbortSignal) => Promise<T>,
+  timeoutMs = NEON_QUERY_TIMEOUT_MS,
+  label = "Neon query"
+): Promise<T> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        controller?.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      const err: any = new Error(`${label}: timeout dopo ${timeoutMs}ms`);
+      err.code = "ETIMEDOUT";
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([run(controller?.signal), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Normalizza la connection string Neon per il driver HTTP `@neondatabase/serverless`
  * o per `pg`: preserva `sslmode=require` e rimuove `channel_binding`, che su HTTP `/sql`
@@ -770,12 +799,20 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, azienda_id)
   )`,
+  `ALTER TABLE preferiti
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS preferiti_annunci (
     user_id TEXT NOT NULL,
     annuncio_id TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, annuncio_id)
   )`,
+  `ALTER TABLE preferiti_annunci
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS annuncio_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS password_reset_tokens (
     token TEXT PRIMARY KEY,
     email TEXT NOT NULL,
@@ -1000,6 +1037,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   )`,
   `ALTER TABLE interventi
     ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS cliente TEXT,
     ADD COLUMN IF NOT EXISTS indirizzo TEXT,
     ADD COLUMN IF NOT EXISTS data TEXT,

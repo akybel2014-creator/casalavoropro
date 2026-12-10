@@ -207,6 +207,9 @@ export interface AnnuncioDoc {
   descrizione: string;
   categoria: string;
   sottocategoria?: string | null;
+  categoria_id?: number | null;
+  categoria_slug?: string | null;
+  categoria_path?: string | null;
   zona: string;
   prezzo: number;
   unita: string;

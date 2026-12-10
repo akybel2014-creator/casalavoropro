@@ -1,4 +1,4 @@
-import { resolveAnnuncioCategory } from "@/lib/serviceCategories";
+import { resolveAnnuncioCategory, resolveProductCategoryNode } from "@/lib/serviceCategories";
 
 export function parseCatalogCsvRows(text) {
     const cleaned = String(text || "").replace(/^\uFEFF/, "").trim();
@@ -103,9 +103,11 @@ export function normalizeCatalogCondizione(raw, fallback = "nuovo") {
 
 export function parseCsvBulkCatalog(text, defaults = {}) {
     const rawRows = parseCatalogCsvRows(text);
-    const defaultCat = resolveAnnuncioCategory(defaults.categoria) || "Colori e Vernici";
+    const defaultCat = resolveAnnuncioCategory(defaults.categoria) || "Bagno";
     const defaultSub = String(defaults.sottocategoria || "").trim() || "";
+    const defaultSlug = String(defaults.categoria_slug || "").trim().toLowerCase() || "";
     const defaultCond = normalizeCatalogCondizione(defaults.condizione, "nuovo");
+    const tree = defaults.albero_categorie_prodotti || null;
 
     const validProducts = [];
     const errors = [];
@@ -134,11 +136,21 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
         }
 
         const rawCategoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim();
-        const categoria = rawCategoria ? resolveAnnuncioCategory(rawCategoria) : defaultCat;
-        const sottocategoria =
-            String(
-                entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? entries.reparto_dettaglio ?? ""
-            ).trim() || defaultSub;
+        const rawSub = String(
+            entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? entries.reparto_dettaglio ?? ""
+        ).trim();
+        const rawSlug = String(entries.categoria_slug ?? entries.slug ?? "").trim().toLowerCase();
+
+        const useDefaultSub = !rawSub && (!rawCategoria || resolveAnnuncioCategory(rawCategoria) === defaultCat);
+        const effCatInput = rawCategoria || defaultCat;
+        const effSubInput = rawSub || (useDefaultSub ? defaultSub : "");
+        const effSlugInput = rawSlug || (!rawCategoria && !rawSub ? defaultSlug : "");
+
+        const node = resolveProductCategoryNode(tree, effCatInput, effSubInput, effSlugInput);
+        const categoria = node ? node.root_nome : (resolveAnnuncioCategory(effCatInput) || defaultCat);
+        const sottocategoria = node ? (node.sub_path || effSubInput) : effSubInput;
+        const categoria_slug = node ? node.slug : (effSlugInput || null);
+
         const condizione = normalizeCatalogCondizione(
             entries.condizione ?? entries.stato_prodotto ?? entries.stato ?? entries.modalita,
             defaultCond
@@ -155,6 +167,7 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
             titolo,
             categoria,
             sottocategoria: sottocategoria || null,
+            categoria_slug: categoria_slug || null,
             condizione,
             descrizione,
             prezzo,
@@ -173,7 +186,7 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
 export function buildBulkCsvTemplate() {
     return [
         "titolo;categoria;sottocategoria;condizione;prezzo;descrizione;disponibilita;immagine_url",
-        "Idropittura lavabile bianca 14L;Colori e Vernici;Idropitture;nuovo;59.90;Idropittura traspirante per interni alta copertura;true;",
-        "Smalto ferromicaceo grigio 2.5L;Colori e Vernici;Smalti e Lacche;nuovo;34.50;Smalto protettivo antiruggine per ferro e carpenteria;true;",
+        "Mobile lavabo sospeso 90cm rovere;Bagno;Arredo bagno > Mobili lavabo;nuovo;490.00;Mobile bagno sospeso con lavabo in ceramica incluso;true;",
+        "Maniglione ribaltabile inox per disabili;Contract;Arredo strutture pubbliche > Bagni disabili > Maniglioni bagno per disabili;nuovo;145.00;Maniglione di sicurezza ribaltabile in acciaio inox AISI 304;true;",
     ].join("\n");
 }

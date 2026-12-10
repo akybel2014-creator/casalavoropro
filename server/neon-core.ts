@@ -340,7 +340,243 @@ export const TIPI_CONTRATTO_CORE = [
   "Tirocinio",
 ] as const;
 
+export interface ProductCategorySeedNode {
+  slug: string;
+  nome: string;
+  sort_order: number;
+  depth: number;
+  path: string;
+  sub_path: string;
+  root_nome: string;
+  parent_slug: string | null;
+  children?: ProductCategorySeedNode[];
+}
+
+interface RawProductTreeDef {
+  nome: string;
+  slugSegment?: string;
+  children?: RawProductTreeDef[];
+}
+
+const RAW_PRODUCT_CATEGORY_TREE: readonly RawProductTreeDef[] = [
+  {
+    nome: "Bagno",
+    children: [
+      {
+        nome: "Vasche e docce",
+        children: [{ nome: "Box doccia" }],
+      },
+      {
+        nome: "Arredo bagno",
+        children: [
+          { nome: "Mobili lavabo" },
+          { nome: "Specchi bagno" },
+          { nome: "Mensole bagno" },
+          { nome: "Sgabelli per bagno" },
+        ],
+      },
+      {
+        nome: "Accessori per bagno",
+        children: [
+          { nome: "Porta asciugamani" },
+          { nome: "Portasapone" },
+          { nome: "Dispenser sapone" },
+          { nome: "Portaspazzolino" },
+          { nome: "Porta accappatoio" },
+          { nome: "Portarotolo" },
+          { nome: "Scopini" },
+          { nome: "Pattumiere per bagno" },
+        ],
+      },
+      {
+        nome: "Bagni per disabili",
+        children: [
+          { nome: "Maniglioni bagno per disabili" },
+          { nome: "Sedili doccia" },
+        ],
+      },
+    ],
+  },
+  {
+    nome: "Contract",
+    children: [
+      {
+        nome: "Arredo strutture pubbliche",
+        children: [
+          { nome: "Arredi per bagni pubblici" },
+          {
+            nome: "Bagni disabili",
+            children: [
+              { nome: "Maniglioni bagno per disabili" },
+              { nome: "Sedili doccia" },
+            ],
+          },
+        ],
+      },
+      {
+        nome: "Arredo hotel",
+        children: [{ nome: "Accessori bagno hotel" }],
+      },
+    ],
+  },
+  {
+    nome: "Decor",
+    children: [
+      {
+        nome: "Decorazioni per la casa",
+        children: [{ nome: "Posacenere" }],
+      },
+      {
+        nome: "Contenitori ed organizzazione dello spazio",
+        children: [{ nome: "Fermaporta" }],
+      },
+    ],
+  },
+];
+
+function slugifyProductSegment(label: string): string {
+  return String(label || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function buildProductTreeSeed(
+  defs: readonly RawProductTreeDef[],
+  parentSlug: string | null = null,
+  parentPath = "",
+  rootNome = "",
+  depth = 1
+): ProductCategorySeedNode[] {
+  return defs.map((def, idx) => {
+    const seg = def.slugSegment || slugifyProductSegment(def.nome);
+    const slug = parentSlug ? `${parentSlug}/${seg}` : seg;
+    const path = parentPath ? `${parentPath} > ${def.nome}` : def.nome;
+    const currentRoot = rootNome || def.nome;
+    const sub_path = depth <= 1 ? "" : path.slice(currentRoot.length + 3);
+    const children = Array.isArray(def.children) && def.children.length > 0
+      ? buildProductTreeSeed(def.children, slug, path, currentRoot, depth + 1)
+      : [];
+    return {
+      slug,
+      nome: def.nome,
+      sort_order: idx + 1,
+      depth,
+      path,
+      sub_path,
+      root_nome: currentRoot,
+      parent_slug: parentSlug,
+      children,
+    };
+  });
+}
+
+export const PRODUCT_CATEGORY_TREE_CORE: readonly ProductCategorySeedNode[] =
+  buildProductTreeSeed(RAW_PRODUCT_CATEGORY_TREE);
+
+export function flattenProductCategoryTreeCore(
+  nodes: readonly ProductCategorySeedNode[] = PRODUCT_CATEGORY_TREE_CORE
+): ProductCategorySeedNode[] {
+  const out: ProductCategorySeedNode[] = [];
+  const visit = (list: readonly ProductCategorySeedNode[]) => {
+    for (const node of list) {
+      out.push(node);
+      if (node.children && node.children.length > 0) {
+        visit(node.children);
+      }
+    }
+  };
+  visit(nodes);
+  return out;
+}
+
+export const PRODUCT_CATEGORY_FLAT_CORE: readonly ProductCategorySeedNode[] =
+  flattenProductCategoryTreeCore(PRODUCT_CATEGORY_TREE_CORE);
+
+export function buildProductTreeFromRowsCore(rows: any[]): ProductCategorySeedNode[] {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return PRODUCT_CATEGORY_TREE_CORE.map((n) => ({ ...n, children: n.children ? [...n.children] : [] }));
+  }
+  const sorted = [...rows].sort((a, b) => {
+    const da = Number(a.depth || 1);
+    const db = Number(b.depth || 1);
+    if (da !== db) return da - db;
+    const sa = Number(a.sort_order || 0);
+    const sb = Number(b.sort_order || 0);
+    if (sa !== sb) return sa - sb;
+    return Number(a.id || 0) - Number(b.id || 0);
+  });
+
+  const byId = new Map<string, any>();
+  const childrenByParent = new Map<string, any[]>();
+  const roots: any[] = [];
+
+  for (const r of sorted) {
+    const idStr = String(r.id);
+    const item = {
+      id: Number(r.id),
+      parent_id: r.parent_id !== null && r.parent_id !== undefined ? Number(r.parent_id) : null,
+      slug: String(r.slug || ""),
+      nome: String(r.nome || ""),
+      sort_order: Number(r.sort_order || 0),
+      depth: Number(r.depth || 1),
+      path: String(r.path || r.nome || ""),
+      sub_path: "",
+      root_nome: "",
+      parent_slug: null as string | null,
+      children: [] as any[],
+    };
+    byId.set(idStr, item);
+  }
+
+  for (const r of sorted) {
+    const item = byId.get(String(r.id));
+    if (!item) continue;
+    if (item.parent_id !== null && byId.has(String(item.parent_id))) {
+      const parent = byId.get(String(item.parent_id));
+      item.parent_slug = parent.slug;
+      const list = childrenByParent.get(String(item.parent_id)) || [];
+      list.push(item);
+      childrenByParent.set(String(item.parent_id), list);
+    } else {
+      roots.push(item);
+    }
+  }
+
+  const finalize = (node: any, rootName: string) => {
+    const currentRoot = rootName || node.nome;
+    node.root_nome = currentRoot;
+    node.sub_path =
+      node.depth <= 1
+        ? ""
+        : node.path.startsWith(`${currentRoot} > `)
+          ? node.path.slice(currentRoot.length + 3)
+          : node.path;
+    const kids = (childrenByParent.get(String(node.id)) || []).sort((a, b) =>
+      a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id
+    );
+    node.children = kids;
+    kids.forEach((k: any) => finalize(k, currentRoot));
+  };
+
+  roots.sort((a, b) => (a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id));
+  roots.forEach((r) => finalize(r, ""));
+  return roots.length > 0 ? roots : (PRODUCT_CATEGORY_TREE_CORE as ProductCategorySeedNode[]);
+}
+
+const PRODUCT_FLAT_SUBS_BY_ROOT: Record<string, string[]> = Object.fromEntries(
+  PRODUCT_CATEGORY_TREE_CORE.map((root) => {
+    const subs = flattenProductCategoryTreeCore(root.children || [])
+      .map((n) => n.sub_path)
+      .filter(Boolean);
+    return [root.nome, subs];
+  })
+);
+
 export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
+  ...PRODUCT_FLAT_SUBS_BY_ROOT,
   "Edilizia e Cantiere": [
     "Utensili manuali",
     "Elettroutensili",
@@ -441,10 +677,69 @@ function normAnnuncioKeyCore(val: unknown): string {
     .trim();
 }
 
+export function resolveProductCategoryNodeCore(
+  rawCategoria: unknown,
+  rawSottocategoria?: unknown,
+  rawSlug?: unknown
+): ProductCategorySeedNode | null {
+  const cleanSlug = String(rawSlug || "").trim().toLowerCase();
+  if (cleanSlug) {
+    const bySlug = PRODUCT_CATEGORY_FLAT_CORE.find((n) => n.slug === cleanSlug);
+    if (bySlug) return bySlug;
+  }
+
+  const cleanCat = String(rawCategoria || "").trim();
+  const cleanSub = String(rawSottocategoria || "").trim();
+  const normCat = normAnnuncioKeyCore(cleanCat);
+  const normSub = normAnnuncioKeyCore(cleanSub);
+
+  if (normSub) {
+    const pool = normCat
+      ? PRODUCT_CATEGORY_FLAT_CORE.filter((n) => normAnnuncioKeyCore(n.root_nome) === normCat)
+      : PRODUCT_CATEGORY_FLAT_CORE;
+
+    const exactPath = pool.find(
+      (n) =>
+        normAnnuncioKeyCore(n.sub_path) === normSub ||
+        normAnnuncioKeyCore(n.path) === normSub
+    );
+    if (exactPath) return exactPath;
+
+    const byLeafName = pool.find((n) => n.depth >= 2 && normAnnuncioKeyCore(n.nome) === normSub);
+    if (byLeafName) return byLeafName;
+
+    if (!normCat) {
+      const globalExact = PRODUCT_CATEGORY_FLAT_CORE.find(
+        (n) =>
+          normAnnuncioKeyCore(n.sub_path) === normSub ||
+          normAnnuncioKeyCore(n.path) === normSub ||
+          (n.depth >= 2 && normAnnuncioKeyCore(n.nome) === normSub)
+      );
+      if (globalExact) return globalExact;
+    }
+  }
+
+  if (normCat) {
+    const byRootOrPath = PRODUCT_CATEGORY_FLAT_CORE.find(
+      (n) =>
+        normAnnuncioKeyCore(n.path) === normCat ||
+        (n.depth === 1 && normAnnuncioKeyCore(n.nome) === normCat)
+    );
+    if (byRootOrPath) return byRootOrPath;
+
+    const byNodeName = PRODUCT_CATEGORY_FLAT_CORE.find((n) => normAnnuncioKeyCore(n.nome) === normCat);
+    if (byNodeName) return byNodeName;
+  }
+
+  return null;
+}
+
 export function resolveAnnuncioCategoryCore(raw: unknown): string {
   const clean = String(raw || "").trim();
   if (!clean) return "";
   const norm = normAnnuncioKeyCore(clean);
+  const prodNode = resolveProductCategoryNodeCore(clean);
+  if (prodNode) return prodNode.root_nome;
   const direct = Object.keys(CATEGORIE_ANNUNCI_CORE).find((k) => normAnnuncioKeyCore(k) === norm);
   if (direct) return direct;
   const legacy = LEGACY_CATEGORIE_ANNUNCI_KEYS.find((k) => normAnnuncioKeyCore(k) === norm);
@@ -461,12 +756,47 @@ export function isValidAnnuncioCategory(cat: unknown): boolean {
   const clean = String(cat || "").trim();
   if (!clean) return false;
   const norm = normAnnuncioKeyCore(clean);
+  if (resolveProductCategoryNodeCore(clean)) return true;
   if (Object.keys(CATEGORIE_ANNUNCI_CORE).some((k) => normAnnuncioKeyCore(k) === norm)) return true;
   if (LEGACY_CATEGORIE_ANNUNCI_KEYS.some((k) => normAnnuncioKeyCore(k) === norm)) return true;
   if (SERVICE_CATEGORIES_CORE.some((k) => normAnnuncioKeyCore(k) === norm)) return true;
   return Object.values(CATEGORIE_ANNUNCI_CORE).some((subs) =>
     subs.some((s) => normAnnuncioKeyCore(s) === norm)
   );
+}
+
+export function buildOrderedAnnunciMetaCore(treeRows?: any[] | null) {
+  const tree = buildProductTreeFromRowsCore(Array.isArray(treeRows) ? treeRows : []);
+  const dynamicRootsMap: Record<string, string[]> = {};
+  const dynamicRootNames: string[] = [];
+
+  for (const root of tree) {
+    const subs = flattenProductCategoryTreeCore(root.children || [])
+      .map((n) => n.sub_path)
+      .filter(Boolean);
+    dynamicRootsMap[root.nome] = subs;
+    dynamicRootNames.push(root.nome);
+  }
+
+  const mergedSubs: Record<string, string[]> = { ...dynamicRootsMap };
+  const mergedCats: string[] = [...dynamicRootNames];
+  for (const [cat, subs] of Object.entries(CATEGORIE_ANNUNCI_CORE)) {
+    if (!mergedCats.includes(cat)) {
+      mergedCats.push(cat);
+      mergedSubs[cat] = subs;
+    } else if ((!mergedSubs[cat] || mergedSubs[cat].length === 0) && subs.length > 0) {
+      mergedSubs[cat] = subs;
+    }
+  }
+
+  return {
+    categorie: mergedCats,
+    sottocategorie: mergedSubs,
+    albero_categorie_prodotti: tree,
+    unita: [...UNITA_ANNUNCI_CORE],
+    stati_usato: [...STATI_USATO_CORE],
+    condizioni: ["nuovo", "usato"],
+  };
 }
 
 export function normalizeProductCondizione(raw: unknown, fallback: "nuovo" | "usato" = "nuovo"): "nuovo" | "usato" {
@@ -522,6 +852,20 @@ const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
   return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
 VALUES ${rows.join(", ")}
 ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+})();
+
+const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
+  const esc = (v: string) => v.replace(/'/g, "''");
+  const statements = PRODUCT_CATEGORY_FLAT_CORE.map((node) => {
+    const parentExpr = node.parent_slug
+      ? `(SELECT id FROM categorie_prodotti WHERE slug = '${esc(node.parent_slug)}' LIMIT 1)`
+      : `NULL`;
+    return `INSERT INTO categorie_prodotti (parent_id, slug, nome, sort_order, depth, path, attiva)
+SELECT ${parentExpr}, '${esc(node.slug)}', '${esc(node.nome)}', ${node.sort_order}, ${node.depth}, '${esc(node.path)}', TRUE
+WHERE ${node.parent_slug ? `${parentExpr} IS NOT NULL` : "TRUE"}
+ON CONFLICT (slug) DO NOTHING`;
+  });
+  return statements.join(";\n");
 })();
 
 const LEGACY_CLEANUP_BLOCK_BODY = `DECLARE r RECORD;
@@ -730,6 +1074,9 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS recensioni INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS categoria_id INTEGER,
+    ADD COLUMN IF NOT EXISTS categoria_slug TEXT,
+    ADD COLUMN IF NOT EXISTS categoria_path TEXT,
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_tipo_created ON mercatino (tipo, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_mercatino_disponibile ON mercatino (disponibile, attivo, venduto)`,
@@ -880,12 +1227,28 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS reset_token_scadenza TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_artigiani_reset_token ON artigiani (reset_token) WHERE reset_token IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS categorie_prodotti (
+    id SERIAL PRIMARY KEY,
+    parent_id INTEGER REFERENCES categorie_prodotti(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL UNIQUE,
+    nome TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    depth INTEGER NOT NULL DEFAULT 1,
+    path TEXT NOT NULL DEFAULT '',
+    attiva BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_categorie_prodotti_parent_sort ON categorie_prodotti (parent_id, sort_order, id)`,
   `CREATE TABLE IF NOT EXISTS prodotti_marketplace (
     id SERIAL PRIMARY KEY,
     artigiano_id INTEGER REFERENCES artigiani(id) ON DELETE CASCADE,
+    azienda_id TEXT,
     titolo TEXT NOT NULL,
-    categoria TEXT DEFAULT 'Colori e Vernici',
+    categoria TEXT DEFAULT 'Bagno',
     sottocategoria TEXT,
+    categoria_id INTEGER REFERENCES categorie_prodotti(id) ON DELETE SET NULL,
+    categoria_slug TEXT,
+    categoria_path TEXT,
     condizione TEXT NOT NULL DEFAULT 'nuovo',
     stato_prodotto TEXT NOT NULL DEFAULT 'nuovo',
     descrizione TEXT,
@@ -896,9 +1259,13 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   )`,
   `ALTER TABLE prodotti_marketplace
     ADD COLUMN IF NOT EXISTS artigiano_id INTEGER,
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT,
     ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici',
     ADD COLUMN IF NOT EXISTS sottocategoria TEXT,
+    ADD COLUMN IF NOT EXISTS categoria_id INTEGER,
+    ADD COLUMN IF NOT EXISTS categoria_slug TEXT,
+    ADD COLUMN IF NOT EXISTS categoria_path TEXT,
     ADD COLUMN IF NOT EXISTS condizione TEXT DEFAULT 'nuovo',
     ADD COLUMN IF NOT EXISTS stato_prodotto TEXT DEFAULT 'nuovo',
     ADD COLUMN IF NOT EXISTS descrizione TEXT,
@@ -907,7 +1274,9 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS immagine_url TEXT,
     ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_artigiano ON prodotti_marketplace (artigiano_id, creato_il DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_azienda ON prodotti_marketplace (azienda_id, creato_il DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_cat_sub ON prodotti_marketplace (categoria, sottocategoria, condizione)`,
+  `CREATE INDEX IF NOT EXISTS idx_prodotti_marketplace_cat_slug ON prodotti_marketplace (categoria_slug, condizione)`,
   `CREATE TABLE IF NOT EXISTS richieste (
     id TEXT PRIMARY KEY,
     client_id TEXT NOT NULL,
@@ -1123,6 +1492,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   ...NEON_FEATURE_DDL_STATEMENTS,
   `DO $$ BEGIN ${CATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ BEGIN ${SOTTOCATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
+  `DO $$ BEGIN ${CATEGORIE_PRODOTTI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ ${LEGACY_CLEANUP_BLOCK_BODY} $$`,
 ];
 
@@ -1144,6 +1514,7 @@ export const NEON_EDGE_DDL_BLOCKS: readonly string[] = [
   wrapStatementsInSafeEdgeBlock("clpro_edge_feat", NEON_FEATURE_DDL_STATEMENTS, [
     `  BEGIN\n    ${CATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  BEGIN\n    ${SOTTOCATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
+    `  BEGIN\n    ${CATEGORIE_PRODOTTI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  ${LEGACY_CLEANUP_BLOCK_BODY}`,
   ]),
 ];
@@ -1512,13 +1883,17 @@ export function filterAndSortAziendeCore(
 
 export function mapMercatinoRow(r: any, dropOwner = true) {
   if (!r) return null;
+  const matchedNode = resolveProductCategoryNodeCore(r.categoria, r.sottocategoria, r.categoria_slug);
   const out: any = {
     id: String(r.id),
     tipo: String(r.tipo || "noleggio"),
     titolo: String(r.titolo || ""),
     descrizione: r.descrizione || "",
-    categoria: String(r.categoria || "Altro"),
-    sottocategoria: r.sottocategoria || null,
+    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Altro"),
+    sottocategoria: r.sottocategoria || (matchedNode?.sub_path || null),
+    categoria_id: r.categoria_id !== null && r.categoria_id !== undefined ? Number(r.categoria_id) : null,
+    categoria_slug: r.categoria_slug ? String(r.categoria_slug).trim() : matchedNode?.slug || null,
+    categoria_path: r.categoria_path ? String(r.categoria_path).trim() : matchedNode?.path || null,
     comune: r.comune || r.zona || "",
     zona: r.zona || r.comune || "",
     prezzo: Number(r.prezzo) || 0,
@@ -1560,6 +1935,8 @@ export type NormalizedMarketplaceProduct = {
   titolo: string;
   categoria: string;
   sottocategoria: string | null;
+  categoria_slug: string | null;
+  categoria_path: string | null;
   condizione: "nuovo" | "usato";
   stato_prodotto: "nuovo" | "usato";
   descrizione: string | null;
@@ -1573,6 +1950,7 @@ export function normalizeMarketplaceProductInput(
   defaults: {
     categoria?: string;
     sottocategoria?: string | null;
+    categoria_slug?: string | null;
     condizione?: "nuovo" | "usato";
   } = {}
 ): NormalizedMarketplaceProduct | null {
@@ -1583,11 +1961,17 @@ export function normalizeMarketplaceProductInput(
   if (!titolo) return null;
 
   const fallbackCat = String(defaults.categoria || "").trim() || "Colori e Vernici";
-  const categoria =
-    String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || fallbackCat;
+  const rawCat = String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || fallbackCat;
   const fallbackSub = String(defaults.sottocategoria || "").trim() || null;
-  const sottocategoria =
+  const rawSub =
     String(raw.sottocategoria ?? raw.subcategory ?? raw.sotto_categoria ?? "").trim() || fallbackSub;
+  const rawSlug = String(raw.categoria_slug ?? defaults.categoria_slug ?? "").trim() || null;
+
+  const matchedNode = resolveProductCategoryNodeCore(rawCat, rawSub, rawSlug);
+  const categoria = matchedNode ? matchedNode.root_nome : rawCat;
+  const sottocategoria = matchedNode ? (matchedNode.sub_path || rawSub) : rawSub;
+  const categoria_slug = matchedNode ? matchedNode.slug : rawSlug;
+  const categoria_path = matchedNode ? matchedNode.path : null;
 
   const fallbackCond = defaults.condizione === "usato" ? "usato" : "nuovo";
   const condizione = normalizeProductCondizione(
@@ -1643,6 +2027,8 @@ export function normalizeMarketplaceProductInput(
     titolo,
     categoria,
     sottocategoria,
+    categoria_slug,
+    categoria_path,
     condizione,
     stato_prodotto: condizione,
     descrizione,
@@ -1658,14 +2044,20 @@ export function mapProdottoMarketplaceRow(r: any) {
   const id = rawId.startsWith("pm-") ? rawId : `pm-${rawId}`;
   const img = r.immagine_url ? String(r.immagine_url).trim() : null;
   const condizione = normalizeProductCondizione(r.condizione ?? r.stato_prodotto ?? r.stato, "nuovo");
+  const matchedNode = resolveProductCategoryNodeCore(r.categoria, r.sottocategoria, r.categoria_slug);
   return {
     id,
     source_table: "prodotti_marketplace",
     tipo: condizione === "usato" ? "usato" : "nuovo",
     titolo: String(r.titolo || ""),
     descrizione: r.descrizione || "",
-    categoria: String(r.categoria || "Colori e Vernici"),
-    sottocategoria: r.sottocategoria ? String(r.sottocategoria).trim() : null,
+    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Colori e Vernici"),
+    sottocategoria: r.sottocategoria
+      ? String(r.sottocategoria).trim()
+      : matchedNode?.sub_path || null,
+    categoria_id: r.categoria_id !== null && r.categoria_id !== undefined ? Number(r.categoria_id) : null,
+    categoria_slug: r.categoria_slug ? String(r.categoria_slug).trim() : matchedNode?.slug || null,
+    categoria_path: r.categoria_path ? String(r.categoria_path).trim() : matchedNode?.path || null,
     comune: r.comune || r.citta || r.zona || "",
     zona: r.zona || r.citta || r.comune || "",
     prezzo: r.prezzo !== null && r.prezzo !== undefined ? Number(r.prezzo) : null,
@@ -1951,12 +2343,27 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "is_active",
     "created_at",
   ],
+  categorie_prodotti: [
+    "id",
+    "parent_id",
+    "slug",
+    "nome",
+    "sort_order",
+    "depth",
+    "path",
+    "attiva",
+    "created_at",
+  ],
   prodotti_marketplace: [
     "id",
     "artigiano_id",
+    "azienda_id",
     "titolo",
     "categoria",
     "sottocategoria",
+    "categoria_id",
+    "categoria_slug",
+    "categoria_path",
     "condizione",
     "stato_prodotto",
     "descrizione",

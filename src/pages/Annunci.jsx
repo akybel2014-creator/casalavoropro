@@ -18,7 +18,10 @@ import {
     ANNUNCI_CATEGORIES,
     DEFAULT_ANNUNCI_META,
     getAnnunciSubcategoriesFor,
+    getCascadeLevelsForCategory,
+    matchAnnuncioCategoryAndBranch,
     mergeAnnunciMeta,
+    resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 import { useAuth } from "@/context/AuthContext";
 import { Input } from "@/components/ui/input";
@@ -88,6 +91,7 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [comune, setComune] = useState(params.get("comune") || params.get("zona") || "");
     const [categoria, setCategoria] = useState(params.get("categoria") || "Tutti");
     const [sottocategoria, setSottocategoria] = useState(params.get("sottocategoria") || "Tutti");
+    const [categoriaSlug, setCategoriaSlug] = useState(params.get("categoria_slug") || "");
     const [condizione, setCondizione] = useState(params.get("condizione") || "tutti");
     const [min, setMin] = useState(params.get("min") || "");
     const [max, setMax] = useState(params.get("max") || "");
@@ -182,6 +186,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             if (debouncedFilters.comune.trim()) query.set("zona", debouncedFilters.comune.trim());
             if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
             if (sottocategoria && sottocategoria !== "Tutti") query.set("sottocategoria", sottocategoria);
+            if (categoriaSlug) query.set("categoria_slug", categoriaSlug);
             if (debouncedFilters.min) query.set("prezzo_min", debouncedFilters.min);
             if (debouncedFilters.max) query.set("prezzo_max", debouncedFilters.max);
 
@@ -207,7 +212,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             setLoading(false);
             setLoadingMore(false);
         }
-    }, [tipo, condizione, categoria, sottocategoria, debouncedFilters]);
+    }, [tipo, condizione, categoria, sottocategoria, categoriaSlug, debouncedFilters]);
 
     useEffect(() => {
         setPage(0);
@@ -224,6 +229,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         setComune(nextComune);
         setCategoria(params.get("categoria") || "Tutti");
         setSottocategoria(params.get("sottocategoria") || "Tutti");
+        setCategoriaSlug(params.get("categoria_slug") || "");
         setCondizione(params.get("condizione") || "tutti");
         setMin(nextMin);
         setMax(nextMax);
@@ -231,7 +237,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         setPage(0);
     }, [params]);
 
-    // Categorie dinamiche
+    // Categorie dinamiche in ordine esatto dal backend / albero prodotti
     const availableCategories = useMemo(() => {
         const set = new Set();
         const listaSicura = Array.isArray(items) ? items : [];
@@ -242,16 +248,36 @@ export default function Annunci({ tipo = "noleggio" }) {
             }
         });
 
-        const list = [...PRESET_CATEGORIES];
+        const baseOrdered =
+            Array.isArray(metaInfo?.categorie) && metaInfo.categorie.length > 0
+                ? metaInfo.categorie
+                : ANNUNCI_CATEGORIES;
+        const list = ["Tutti", ...baseOrdered];
         set.forEach((cat) => {
             if (!list.some((p) => p.toLowerCase() === cat.toLowerCase())) {
                 list.push(cat);
             }
         });
         return list;
-    }, [items]);
+    }, [metaInfo, items]);
+
+    const cascadeState = useMemo(
+        () =>
+            categoria && categoria !== "Tutti"
+                ? getCascadeLevelsForCategory(
+                      metaInfo,
+                      categoria,
+                      sottocategoria === "Tutti" ? "" : sottocategoria,
+                      categoriaSlug
+                  )
+                : { isTreeRoot: false, rootNode: null, selectedNodes: [], levels: [], resolvedNode: null },
+        [metaInfo, categoria, sottocategoria, categoriaSlug]
+    );
 
     const availableSubcategories = useMemo(() => {
+        if (cascadeState.isTreeRoot) {
+            return ["Tutti"];
+        }
         const set = new Set();
         if (categoria && categoria !== "Tutti") {
             getAnnunciSubcategoriesFor(categoria, metaInfo?.sottocategorie).forEach((s) => {
@@ -268,7 +294,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             }
         });
         return ["Tutti", ...Array.from(set)];
-    }, [metaInfo, items, categoria]);
+    }, [cascadeState.isTreeRoot, metaInfo, items, categoria]);
 
     // Filtraggio dinamico degli elementi
     const filteredItems = useMemo(() => {
@@ -295,17 +321,9 @@ export default function Annunci({ tipo = "noleggio" }) {
                 }
             }
 
-            // Filtro categoria dinamico
-            if (categoria && categoria !== "Tutti") {
-                const itemCat = String(item.categoria || "").toLowerCase();
-                const targetCat = categoria.toLowerCase();
-                if (!itemCat.includes(targetCat) && !targetCat.includes(itemCat)) {
-                    return false;
-                }
-            }
-
-            if (sottocategoria && sottocategoria !== "Tutti") {
-                if (String(item.sottocategoria || "").toLowerCase() !== sottocategoria.toLowerCase()) {
+            // Filtro categoria / ramo gerarchico / sottocategoria
+            if ((categoria && categoria !== "Tutti") || (sottocategoria && sottocategoria !== "Tutti") || categoriaSlug) {
+                if (!matchAnnuncioCategoryAndBranch(item, categoria, sottocategoria, categoriaSlug, metaInfo)) {
                     return false;
                 }
             }
@@ -351,7 +369,7 @@ export default function Annunci({ tipo = "noleggio" }) {
 
             return true;
         });
-    }, [items, tipo, condizione, categoria, sottocategoria, comune, q, min, max]);
+    }, [items, tipo, condizione, categoria, sottocategoria, categoriaSlug, metaInfo, comune, q, min, max]);
 
     const applyFilters = (e) => {
         e?.preventDefault();
@@ -362,6 +380,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         if (comune) query.set("comune", comune);
         if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
         if (sottocategoria && sottocategoria !== "Tutti") query.set("sottocategoria", sottocategoria);
+        if (categoriaSlug) query.set("categoria_slug", categoriaSlug);
         if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) query.set("condizione", condizione);
         if (min) query.set("min", min);
         if (max) query.set("max", max);
@@ -371,13 +390,19 @@ export default function Annunci({ tipo = "noleggio" }) {
     const handleSelectCategory = (cat) => {
         setCategoria(cat);
         setSottocategoria("Tutti");
+        const rootNode = cat && cat !== "Tutti" ? resolveProductCategoryNode(metaInfo, cat) : null;
+        const nextSlug = rootNode && rootNode.depth === 1 ? rootNode.slug : "";
+        setCategoriaSlug(nextSlug);
         setPage(0);
         const query = new URLSearchParams(params);
         query.delete("sottocategoria");
         if (cat === "Tutti" || !cat) {
             query.delete("categoria");
+            query.delete("categoria_slug");
         } else {
             query.set("categoria", cat);
+            if (nextSlug) query.set("categoria_slug", nextSlug);
+            else query.delete("categoria_slug");
         }
         setParams(query);
     };
@@ -388,9 +413,49 @@ export default function Annunci({ tipo = "noleggio" }) {
         const query = new URLSearchParams(params);
         if (sub === "Tutti" || !sub) {
             query.delete("sottocategoria");
+            const rootNode = categoria && categoria !== "Tutti" ? resolveProductCategoryNode(metaInfo, categoria) : null;
+            const rootSlug = rootNode && rootNode.depth === 1 ? rootNode.slug : "";
+            setCategoriaSlug(rootSlug);
+            if (rootSlug) query.set("categoria_slug", rootSlug);
+            else query.delete("categoria_slug");
         } else {
             query.set("sottocategoria", sub);
+            const node = resolveProductCategoryNode(metaInfo, categoria, sub);
+            if (node?.slug) {
+                setCategoriaSlug(node.slug);
+                query.set("categoria_slug", node.slug);
+            } else {
+                setCategoriaSlug("");
+                query.delete("categoria_slug");
+            }
         }
+        setParams(query);
+    };
+
+    const handleSelectCascadeLevel = (levelIdx, slugOrAll) => {
+        const query = new URLSearchParams(params);
+        setPage(0);
+        if (slugOrAll === "__all__") {
+            const parentNode = levelIdx > 0 ? cascadeState.selectedNodes[levelIdx - 1] : cascadeState.rootNode;
+            const nextSub = parentNode?.sub_path || "Tutti";
+            const nextSlug = parentNode?.slug || "";
+            setSottocategoria(nextSub);
+            setCategoriaSlug(nextSlug);
+            if (nextSub && nextSub !== "Tutti") query.set("sottocategoria", nextSub);
+            else query.delete("sottocategoria");
+            if (nextSlug) query.set("categoria_slug", nextSlug);
+            else query.delete("categoria_slug");
+            setParams(query);
+            return;
+        }
+        const level = cascadeState.levels[levelIdx];
+        const chosen = level?.options?.find((opt) => opt.slug === slugOrAll);
+        if (!chosen) return;
+        const nextSub = chosen.sub_path || chosen.nome;
+        setSottocategoria(nextSub);
+        setCategoriaSlug(chosen.slug);
+        query.set("sottocategoria", nextSub);
+        query.set("categoria_slug", chosen.slug);
         setParams(query);
     };
 
@@ -411,6 +476,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         setComune("");
         setCategoria("Tutti");
         setSottocategoria("Tutti");
+        setCategoriaSlug("");
         setCondizione("tutti");
         setMin("");
         setMax("");
@@ -429,6 +495,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         [...params.keys()].length > 0 ||
         (categoria && categoria !== "Tutti") ||
         (sottocategoria && sottocategoria !== "Tutti") ||
+        Boolean(categoriaSlug) ||
         (tipo !== "noleggio" && condizione !== "tutti");
 
     return (
@@ -553,24 +620,46 @@ export default function Annunci({ tipo = "noleggio" }) {
                         </div>
 
                         <div className="md:col-span-2">
-                            <Select
-                                value={sottocategoria || "Tutti"}
-                                onValueChange={(v) => handleSelectSubcategory(v)}
-                            >
-                                <SelectTrigger
-                                    data-testid="annunci-sottocategoria-select"
-                                    className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
+                            {cascadeState.isTreeRoot && cascadeState.levels[0] ? (
+                                <Select
+                                    value={cascadeState.selectedNodes[0]?.slug || "__all__"}
+                                    onValueChange={(v) => handleSelectCascadeLevel(0, v)}
                                 >
-                                    <SelectValue placeholder="Sottocategoria" />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {availableSubcategories.map((s) => (
-                                        <SelectItem key={s} value={s}>
-                                            {s === "Tutti" ? "Tutte le sottocategorie" : s}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                    <SelectTrigger
+                                        data-testid="annunci-sottocategoria-select"
+                                        className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                    >
+                                        <SelectValue placeholder="Sottocategoria" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectItem value="__all__">Tutte le sottocategorie</SelectItem>
+                                        {cascadeState.levels[0].options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>
+                                                {opt.nome}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <Select
+                                    value={sottocategoria || "Tutti"}
+                                    onValueChange={(v) => handleSelectSubcategory(v)}
+                                >
+                                    <SelectTrigger
+                                        data-testid="annunci-sottocategoria-select"
+                                        className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                    >
+                                        <SelectValue placeholder="Sottocategoria" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {availableSubcategories.map((s) => (
+                                            <SelectItem key={s} value={s}>
+                                                {s === "Tutti" ? "Tutte le sottocategorie" : s}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            )}
                         </div>
 
                         <label className={`${inputWrap} md:col-span-1`}>
@@ -598,6 +687,36 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 className={inputCls}
                             />
                         </label>
+
+                        {cascadeState.isTreeRoot && cascadeState.levels.length > 1 && (
+                            <div className="md:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1" data-testid="annunci-cascade-sublevels">
+                                {cascadeState.levels.slice(1).map((lvl) => (
+                                    <div key={`filter-lvl-${lvl.levelIndex}`}>
+                                        <Select
+                                            value={lvl.selectedNode?.slug || "__all__"}
+                                            onValueChange={(v) => handleSelectCascadeLevel(lvl.levelIndex, v)}
+                                        >
+                                            <SelectTrigger
+                                                data-testid={`annunci-sottocategoria-level-${lvl.depth}`}
+                                                className="w-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                            >
+                                                <SelectValue placeholder={`Sotto-livello (${cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || ""})`} />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                <SelectItem value="__all__">
+                                                    Tutte ({cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || categoria})
+                                                </SelectItem>
+                                                {lvl.options.map((opt) => (
+                                                    <SelectItem key={opt.slug} value={opt.slug}>
+                                                        {opt.nome}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
 
                         <div className="md:col-span-12 flex flex-wrap items-center gap-2 pt-2">
                             <Button

@@ -43,6 +43,7 @@ import {
   adaptArrayForColumn,
   adaptIdForColumn,
   aggregateCategoryCounts,
+  buildOrderedAnnunciMetaCore,
   ensureNeonSchema,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
@@ -77,6 +78,7 @@ import {
   normalizeTextArray,
   parseImportPayload,
   resolveAnnuncioCategoryCore,
+  resolveProductCategoryNodeCore,
   sanitizePgError,
   type NormalizedMarketplaceProduct,
   withNeonTransaction,
@@ -3372,20 +3374,24 @@ apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
           ? neonQuery(
               `SELECT
                  pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+                 pm.categoria_id, pm.categoria_slug, pm.categoria_path,
                  pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
                  pm.immagine_url, pm.creato_il,
                  a.nome_ditta, a.email AS azienda_email, a.citta,
-                 az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+                 COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+                 COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+                 az.telefono AS azienda_telefono,
                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                  COALESCE(az.rating, 0) AS rating,
                  COALESCE(az.recensioni_count, 0) AS recensioni
                FROM prodotti_marketplace pm
-               JOIN artigiani a ON a.id = pm.artigiano_id
+               LEFT JOIN artigiani a ON a.id = pm.artigiano_id
                LEFT JOIN LATERAL (
                  SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
                  FROM aziende
-                 WHERE LOWER(email) = LOWER(a.email)
-                 ORDER BY created_at DESC
+                 WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                    OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+                 ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
                  LIMIT 1
                ) az ON TRUE
                WHERE pm.id = ANY($1::int[])`,
@@ -3486,14 +3492,74 @@ apiRouter.delete("/preferiti-annunci/:annuncio_id", requireRoles("azienda", "pri
 
 // ---------- ANNUNCI (NOLEGGIO & MARKETPLACE) ----------
 
-apiRouter.get("/annunci/meta", (_req, res) => {
-  res.json({
-    categorie: Object.keys(CATEGORIE_ANNUNCI),
-    sottocategorie: CATEGORIE_ANNUNCI,
-    unita: [...UNITA_ANNUNCI],
-    stati_usato: [...STATI_USATO],
-    condizioni: ["nuovo", "usato"],
-  });
+async function resolveProductCategoryIdExpress(slug: string | null): Promise<number | null> {
+  if (!slug || !isNeonConfigured()) return null;
+  try {
+    const { rows } = await neonQuery(`SELECT id FROM categorie_prodotti WHERE slug = $1 LIMIT 1`, [slug]);
+    return rows[0]?.id !== undefined && rows[0]?.id !== null ? Number(rows[0].id) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveProductCategoryIdMapExpress(slugs: Array<string | null | undefined>): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  const unique = Array.from(new Set(slugs.map((s) => String(s || "").trim()).filter(Boolean)));
+  if (unique.length === 0 || !isNeonConfigured()) return map;
+  try {
+    const { rows } = await neonQuery(
+      `SELECT id, slug FROM categorie_prodotti WHERE slug = ANY($1::text[])`,
+      [unique]
+    );
+    for (const r of rows) {
+      if (r?.slug && r?.id !== undefined && r?.id !== null) {
+        map.set(String(r.slug), Number(r.id));
+      }
+    }
+  } catch {
+    // tabella opzionale se non ancora migrata
+  }
+  return map;
+}
+
+function buildResolvedAnnuncioCategoryFields(rawCategoria: unknown, rawSottocategoria?: unknown, rawSlug?: unknown) {
+  const node = resolveProductCategoryNodeCore(rawCategoria, rawSottocategoria, rawSlug);
+  const cleanCat = String(rawCategoria || "").trim();
+  const cleanSub = String(rawSottocategoria || "").trim();
+  const resolvedCat = node ? node.root_nome : resolveAnnuncioCategoryCore(cleanCat) || cleanCat;
+  const resolvedSub = node ? (node.sub_path || cleanSub || null) : (cleanSub || null);
+  const categoriaSlug = node ? node.slug : (String(rawSlug || "").trim().toLowerCase() || null);
+  const categoriaPath = node
+    ? node.path
+    : resolvedCat
+      ? resolvedSub
+        ? `${resolvedCat} > ${resolvedSub}`
+        : resolvedCat
+      : null;
+  return {
+    categoria: resolvedCat,
+    sottocategoria: resolvedSub,
+    categoria_slug: categoriaSlug,
+    categoria_path: categoriaPath,
+  };
+}
+
+apiRouter.get("/annunci/meta", async (_req, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const { rows } = await neonQuery(
+        `SELECT id, parent_id, slug, nome, sort_order, depth, path
+         FROM categorie_prodotti
+         WHERE attiva = TRUE
+         ORDER BY depth ASC, sort_order ASC, id ASC`
+      );
+      res.json(buildOrderedAnnunciMetaCore(rows));
+      return;
+    } catch {
+      // fallback statico ordinato se categorie_prodotti non ancora creata
+    }
+  }
+  res.json(buildOrderedAnnunciMetaCore([]));
 });
 
 apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
@@ -3511,29 +3577,34 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
         const { rows: pmRows } = await neonQuery(
           `SELECT
              pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
              pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
              pm.immagine_url, pm.creato_il,
              a.nome_ditta, a.email AS azienda_email, a.citta,
-             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+             az.telefono AS azienda_telefono,
+             az.zone AS azienda_zone,
              COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
              COALESCE(az.rating, 0) AS rating,
              COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, owner_id
+             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
-           WHERE LOWER(a.email) = $1
+           WHERE (a.email IS NOT NULL AND LOWER(a.email) = $1)
               OR az.owner_id::text = $2
            ORDER BY pm.creato_il DESC
            LIMIT 300`,
           [userEmail, req.user!.id]
         );
-        pmItems = pmRows.map((r) => mapProdottoMarketplaceRow(r)).filter(Boolean);
+        pmItems = pmRows.map((r) => mapProdottoMarketplaceRow({ ...r, citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : "") })).filter(Boolean);
       }
 
       const combined = [...mercItems, ...pmItems].sort((a, b) =>
@@ -3558,6 +3629,7 @@ apiRouter.get("/annunci", async (req, res) => {
   const condizioneParam = String(req.query.condizione || "").trim().toLowerCase();
   const categoria = String(req.query.categoria || "").trim();
   const sottocategoria = String(req.query.sottocategoria || "").trim();
+  const categoriaSlug = String(req.query.categoria_slug || "").trim().toLowerCase();
   const zona = String(req.query.zona || req.query.comune || "").trim();
   const q = String(req.query.q || "").trim();
   const prezzoMin = req.query.prezzo_min !== undefined && req.query.prezzo_min !== "" ? Number(req.query.prezzo_min) : null;
@@ -3594,9 +3666,59 @@ apiRouter.get("/annunci", async (req, res) => {
       const params: any[] = [];
       let pIdx = 1;
 
-      if (sottocategoria) {
-        outerConditions.push(`COALESCE(sottocategoria, '') ILIKE $${pIdx++}`);
-        params.push(sottocategoria);
+      if (categoriaSlug) {
+        const slugNode = resolveProductCategoryNodeCore("", "", categoriaSlug);
+        if (slugNode && slugNode.sub_path) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE $${pIdx + 2} AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})))`
+          );
+          params.push(
+            categoriaSlug,
+            `${categoriaSlug}/%`,
+            slugNode.root_nome,
+            slugNode.sub_path,
+            `${slugNode.sub_path} > %`
+          );
+          pIdx += 5;
+        } else if (slugNode) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE $${pIdx + 2})`
+          );
+          params.push(categoriaSlug, `${categoriaSlug}/%`, `%${slugNode.root_nome}%`);
+          pIdx += 3;
+        } else {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1})`
+          );
+          params.push(categoriaSlug, `${categoriaSlug}/%`);
+          pIdx += 2;
+        }
+      } else if (sottocategoria && sottocategoria !== "Tutti") {
+        const scopedSubNode =
+          categoria && categoria !== "Tutti"
+            ? resolveProductCategoryNodeCore(categoria, sottocategoria, "")
+            : sottocategoria.includes(">")
+              ? resolveProductCategoryNodeCore("", sottocategoria, "")
+              : null;
+        if (scopedSubNode && scopedSubNode.depth >= 2) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})`
+          );
+          params.push(
+            scopedSubNode.slug,
+            `${scopedSubNode.slug}/%`,
+            scopedSubNode.sub_path,
+            `${scopedSubNode.sub_path} > %`,
+            sottocategoria
+          );
+          pIdx += 5;
+        } else {
+          outerConditions.push(
+            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2})`
+          );
+          params.push(sottocategoria, `${sottocategoria} > %`, `% > ${sottocategoria}`);
+          pIdx += 3;
+        }
       }
       if (effectiveCondizione === "nuovo") {
         outerConditions.push(
@@ -3618,7 +3740,7 @@ apiRouter.get("/annunci", async (req, res) => {
       }
       if (q) {
         outerConditions.push(
-          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
+          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(categoria_path, '') ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -3640,6 +3762,9 @@ apiRouter.get("/annunci", async (req, res) => {
           COALESCE(m.descrizione, '')::text AS descrizione,
           COALESCE(m.categoria, 'Altro')::text AS categoria,
           m.sottocategoria::text AS sottocategoria,
+          m.categoria_id::int AS categoria_id,
+          m.categoria_slug::text AS categoria_slug,
+          m.categoria_path::text AS categoria_path,
           COALESCE(m.comune, '')::text AS comune,
           COALESCE(m.zona, '')::text AS zona,
           COALESCE(m.prezzo, 0)::numeric AS prezzo,
@@ -3685,10 +3810,13 @@ apiRouter.get("/annunci", async (req, res) => {
           END)::text AS tipo,
           pm.titolo::text AS titolo,
           COALESCE(pm.descrizione, '')::text AS descrizione,
-          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Colori e Vernici')::text AS categoria,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Bagno')::text AS categoria,
           NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
-          COALESCE(a.citta, '')::text AS comune,
-          COALESCE(a.citta, '')::text AS zona,
+          pm.categoria_id::int AS categoria_id,
+          pm.categoria_slug::text AS categoria_slug,
+          pm.categoria_path::text AS categoria_path,
+          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS comune,
+          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS zona,
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
@@ -3706,21 +3834,22 @@ apiRouter.get("/annunci", async (req, res) => {
           FALSE AS venduto,
           COALESCE(az.telefono, '')::text AS contatto_telefono,
           COALESCE(az.telefono, '')::text AS azienda_telefono,
-          az.id::text AS azienda_id,
+          COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
           COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
           COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
           FALSE AS venditore_privato,
-          COALESCE(a.email, '')::text AS azienda_email,
+          COALESCE(a.email, az.email, '')::text AS azienda_email,
           COALESCE(az.rating, 0)::numeric AS rating,
           COALESCE(az.recensioni_count, 0)::int AS recensioni,
           COALESCE(pm.creato_il, NOW()) AS created_at
         FROM prodotti_marketplace pm
-        JOIN artigiani a ON a.id = pm.artigiano_id
+        LEFT JOIN artigiani a ON a.id = pm.artigiano_id
         LEFT JOIN LATERAL (
-          SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+          SELECT id, nome, email, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
           FROM aziende
-          WHERE LOWER(email) = LOWER(a.email)
-          ORDER BY created_at DESC
+          WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+             OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
           LIMIT 1
         ) az ON TRUE
         WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
@@ -3770,14 +3899,26 @@ apiRouter.get("/annunci", async (req, res) => {
       if (tipo === "noleggio" && a.tipo !== "noleggio") return false;
       const itemCond = a.condizione || (a.tipo === "nuovo" || a.stato === "Nuovo" ? "nuovo" : a.tipo !== "noleggio" ? "usato" : "");
       if (effectiveCondizione && itemCond !== effectiveCondizione) return false;
+      if (categoriaSlug) {
+        const itemSlug = String(a.categoria_slug || "").toLowerCase();
+        if (itemSlug !== categoriaSlug && !itemSlug.startsWith(`${categoriaSlug}/`)) {
+          return false;
+        }
+      }
       if (categoria && categoria !== "Tutti" && !a.categoria.toLowerCase().includes(categoria.toLowerCase())) return false;
-      if (subLow && (a.sottocategoria || "").toLowerCase() !== subLow) return false;
+      if (subLow && subLow !== "tutti") {
+        const itemSub = String(a.sottocategoria || "").toLowerCase();
+        if (itemSub !== subLow && !itemSub.startsWith(`${subLow} > `) && !itemSub.endsWith(` > ${subLow}`)) {
+          return false;
+        }
+      }
       if (zonaLow && !a.zona.toLowerCase().includes(zonaLow)) return false;
       if (
         qLow &&
         !a.titolo.toLowerCase().includes(qLow) &&
         !a.descrizione.toLowerCase().includes(qLow) &&
         !(a.sottocategoria || "").toLowerCase().includes(qLow) &&
+        !(a.categoria_path || "").toLowerCase().includes(qLow) &&
         !(a.azienda_nome || "").toLowerCase().includes(qLow)
       ) {
         return false;
@@ -3821,8 +3962,8 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     return;
   }
   const tipo = rawTipo as "noleggio" | "usato" | "nuovo" | "marketplace";
-  const resolvedCat = resolveAnnuncioCategoryCore(b.categoria);
-  if (!isValidAnnuncioCategory(resolvedCat || b.categoria)) {
+  const resolvedCatFields = buildResolvedAnnuncioCategoryFields(b.categoria, b.sottocategoria, b.categoria_slug);
+  if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
@@ -3834,15 +3975,18 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
       : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
   const unita = isNoleggio ? b.unita || "giorno" : "fisso";
   const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
-  const sottocategoria = String(b.sottocategoria || "").trim() || null;
+  const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
 
   const doc = {
     id: newId(),
     tipo,
     titolo: String(b.titolo || "").trim(),
     descrizione: String(b.descrizione || "").trim(),
-    categoria: resolvedCat || String(b.categoria).trim(),
-    sottocategoria,
+    categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
+    sottocategoria: resolvedCatFields.sottocategoria,
+    categoria_id: categoriaId,
+    categoria_slug: resolvedCatFields.categoria_slug,
+    categoria_path: resolvedCatFields.categoria_path,
     zona: String(b.zona || "").trim(),
     prezzo: Number(b.prezzo),
     unita,
@@ -3862,15 +4006,17 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     try {
       await neonQuery(
         `INSERT INTO mercatino (
-           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           id, tipo, titolo, descrizione, categoria, sottocategoria,
+           categoria_id, categoria_slug, categoria_path, comune, zona,
            prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            owner_id, foto, created_at
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, $14, $15, FALSE,
-           $16, $17, $18, $19, $20,
-           $21, $22::jsonb, $23::timestamptz
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, $17, $18, FALSE,
+           $19, $20, $21, $22, $23,
+           $24, $25::jsonb, $26::timestamptz
          )`,
         [
           doc.id,
@@ -3879,6 +4025,9 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.descrizione,
           doc.categoria,
           doc.sottocategoria,
+          doc.categoria_id,
+          doc.categoria_slug,
+          doc.categoria_path,
           doc.zona,
           doc.zona,
           doc.prezzo,
@@ -3943,8 +4092,9 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     res.status(400).json({ detail: "Categoria predefinita non valida." });
     return;
   }
-  const defaultCategoria = rawDefaultCat || "Colori e Vernici";
+  const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Bagno";
   const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
+  const defaultCategoriaSlug = String(b.default_categoria_slug || "").trim() || null;
 
   const normalizedItems: NormalizedMarketplaceProduct[] = [];
   let skipped = 0;
@@ -3952,6 +4102,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     const norm = normalizeMarketplaceProductInput(row, {
       categoria: defaultCategoria,
       sottocategoria: defaultSottocategoria,
+      categoria_slug: defaultCategoriaSlug,
       condizione: defaultCondizione,
     });
     if (norm) {
@@ -3976,9 +4127,11 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         id: `pm-${newId()}`,
         tipo: item.condizione === "usato" ? "usato" : "nuovo",
         titolo: item.titolo,
-        descrizione: item.descrizione,
+        descrizione: item.descrizione || "",
         categoria: item.categoria,
         sottocategoria: item.sottocategoria,
+        categoria_slug: item.categoria_slug,
+        categoria_path: item.categoria_path,
         zona: String(b.ditta_citta || az?.zone?.[0] || ""),
         prezzo: item.prezzo ?? 0,
         unita: "fisso",
@@ -4022,6 +4175,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     const dittaEmail = String(b.ditta_email || targetAz?.email || req.user!.email || "").trim().toLowerCase();
     const dittaNome = String(b.ditta_nome || targetAz?.nome || req.user!.name || "Azienda CasaLavoroPRO").trim();
     const dittaCitta = String(b.ditta_citta || (Array.isArray(targetAz?.zone) ? targetAz.zone[0] : "") || "Italia").trim();
+    const catIdBySlug = await resolveProductCategoryIdMapExpress(normalizedItems.map((p) => p.categoria_slug));
 
     const result = await withNeonTransaction(async (client) => {
       let artigianoId = Number(b.artigiano_id || 0);
@@ -4046,14 +4200,19 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
+          const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
+            targetAz?.id || (requestedAzId || null),
             prod.titolo,
             prod.categoria,
             prod.sottocategoria,
+            catId,
+            prod.categoria_slug,
+            prod.categoria_path,
             prod.condizione,
             prod.stato_prodotto,
             prod.descrizione,
@@ -4064,7 +4223,8 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         }
         await client.query(
           `INSERT INTO prodotti_marketplace (
-             artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+             artigiano_id, azienda_id, titolo, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
              descrizione, prezzo, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
@@ -4090,19 +4250,23 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
 
 apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRequest, res) => {
   const b = req.body || {};
-  const resolvedCat = resolveAnnuncioCategoryCore(b.categoria);
-  if (!isValidAnnuncioCategory(resolvedCat || b.categoria)) {
+  const resolvedCatFields = buildResolvedAnnuncioCategoryFields(b.categoria, b.sottocategoria, b.categoria_slug);
+  if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
   const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+  const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
   const doc = {
     id: newId(),
     tipo: "usato" as const,
     titolo: String(b.titolo || "").trim(),
     descrizione: String(b.descrizione || "").trim(),
-    categoria: resolvedCat || String(b.categoria).trim(),
-    sottocategoria: String(b.sottocategoria || "").trim() || null,
+    categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
+    sottocategoria: resolvedCatFields.sottocategoria,
+    categoria_id: categoriaId,
+    categoria_slug: resolvedCatFields.categoria_slug,
+    categoria_path: resolvedCatFields.categoria_path,
     zona: String(b.zona || "").trim(),
     prezzo: Number(b.prezzo),
     unita: "fisso",
@@ -4124,15 +4288,17 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     try {
       await neonQuery(
         `INSERT INTO mercatino (
-           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           id, tipo, titolo, descrizione, categoria, sottocategoria,
+           categoria_id, categoria_slug, categoria_path, comune, zona,
            prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, TRUE, TRUE, FALSE,
-           $14, $15, FALSE, $16, $17,
-           TRUE, $18, $19, $20::jsonb, $21::timestamptz
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, TRUE, TRUE, FALSE,
+           $17, $18, FALSE, $19, $20,
+           TRUE, $21, $22, $23::jsonb, $24::timestamptz
          )`,
         [
           doc.id,
@@ -4141,6 +4307,9 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
           doc.descrizione,
           doc.categoria,
           doc.sottocategoria,
+          doc.categoria_id,
+          doc.categoria_slug,
+          doc.categoria_path,
           doc.zona,
           doc.zona,
           doc.prezzo,
@@ -4182,20 +4351,25 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
         const { rows: pmRows } = await neonQuery(
           `SELECT
              pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
              pm.condizione, pm.stato_prodotto, pm.prezzo,
              pm.disponibilita, pm.immagine_url, pm.creato_il,
              a.nome_ditta, a.email AS azienda_email, a.citta,
-             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+             az.telefono AS azienda_telefono,
+             az.zone AS azienda_zone,
              COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
              COALESCE(az.rating, 0) AS rating,
              COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
@@ -4206,7 +4380,8 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
           res.status(404).json({ detail: "Annuncio non trovato" });
           return;
         }
-        res.json(mapProdottoMarketplaceRow(pmRows[0]));
+        const row = pmRows[0];
+        res.json(mapProdottoMarketplaceRow({ ...row, citta: row.citta || (Array.isArray(row.azienda_zone) ? row.azienda_zone[0] : "") }));
         return;
       }
 
@@ -4248,12 +4423,13 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
              SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4286,23 +4462,42 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
               ? Boolean(b.disponibilita)
               : Boolean(curPm.disponibilita !== false);
 
+        const catInput = b.categoria !== undefined ? String(b.categoria).trim() : curPm.categoria;
+        const subInput = b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() : curPm.sottocategoria;
+        const slugInput =
+          b.categoria_slug !== undefined
+            ? b.categoria_slug
+            : b.categoria === undefined && b.sottocategoria === undefined
+              ? curPm.categoria_slug
+              : "";
+        const catFields = buildResolvedAnnuncioCategoryFields(catInput, subInput, slugInput);
+        const nextCatId = catFields.categoria_slug
+          ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
+          : null;
+
         const upd = await neonQuery(
           `UPDATE prodotti_marketplace SET
              titolo = $1,
              descrizione = $2,
              categoria = $3,
              sottocategoria = $4,
-             condizione = $5,
-             stato_prodotto = $6,
-             prezzo = $7,
-             disponibilita = $8
-           WHERE id = $9
+             categoria_id = $5,
+             categoria_slug = $6,
+             categoria_path = $7,
+             condizione = $8,
+             stato_prodotto = $9,
+             prezzo = $10,
+             disponibilita = $11
+           WHERE id = $12
            RETURNING *`,
           [
             b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
             b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
-            b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : curPm.categoria,
-            b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : curPm.sottocategoria,
+            catFields.categoria || curPm.categoria,
+            catFields.sottocategoria,
+            nextCatId,
+            catFields.categoria_slug,
+            catFields.categoria_path,
             nextCond,
             nextCond,
             b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
@@ -4316,7 +4511,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             nome_ditta: curPm.nome_ditta,
             azienda_email: curPm.artigiano_email,
             citta: curPm.citta,
-            azienda_id: curPm.az_id,
+            azienda_id: curPm.azienda_id || curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
             azienda_verified: curPm.az_verified,
@@ -4355,31 +4550,50 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             : cur.stato
         : cur.stato;
 
+      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria;
+      const subInput = b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() : cur.sottocategoria;
+      const slugInput =
+        b.categoria_slug !== undefined
+          ? b.categoria_slug
+          : b.categoria === undefined && b.sottocategoria === undefined
+            ? cur.categoria_slug
+            : "";
+      const catFields = buildResolvedAnnuncioCategoryFields(catInput, subInput, slugInput);
+      const nextCatId = catFields.categoria_slug
+        ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
+        : null;
+
       const updated = await neonQuery(
         `UPDATE mercatino SET
            titolo = $1,
            descrizione = $2,
            categoria = $3,
            sottocategoria = $4,
-           zona = $5,
-           comune = $6,
-           prezzo = $7,
-           unita = $8,
-           unita_misura = $9,
-           stato = $10,
-           condizione = $11,
-           azienda_telefono = $12,
-           contatto_telefono = $13,
-           attivo = $14,
-           disponibile = $15,
-           venduto = $16
-         WHERE id::text = $17
+           categoria_id = $5,
+           categoria_slug = $6,
+           categoria_path = $7,
+           zona = $8,
+           comune = $9,
+           prezzo = $10,
+           unita = $11,
+           unita_misura = $12,
+           stato = $13,
+           condizione = $14,
+           azienda_telefono = $15,
+           contatto_telefono = $16,
+           attivo = $17,
+           disponibile = $18,
+           venduto = $19
+         WHERE id::text = $20
          RETURNING *`,
         [
           b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
           b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
-          b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : cur.categoria,
-          b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : cur.sottocategoria,
+          catFields.categoria || cur.categoria,
+          catFields.sottocategoria,
+          nextCatId,
+          catFields.categoria_slug,
+          catFields.categoria_path,
           nextZona,
           nextZona,
           b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
@@ -4414,8 +4628,21 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
   }
   if (b.titolo !== undefined) a.titolo = String(b.titolo).trim();
   if (b.descrizione !== undefined) a.descrizione = String(b.descrizione).trim();
-  if (b.categoria !== undefined) a.categoria = String(b.categoria).trim();
-  if (b.sottocategoria !== undefined) a.sottocategoria = String(b.sottocategoria || "").trim() || null;
+  if (b.categoria !== undefined || b.sottocategoria !== undefined || b.categoria_slug !== undefined) {
+    const catFields = buildResolvedAnnuncioCategoryFields(
+      b.categoria !== undefined ? b.categoria : a.categoria,
+      b.sottocategoria !== undefined ? b.sottocategoria : a.sottocategoria,
+      b.categoria_slug !== undefined
+        ? b.categoria_slug
+        : b.categoria === undefined && b.sottocategoria === undefined
+          ? a.categoria_slug
+          : ""
+    );
+    a.categoria = catFields.categoria || a.categoria;
+    a.sottocategoria = catFields.sottocategoria;
+    a.categoria_slug = catFields.categoria_slug;
+    a.categoria_path = catFields.categoria_path;
+  }
   if (b.zona !== undefined) a.zona = String(b.zona).trim();
   if (b.prezzo !== undefined) a.prezzo = Number(b.prezzo);
   if (b.unita !== undefined && a.tipo === "noleggio") a.unita = String(b.unita);
@@ -4442,9 +4669,12 @@ apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato", "ad
         const { rows: pmRows } = await neonQuery(
           `SELECT pm.id, a.email AS artigiano_email, az.owner_id AS az_owner_id
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT owner_id FROM aziende WHERE LOWER(email) = LOWER(a.email) ORDER BY created_at DESC LIMIT 1
+             SELECT owner_id FROM aziende
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1 LIMIT 1`,
           [pmNumId]
@@ -4581,12 +4811,13 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
              SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4620,7 +4851,7 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
             nome_ditta: curPm.nome_ditta,
             azienda_email: curPm.artigiano_email,
             citta: curPm.citta,
-            azienda_id: curPm.az_id,
+            azienda_id: curPm.azienda_id || curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
             azienda_verified: curPm.az_verified,
@@ -4746,12 +4977,13 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
              SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4786,7 +5018,7 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
             nome_ditta: curPm.nome_ditta,
             azienda_email: curPm.artigiano_email,
             citta: curPm.citta,
-            azienda_id: curPm.az_id,
+            azienda_id: curPm.azienda_id || curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
             azienda_verified: curPm.az_verified,
@@ -7310,8 +7542,11 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     return;
   }
 
-  const categoria = String(b.categoria || "Altro").trim() || "Altro";
-  const sottocategoria = b.sottocategoria ? String(b.sottocategoria).trim() : null;
+  const catFields = buildResolvedAnnuncioCategoryFields(b.categoria || "Altro", b.sottocategoria, b.categoria_slug);
+  const categoria = catFields.categoria || "Altro";
+  const sottocategoria = catFields.sottocategoria;
+  const categoriaSlug = catFields.categoria_slug;
+  const categoriaPath = catFields.categoria_path;
   const comune = String(b.comune || b.zona || "").trim();
   const zona = String(b.zona || b.comune || "").trim();
   const descrizione = String(b.descrizione || "").trim();
@@ -7338,6 +7573,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
 
   if (isNeonConfigured()) {
     try {
+      const categoriaId = await resolveProductCategoryIdExpress(categoriaSlug);
       if (rawAziendaId && !venditorePrivato) {
         const azRes = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [rawAziendaId]);
         if (azRes.rows[0]) {
@@ -7356,15 +7592,17 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
 
       const inserted = await neonQuery(
         `INSERT INTO mercatino (
-           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           id, tipo, titolo, descrizione, categoria, sottocategoria,
+           categoria_id, categoria_slug, categoria_path, comune, zona,
            prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, $14, $15, $16,
-           $17, $18, $19, $20, $21,
-           $22, $23, $24, $25::jsonb, TRUE, $26::timestamptz
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, $17, $18, $19,
+           $20, $21, $22, $23, $24,
+           $25, $26, $27, $28::jsonb, TRUE, $29::timestamptz
          )
          RETURNING *`,
         [
@@ -7374,6 +7612,9 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           descrizione,
           categoria,
           sottocategoria,
+          categoriaId,
+          categoriaSlug,
+          categoriaPath,
           comune,
           zona,
           prezzo,
@@ -7426,6 +7667,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     descrizione,
     categoria,
     sottocategoria,
+    categoria_slug: categoriaSlug,
+    categoria_path: categoriaPath,
     comune,
     zona,
     prezzo,
@@ -7535,6 +7778,19 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
             : Number(b.cauzione)
           : cur.cauzione;
 
+      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Altro";
+      const subInput = b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria;
+      const slugInput =
+        b.categoria_slug !== undefined
+          ? b.categoria_slug
+          : b.categoria === undefined && b.sottocategoria === undefined
+            ? cur.categoria_slug
+            : "";
+      const catFields = buildResolvedAnnuncioCategoryFields(catInput, subInput, slugInput);
+      const nextCatId = catFields.categoria_slug
+        ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
+        : null;
+
       const updated = await neonQuery(
         `UPDATE mercatino SET
            tipo = $1,
@@ -7542,32 +7798,38 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
            descrizione = $3,
            categoria = $4,
            sottocategoria = $5,
-           comune = $6,
-           zona = $7,
-           prezzo = $8,
-           unita = $9,
-           unita_misura = $9,
-           stato = $10,
-           cauzione = $11,
-           disponibile = $12,
-           attivo = $13,
-           venduto = $14,
-           azienda_id = $15,
-           azienda_nome = $16,
-           azienda_verified = $17,
-           azienda_telefono = $18,
-           contatto_telefono = $19,
-           venditore_privato = $20,
-           immagine_url = $21,
-           foto = $22::jsonb
-         WHERE id::text = $23
+           categoria_id = $6,
+           categoria_slug = $7,
+           categoria_path = $8,
+           comune = $9,
+           zona = $10,
+           prezzo = $11,
+           unita = $12,
+           unita_misura = $12,
+           stato = $13,
+           cauzione = $14,
+           disponibile = $15,
+           attivo = $16,
+           venduto = $17,
+           azienda_id = $18,
+           azienda_nome = $19,
+           azienda_verified = $20,
+           azienda_telefono = $21,
+           contatto_telefono = $22,
+           venditore_privato = $23,
+           immagine_url = $24,
+           foto = $25::jsonb
+         WHERE id::text = $26
          RETURNING *`,
         [
           nextTipo,
           nextTitolo,
           b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-          b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Altro",
-          b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria,
+          catFields.categoria || "Altro",
+          catFields.sottocategoria,
+          nextCatId,
+          catFields.categoria_slug,
+          catFields.categoria_path,
           nextComune,
           nextZona,
           nextPrezzo,
@@ -8302,6 +8564,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         );
       }
 
+      const catIdBySlug = await resolveProductCategoryIdMapExpress(prodottiNormalizzati.map((p) => p.categoria_slug));
       let prodottiImportati = 0;
       const BATCH_SIZE = 200;
       for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
@@ -8310,14 +8573,19 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
+          const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
+            aziendaId,
             prod.titolo,
             prod.categoria,
             prod.sottocategoria,
+            catId,
+            prod.categoria_slug,
+            prod.categoria_path,
             prod.condizione,
             prod.stato_prodotto,
             prod.descrizione,
@@ -8328,7 +8596,8 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         }
         await client.query(
           `INSERT INTO prodotti_marketplace (
-             artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+             artigiano_id, azienda_id, titolo, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
              descrizione, prezzo, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams

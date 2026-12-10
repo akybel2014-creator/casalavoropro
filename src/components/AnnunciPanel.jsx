@@ -33,8 +33,10 @@ import { buildBulkCsvTemplate, parseCsvBulkCatalog } from "@/lib/csvCatalog";
 import {
     DEFAULT_ANNUNCI_META,
     getAnnunciSubcategoriesFor,
+    getCascadeLevelsForCategory,
     mergeAnnunciMeta,
     resolveAnnuncioCategory,
+    resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
 import { prepareWorkPhotoFile } from "@/lib/img";
@@ -42,12 +44,14 @@ import { PrenotazioniList } from "@/components/PrenotazioniList";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const CUSTOM_SUB_VALUE = "__custom__";
+const LEVEL_NONE_VALUE = "__none__";
 const EMPTY = {
     tipo: "noleggio",
     titolo: "",
     descrizione: "",
     categoria: "",
     sottocategoria: "",
+    categoria_slug: "",
     zona: "",
     prezzo: "",
     unita: "giorno",
@@ -67,12 +71,14 @@ function toForm(a, zoneDefault) {
     if (!a) return { ...EMPTY, zona: zoneDefault || "" };
     const resolvedTipo = resolveInitialTipo(a);
     const resolvedCat = resolveAnnuncioCategory(a.categoria || "");
+    const resolvedNode = resolveProductCategoryNode(null, resolvedCat, a.sottocategoria || "", a.categoria_slug || "");
     return {
         tipo: resolvedTipo,
         titolo: a.titolo || "",
         descrizione: a.descrizione || "",
-        categoria: resolvedCat,
-        sottocategoria: a.sottocategoria || "",
+        categoria: resolvedNode ? resolvedNode.root_nome : resolvedCat,
+        sottocategoria: resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (a.sottocategoria || ""),
+        categoria_slug: resolvedNode ? resolvedNode.slug : (a.categoria_slug || ""),
         zona: a.zona || "",
         prezzo: a.prezzo !== undefined && a.prezzo !== null ? String(a.prezzo) : "",
         unita: a.unita || "giorno",
@@ -107,6 +113,10 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
     const presetSubs = useMemo(
         () => getAnnunciSubcategoriesFor(form.categoria, meta?.sottocategorie),
         [meta, form.categoria]
+    );
+    const cascade = useMemo(
+        () => getCascadeLevelsForCategory(meta, form.categoria, form.sottocategoria, form.categoria_slug),
+        [meta, form.categoria, form.sottocategoria, form.categoria_slug]
     );
     const statiUsato = useMemo(
         () => (Array.isArray(meta?.stati_usato) && meta.stati_usato.length > 0
@@ -193,21 +203,61 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
 
     const handleCategoryChange = (nextCat) => {
         setCustomSubMode(false);
+        const rootNode = resolveProductCategoryNode(meta, nextCat);
+        const nextSlug = rootNode && rootNode.depth === 1 ? rootNode.slug : "";
         setForm((f) => {
+            if (rootNode && rootNode.depth === 1) {
+                return { ...f, categoria: nextCat, sottocategoria: "", categoria_slug: nextSlug };
+            }
             const nextSubs = getAnnunciSubcategoriesFor(nextCat, meta?.sottocategorie);
             const keepSub = nextSubs.includes(f.sottocategoria) ? f.sottocategoria : "";
-            return { ...f, categoria: nextCat, sottocategoria: keepSub };
+            return { ...f, categoria: nextCat, sottocategoria: keepSub, categoria_slug: "" };
         });
     };
 
     const handleSubcategorySelect = (val) => {
         if (val === CUSTOM_SUB_VALUE) {
             setCustomSubMode(true);
-            setForm((f) => ({ ...f, sottocategoria: presetSubs.includes(f.sottocategoria) ? "" : f.sottocategoria }));
+            setForm((f) => ({
+                ...f,
+                sottocategoria: presetSubs.includes(f.sottocategoria) ? "" : f.sottocategoria,
+                categoria_slug: "",
+            }));
         } else {
             setCustomSubMode(false);
-            set("sottocategoria")(val);
+            const node = resolveProductCategoryNode(meta, form.categoria, val);
+            setForm((f) => ({
+                ...f,
+                sottocategoria: val,
+                categoria_slug: node?.slug || "",
+            }));
         }
+    };
+
+    const handleCascadeLevelSelect = (levelIdx, val) => {
+        if (val === CUSTOM_SUB_VALUE) {
+            setCustomSubMode(true);
+            setForm((f) => ({ ...f, sottocategoria: "", categoria_slug: "" }));
+            return;
+        }
+        setCustomSubMode(false);
+        if (val === LEVEL_NONE_VALUE) {
+            const parentNode = levelIdx > 0 ? cascade.selectedNodes[levelIdx - 1] : cascade.rootNode;
+            setForm((f) => ({
+                ...f,
+                sottocategoria: parentNode?.sub_path || "",
+                categoria_slug: parentNode?.slug || "",
+            }));
+            return;
+        }
+        const level = cascade.levels[levelIdx];
+        const chosen = level?.options?.find((opt) => opt.slug === val);
+        if (!chosen) return;
+        setForm((f) => ({
+            ...f,
+            sottocategoria: chosen.sub_path || chosen.nome,
+            categoria_slug: chosen.slug,
+        }));
     };
 
     const submit = async (e) => {
@@ -224,6 +274,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                 ...form,
                 categoria: categoriaClean,
                 sottocategoria: String(form.sottocategoria || "").trim() || null,
+                categoria_slug: String(form.categoria_slug || "").trim() || null,
                 prezzo: parseFloat(form.prezzo),
                 unita: isNoleggio ? form.unita : "fisso",
                 stato: isNoleggio ? null : isNuovo ? "Nuovo" : form.stato || "Buono",
@@ -363,32 +414,76 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
 
                         <div className="space-y-2">
                             <Label className="text-slate-300">Sottocategoria</Label>
-                            <Select
-                                key={form.categoria || "none"}
-                                value={selectSubValue || undefined}
-                                onValueChange={handleSubcategorySelect}
-                                disabled={!form.categoria}
-                            >
-                                <SelectTrigger data-testid="annuncio-sottocategoria-select" className={inputCls}>
-                                    <SelectValue placeholder={form.categoria ? "Scegli sottocategoria…" : "Scegli prima la categoria"} />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {presetSubs.map((s) => (
-                                        <SelectItem key={s} value={s}>{s}</SelectItem>
-                                    ))}
-                                    <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
-                                </SelectContent>
-                            </Select>
+                            {cascade.isTreeRoot && cascade.levels[0] && !customSubMode ? (
+                                <Select
+                                    key={form.categoria || "tree-none"}
+                                    value={cascade.selectedNodes[0]?.slug || undefined}
+                                    onValueChange={(val) => handleCascadeLevelSelect(0, val)}
+                                    disabled={!form.categoria}
+                                >
+                                    <SelectTrigger data-testid="annuncio-sottocategoria-select" className={inputCls}>
+                                        <SelectValue placeholder="Scegli sottocategoria…" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {cascade.levels[0].options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                        ))}
+                                        <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <Select
+                                    key={form.categoria || "none"}
+                                    value={selectSubValue || undefined}
+                                    onValueChange={handleSubcategorySelect}
+                                    disabled={!form.categoria}
+                                >
+                                    <SelectTrigger data-testid="annuncio-sottocategoria-select" className={inputCls}>
+                                        <SelectValue placeholder={form.categoria ? "Scegli sottocategoria…" : "Scegli prima la categoria"} />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {presetSubs.map((s) => (
+                                            <SelectItem key={s} value={s}>{s}</SelectItem>
+                                        ))}
+                                        <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            )}
                             {customSubMode && (
                                 <Input
                                     value={form.sottocategoria}
-                                    onChange={(e) => set("sottocategoria")(e.target.value)}
+                                    onChange={(e) => setForm((f) => ({ ...f, sottocategoria: e.target.value, categoria_slug: "" }))}
                                     data-testid="annuncio-sottocategoria-custom-input"
                                     placeholder="Inserisci sottocategoria specifica"
                                     className={`${inputCls} mt-2`}
                                 />
                             )}
                         </div>
+
+                        {cascade.isTreeRoot && !customSubMode && cascade.levels.slice(1).map((lvl) => (
+                            <div key={`dialog-lvl-${lvl.levelIndex}`} className="space-y-2">
+                                <Label className="text-slate-300">
+                                    {lvl.depth === 3 ? "Tipologia / Dettaglio" : "Specificazione prodotto"}
+                                </Label>
+                                <Select
+                                    key={`${cascade.selectedNodes[lvl.levelIndex - 1]?.slug || "sub"}-${lvl.levelIndex}`}
+                                    value={lvl.selectedNode?.slug || undefined}
+                                    onValueChange={(val) => handleCascadeLevelSelect(lvl.levelIndex, val)}
+                                >
+                                    <SelectTrigger
+                                        data-testid={`annuncio-sottocategoria-level-${lvl.depth}`}
+                                        className={inputCls}
+                                    >
+                                        <SelectValue placeholder={`Scegli in ${cascade.selectedNodes[lvl.levelIndex - 1]?.nome || ""}…`} />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {lvl.options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        ))}
 
                         <div className="space-y-2">
                             <Label className="text-slate-300">Zona</Label>
@@ -533,8 +628,9 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
     const [defaultCondizione, setDefaultCondizione] = useState("nuovo");
     const [dittaNome, setDittaNome] = useState("");
     const [dittaEmail, setDittaEmail] = useState("");
-    const [defaultCategoria, setDefaultCategoria] = useState("Colori e Vernici");
+    const [defaultCategoria, setDefaultCategoria] = useState("Bagno");
     const [defaultSottocategoria, setDefaultSottocategoria] = useState("");
+    const [defaultCategoriaSlug, setDefaultCategoriaSlug] = useState("bagno");
     const [customSubMode, setCustomSubMode] = useState(false);
     const [fileName, setFileName] = useState("");
     const [csvText, setCsvText] = useState("");
@@ -553,17 +649,25 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
         [meta, defaultCategoria]
     );
 
+    const bulkCascade = useMemo(
+        () => getCascadeLevelsForCategory(meta, defaultCategoria, defaultSottocategoria, defaultCategoriaSlug),
+        [meta, defaultCategoria, defaultSottocategoria, defaultCategoriaSlug]
+    );
+
     useEffect(() => {
         if (open) {
             setDittaNome(azienda?.nome || "");
             setDittaEmail(azienda?.email || "");
             if (availableBulkCategories.length > 0 && !availableBulkCategories.includes(defaultCategoria)) {
-                setDefaultCategoria(availableBulkCategories[0]);
+                const firstCat = availableBulkCategories[0];
+                const firstNode = resolveProductCategoryNode(meta, firstCat);
+                setDefaultCategoria(firstCat);
+                setDefaultCategoriaSlug(firstNode?.depth === 1 ? firstNode.slug : "");
             }
         }
-    }, [open, azienda, availableBulkCategories, defaultCategoria]);
+    }, [open, azienda, availableBulkCategories, defaultCategoria, meta]);
 
-    const runParse = useCallback((text, cat, sub, cond) => {
+    const runParse = useCallback((text, cat, sub, slug, cond, tree) => {
         if (!text.trim()) {
             setParseResult(null);
             setParseFatal("");
@@ -573,7 +677,9 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
             const res = parseCsvBulkCatalog(text, {
                 categoria: cat,
                 sottocategoria: sub,
+                categoria_slug: slug,
                 condizione: cond,
+                albero_categorie_prodotti: tree,
             });
             setParseResult(res);
             setParseFatal("");
@@ -585,9 +691,16 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
 
     useEffect(() => {
         if (csvText) {
-            runParse(csvText, defaultCategoria, defaultSottocategoria, defaultCondizione);
+            runParse(
+                csvText,
+                defaultCategoria,
+                defaultSottocategoria,
+                defaultCategoriaSlug,
+                defaultCondizione,
+                meta?.albero_categorie_prodotti
+            );
         }
-    }, [csvText, defaultCategoria, defaultSottocategoria, defaultCondizione, runParse]);
+    }, [csvText, defaultCategoria, defaultSottocategoria, defaultCategoriaSlug, defaultCondizione, meta, runParse]);
 
     const onFileChange = (e) => {
         const file = e.target.files?.[0];
@@ -614,6 +727,27 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
         URL.revokeObjectURL(url);
     };
 
+    const handleBulkCascadeSelect = (levelIdx, val) => {
+        if (val === CUSTOM_SUB_VALUE) {
+            setCustomSubMode(true);
+            setDefaultSottocategoria("");
+            setDefaultCategoriaSlug("");
+            return;
+        }
+        setCustomSubMode(false);
+        if (val === LEVEL_NONE_VALUE) {
+            const parentNode = levelIdx > 0 ? bulkCascade.selectedNodes[levelIdx - 1] : bulkCascade.rootNode;
+            setDefaultSottocategoria(parentNode?.sub_path || "");
+            setDefaultCategoriaSlug(parentNode?.slug || "");
+            return;
+        }
+        const level = bulkCascade.levels[levelIdx];
+        const chosen = level?.options?.find((opt) => opt.slug === val);
+        if (!chosen) return;
+        setDefaultSottocategoria(chosen.sub_path || chosen.nome);
+        setDefaultCategoriaSlug(chosen.slug);
+    };
+
     const submitBulk = async (e) => {
         e.preventDefault();
         if (!parseResult || parseResult.validProducts.length === 0) {
@@ -627,6 +761,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                 default_condizione: defaultCondizione,
                 default_categoria: defaultCategoria,
                 default_sottocategoria: String(defaultSottocategoria || "").trim() || null,
+                default_categoria_slug: String(defaultCategoriaSlug || "").trim() || null,
                 ditta_nome: dittaNome.trim() || azienda?.nome || "",
                 ditta_email: dittaEmail.trim() || azienda?.email || "",
                 ditta_citta: azienda?.zone?.[0] || azienda?.citta || "",
@@ -723,6 +858,8 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                     setCustomSubMode(false);
                                     setDefaultCategoria(v);
                                     setDefaultSottocategoria("");
+                                    const rootNode = resolveProductCategoryNode(meta, v);
+                                    setDefaultCategoriaSlug(rootNode?.depth === 1 ? rootNode.slug : "");
                                 }}
                             >
                                 <SelectTrigger data-testid="bulk-csv-categoria-select" className={inputCls}>
@@ -738,40 +875,90 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
 
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Sottocategoria predefinita</Label>
-                            <Select
-                                key={defaultCategoria || "bulk-none"}
-                                value={subSelectVal || undefined}
-                                onValueChange={(val) => {
-                                    if (val === CUSTOM_SUB_VALUE) {
-                                        setCustomSubMode(true);
-                                        setDefaultSottocategoria("");
-                                    } else {
-                                        setCustomSubMode(false);
-                                        setDefaultSottocategoria(val);
-                                    }
-                                }}
-                                disabled={!defaultCategoria}
-                            >
-                                <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
-                                    <SelectValue placeholder={defaultCategoria ? "Opzionale…" : "Scegli prima la categoria"} />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {presetSubs.map((s) => (
-                                        <SelectItem key={s} value={s}>{s}</SelectItem>
-                                    ))}
-                                    <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
-                                </SelectContent>
-                            </Select>
+                            {bulkCascade.isTreeRoot && bulkCascade.levels[0] && !customSubMode ? (
+                                <Select
+                                    key={defaultCategoria || "bulk-tree-none"}
+                                    value={bulkCascade.selectedNodes[0]?.slug || undefined}
+                                    onValueChange={(val) => handleBulkCascadeSelect(0, val)}
+                                    disabled={!defaultCategoria}
+                                >
+                                    <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
+                                        <SelectValue placeholder="Opzionale…" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {bulkCascade.levels[0].options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                        ))}
+                                        <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <Select
+                                    key={defaultCategoria || "bulk-none"}
+                                    value={subSelectVal || undefined}
+                                    onValueChange={(val) => {
+                                        if (val === CUSTOM_SUB_VALUE) {
+                                            setCustomSubMode(true);
+                                            setDefaultSottocategoria("");
+                                            setDefaultCategoriaSlug("");
+                                        } else {
+                                            setCustomSubMode(false);
+                                            setDefaultSottocategoria(val);
+                                            const node = resolveProductCategoryNode(meta, defaultCategoria, val);
+                                            setDefaultCategoriaSlug(node?.slug || "");
+                                        }
+                                    }}
+                                    disabled={!defaultCategoria}
+                                >
+                                    <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
+                                        <SelectValue placeholder={defaultCategoria ? "Opzionale…" : "Scegli prima la categoria"} />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {presetSubs.map((s) => (
+                                            <SelectItem key={s} value={s}>{s}</SelectItem>
+                                        ))}
+                                        <SelectItem value={CUSTOM_SUB_VALUE}>Altra / Personalizzata…</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            )}
                             {customSubMode && (
                                 <Input
                                     value={defaultSottocategoria}
-                                    onChange={(e) => setDefaultSottocategoria(e.target.value)}
+                                    onChange={(e) => {
+                                        setDefaultSottocategoria(e.target.value);
+                                        setDefaultCategoriaSlug("");
+                                    }}
                                     data-testid="bulk-csv-sottocategoria-custom-input"
                                     placeholder="Sottocategoria specifica"
                                     className={`${inputCls} mt-2`}
                                 />
                             )}
                         </div>
+
+                        {bulkCascade.isTreeRoot && !customSubMode && bulkCascade.levels.slice(1).map((lvl) => (
+                            <div key={`bulk-lvl-${lvl.levelIndex}`} className="space-y-1.5">
+                                <Label className="text-slate-300 text-xs">
+                                    {lvl.depth === 3 ? "Tipologia / Dettaglio" : "Specificazione prodotto"}
+                                </Label>
+                                <Select
+                                    key={`${bulkCascade.selectedNodes[lvl.levelIndex - 1]?.slug || "bulk-sub"}-${lvl.levelIndex}`}
+                                    value={lvl.selectedNode?.slug || undefined}
+                                    onValueChange={(val) => handleBulkCascadeSelect(lvl.levelIndex, val)}
+                                >
+                                    <SelectTrigger
+                                        data-testid={`bulk-csv-sottocategoria-level-${lvl.depth}`}
+                                        className={inputCls}
+                                    >
+                                        <SelectValue placeholder={`Opzionale in ${bulkCascade.selectedNodes[lvl.levelIndex - 1]?.nome || ""}…`} />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        {lvl.options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        ))}
                     </div>
 
                     <div className="rounded-2xl border border-dashed border-white/20 bg-navy/60 p-4 space-y-3">

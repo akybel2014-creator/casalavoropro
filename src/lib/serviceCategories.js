@@ -200,7 +200,311 @@ export function getSubcategoriesForList(categoriesList) {
     return out;
 }
 
-export const ANNUNCI_CATEGORY_CATALOG = [
+const RAW_PRODUCT_CATEGORY_TREE = [
+    {
+        nome: "Bagno",
+        children: [
+            {
+                nome: "Vasche e docce",
+                children: [{ nome: "Box doccia" }],
+            },
+            {
+                nome: "Arredo bagno",
+                children: [
+                    { nome: "Mobili lavabo" },
+                    { nome: "Specchi bagno" },
+                    { nome: "Mensole bagno" },
+                    { nome: "Sgabelli per bagno" },
+                ],
+            },
+            {
+                nome: "Accessori per bagno",
+                children: [
+                    { nome: "Porta asciugamani" },
+                    { nome: "Portasapone" },
+                    { nome: "Dispenser sapone" },
+                    { nome: "Portaspazzolino" },
+                    { nome: "Porta accappatoio" },
+                    { nome: "Portarotolo" },
+                    { nome: "Scopini" },
+                    { nome: "Pattumiere per bagno" },
+                ],
+            },
+            {
+                nome: "Bagni per disabili",
+                children: [
+                    { nome: "Maniglioni bagno per disabili" },
+                    { nome: "Sedili doccia" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Contract",
+        children: [
+            {
+                nome: "Arredo strutture pubbliche",
+                children: [
+                    { nome: "Arredi per bagni pubblici" },
+                    {
+                        nome: "Bagni disabili",
+                        children: [
+                            { nome: "Maniglioni bagno per disabili" },
+                            { nome: "Sedili doccia" },
+                        ],
+                    },
+                ],
+            },
+            {
+                nome: "Arredo hotel",
+                children: [{ nome: "Accessori bagno hotel" }],
+            },
+        ],
+    },
+    {
+        nome: "Decor",
+        children: [
+            {
+                nome: "Decorazioni per la casa",
+                children: [{ nome: "Posacenere" }],
+            },
+            {
+                nome: "Contenitori ed organizzazione dello spazio",
+                children: [{ nome: "Fermaporta" }],
+            },
+        ],
+    },
+];
+
+function slugifyProductSegment(label) {
+    return String(label || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+}
+
+function buildProductTreeSeed(defs, parentSlug = null, parentPath = "", rootNome = "", depth = 1) {
+    return defs.map((def, idx) => {
+        const seg = def.slugSegment || slugifyProductSegment(def.nome);
+        const slug = parentSlug ? `${parentSlug}/${seg}` : seg;
+        const path = parentPath ? `${parentPath} > ${def.nome}` : def.nome;
+        const currentRoot = rootNome || def.nome;
+        const sub_path = depth <= 1 ? "" : path.slice(currentRoot.length + 3);
+        const children = Array.isArray(def.children) && def.children.length > 0
+            ? buildProductTreeSeed(def.children, slug, path, currentRoot, depth + 1)
+            : [];
+        return {
+            slug,
+            nome: def.nome,
+            sort_order: idx + 1,
+            depth,
+            path,
+            sub_path,
+            root_nome: currentRoot,
+            parent_slug: parentSlug,
+            children,
+        };
+    });
+}
+
+export const PRODUCT_CATEGORY_TREE = buildProductTreeSeed(RAW_PRODUCT_CATEGORY_TREE);
+
+export function flattenProductCategoryTree(nodes = PRODUCT_CATEGORY_TREE) {
+    const out = [];
+    const visit = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const node of list) {
+            out.push(node);
+            if (Array.isArray(node.children) && node.children.length > 0) {
+                visit(node.children);
+            }
+        }
+    };
+    visit(nodes);
+    return out;
+}
+
+export const PRODUCT_CATEGORY_FLAT = flattenProductCategoryTree(PRODUCT_CATEGORY_TREE);
+
+export function getProductTreeFromMeta(metaOrTree) {
+    if (Array.isArray(metaOrTree) && metaOrTree.length > 0) return metaOrTree;
+    if (Array.isArray(metaOrTree?.albero_categorie_prodotti) && metaOrTree.albero_categorie_prodotti.length > 0) {
+        return metaOrTree.albero_categorie_prodotti;
+    }
+    return PRODUCT_CATEGORY_TREE;
+}
+
+export function resolveProductCategoryNode(metaOrTree, rawCategoria, rawSottocategoria = "", rawSlug = "") {
+    const tree = getProductTreeFromMeta(metaOrTree);
+    const flat = flattenProductCategoryTree(tree);
+    const cleanSlug = String(rawSlug || "").trim().toLowerCase();
+    if (cleanSlug) {
+        const bySlug = flat.find((n) => String(n.slug || "").toLowerCase() === cleanSlug);
+        if (bySlug) return bySlug;
+    }
+
+    const cleanCat = String(rawCategoria || "").trim();
+    const cleanSub = String(rawSottocategoria || "").trim();
+    const nCat = normStr(cleanCat);
+    const nSub = normStr(cleanSub);
+
+    if (nSub) {
+        const pool = nCat
+            ? flat.filter((n) => normStr(n.root_nome) === nCat)
+            : flat;
+
+        const exact = pool.find(
+            (n) => normStr(n.sub_path) === nSub || normStr(n.path) === nSub
+        );
+        if (exact) return exact;
+
+        const byName = pool.find((n) => Number(n.depth || 1) >= 2 && normStr(n.nome) === nSub);
+        if (byName) return byName;
+
+        if (!nCat) {
+            const globalMatch = flat.find(
+                (n) =>
+                    normStr(n.sub_path) === nSub ||
+                    normStr(n.path) === nSub ||
+                    (Number(n.depth || 1) >= 2 && normStr(n.nome) === nSub)
+            );
+            if (globalMatch) return globalMatch;
+        }
+    }
+
+    if (nCat) {
+        const exactRootOrPath = flat.find(
+            (n) =>
+                normStr(n.path) === nCat ||
+                (Number(n.depth || 1) === 1 && normStr(n.nome) === nCat)
+        );
+        if (exactRootOrPath) return exactRootOrPath;
+
+        const byNodeName = flat.find((n) => normStr(n.nome) === nCat);
+        if (byNodeName) return byNodeName;
+    }
+
+    return null;
+}
+
+export function getCascadeLevelsForCategory(metaOrTree, selectedRootName, currentSubPath = "", currentSlug = "") {
+    const tree = getProductTreeFromMeta(metaOrTree);
+    const nRoot = normStr(selectedRootName);
+    const rootNode = tree.find((n) => normStr(n.nome) === nRoot);
+    if (!rootNode) {
+        return {
+            isTreeRoot: false,
+            rootNode: null,
+            selectedNodes: [],
+            levels: [],
+            resolvedNode: null,
+        };
+    }
+
+    const selectedNodes = [];
+    const targetNode = resolveProductCategoryNode(tree, selectedRootName, currentSubPath, currentSlug);
+    const rawSegments =
+        targetNode && normStr(targetNode.root_nome) === nRoot && targetNode.sub_path
+            ? targetNode.sub_path.split(/\s*>\s*/).map((s) => s.trim()).filter(Boolean)
+            : String(currentSubPath || "")
+                  .split(/\s*>\s*/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+
+    let cursor = rootNode;
+    for (const seg of rawSegments) {
+        const kids = Array.isArray(cursor?.children) ? cursor.children : [];
+        if (kids.length === 0) break;
+        const matched = kids.find((k) => normStr(k.nome) === normStr(seg));
+        if (!matched) break;
+        selectedNodes.push(matched);
+        cursor = matched;
+    }
+
+    const levels = [];
+    let currentOptions = Array.isArray(rootNode.children) ? rootNode.children : [];
+    let levelIdx = 0;
+    while (currentOptions.length > 0) {
+        const chosen = selectedNodes[levelIdx] || null;
+        levels.push({
+            levelIndex: levelIdx,
+            depth: levelIdx + 2,
+            options: currentOptions,
+            selectedNode: chosen,
+        });
+        if (!chosen || !Array.isArray(chosen.children) || chosen.children.length === 0) {
+            break;
+        }
+        currentOptions = chosen.children;
+        levelIdx += 1;
+    }
+
+    const resolvedNode = selectedNodes[selectedNodes.length - 1] || rootNode;
+    return {
+        isTreeRoot: true,
+        rootNode,
+        selectedNodes,
+        levels,
+        resolvedNode,
+    };
+}
+
+export function matchAnnuncioCategoryAndBranch(item, targetCategoria, targetSottocategoria, targetSlug = "", metaOrTree = null) {
+    if (!item) return false;
+    const itemCat = normStr(item.categoria);
+    const itemSub = normStr(item.sottocategoria);
+    const itemSlug = String(item.categoria_slug || "").trim().toLowerCase();
+    const cleanSlug = String(targetSlug || "").trim().toLowerCase();
+
+    if (cleanSlug) {
+        if (itemSlug) {
+            return itemSlug === cleanSlug || itemSlug.startsWith(`${cleanSlug}/`);
+        }
+        const slugNode = resolveProductCategoryNode(metaOrTree, "", "", cleanSlug);
+        if (slugNode) {
+            if (normStr(slugNode.root_nome) !== itemCat) return false;
+            if (!slugNode.sub_path) return true;
+            const nSubPath = normStr(slugNode.sub_path);
+            return itemSub === nSubPath || itemSub.startsWith(`${nSubPath} > `);
+        }
+    }
+
+    if (targetCategoria && targetCategoria !== "Tutti") {
+        const nTargetCat = normStr(targetCategoria);
+        if (!itemCat.includes(nTargetCat) && !nTargetCat.includes(itemCat)) {
+            return false;
+        }
+    }
+
+    if (targetSottocategoria && targetSottocategoria !== "Tutti") {
+        const nTargetSub = normStr(targetSottocategoria);
+        if (targetCategoria && targetCategoria !== "Tutti") {
+            const scoped = resolveProductCategoryNode(metaOrTree, targetCategoria, targetSottocategoria, "");
+            if (scoped && itemSlug) {
+                return itemSlug === scoped.slug || itemSlug.startsWith(`${scoped.slug}/`);
+            }
+        }
+        return (
+            itemSub === nTargetSub ||
+            itemSub.startsWith(`${nTargetSub} > `) ||
+            itemSub.endsWith(` > ${nTargetSub}`)
+        );
+    }
+
+    return true;
+}
+
+const ORDERED_PRODUCT_ANNUNCI_CATALOG = PRODUCT_CATEGORY_TREE.map((root) => ({
+    id: root.slug,
+    name: root.nome,
+    subcategories: flattenProductCategoryTree(root.children || [])
+        .map((n) => n.sub_path)
+        .filter(Boolean),
+}));
+
+const LEGACY_ANNUNCI_CATEGORY_CATALOG = [
     {
         id: "edilizia-e-cantiere",
         name: "Edilizia e Cantiere",
@@ -325,6 +629,11 @@ export const ANNUNCI_CATEGORY_CATALOG = [
     },
 ];
 
+export const ANNUNCI_CATEGORY_CATALOG = [
+    ...ORDERED_PRODUCT_ANNUNCI_CATALOG,
+    ...LEGACY_ANNUNCI_CATEGORY_CATALOG,
+];
+
 export const ANNUNCI_CATEGORIES = ANNUNCI_CATEGORY_CATALOG.map((c) => c.name);
 
 export const ANNUNCI_SUBCATEGORIES_MAP = Object.fromEntries(
@@ -337,6 +646,7 @@ export const ANNUNCI_STATI_USATO_DEFAULT = ["Nuovo", "Ottimo", "Buono", "Revisio
 export const DEFAULT_ANNUNCI_META = {
     categorie: ANNUNCI_CATEGORIES,
     sottocategorie: ANNUNCI_SUBCATEGORIES_MAP,
+    albero_categorie_prodotti: PRODUCT_CATEGORY_TREE,
     unita: ANNUNCI_UNITA_DEFAULT,
     stati_usato: ANNUNCI_STATI_USATO_DEFAULT,
     condizioni: ["nuovo", "usato"],
@@ -345,6 +655,8 @@ export const DEFAULT_ANNUNCI_META = {
 export function resolveAnnuncioCategory(raw) {
     const clean = String(raw || "").trim();
     if (!clean) return "";
+    const prodNode = resolveProductCategoryNode(PRODUCT_CATEGORY_TREE, clean);
+    if (prodNode) return prodNode.root_nome;
     const n = normStr(clean);
     const exact = ANNUNCI_CATEGORIES.find((c) => normStr(c) === n);
     if (exact) return exact;
@@ -384,7 +696,32 @@ export function getAnnunciSubcategoriesFor(categoryName, extraMap = null) {
 }
 
 export function mergeAnnunciMeta(remoteMeta) {
-    const mergedSubMap = { ...ANNUNCI_SUBCATEGORIES_MAP };
+    const remoteTree = Array.isArray(remoteMeta?.albero_categorie_prodotti) && remoteMeta.albero_categorie_prodotti.length > 0
+        ? remoteMeta.albero_categorie_prodotti
+        : PRODUCT_CATEGORY_TREE;
+
+    const mergedSubMap = {};
+    for (const root of remoteTree) {
+        if (!root?.nome) continue;
+        mergedSubMap[root.nome] = flattenProductCategoryTree(root.children || [])
+            .map((n) => n.sub_path)
+            .filter(Boolean);
+    }
+
+    for (const [k, v] of Object.entries(ANNUNCI_SUBCATEGORIES_MAP)) {
+        if (!mergedSubMap[k]) {
+            mergedSubMap[k] = [...v];
+        } else {
+            const seen = new Set(mergedSubMap[k].map((x) => normStr(x)));
+            for (const sub of v) {
+                if (!seen.has(normStr(sub))) {
+                    seen.add(normStr(sub));
+                    mergedSubMap[k].push(sub);
+                }
+            }
+        }
+    }
+
     const remoteSubs = remoteMeta?.sottocategorie;
     if (remoteSubs && typeof remoteSubs === "object") {
         for (const [cat, list] of Object.entries(remoteSubs)) {
@@ -415,14 +752,17 @@ export function mergeAnnunciMeta(remoteMeta) {
             mergedCats.push(clean);
         }
     };
-    ANNUNCI_CATEGORIES.forEach(addCat);
+
+    remoteTree.forEach((root) => addCat(root?.nome));
     if (Array.isArray(remoteMeta?.categorie)) {
         remoteMeta.categorie.forEach(addCat);
     }
+    ANNUNCI_CATEGORIES.forEach(addCat);
 
     return {
         categorie: mergedCats,
         sottocategorie: mergedSubMap,
+        albero_categorie_prodotti: remoteTree,
         unita:
             Array.isArray(remoteMeta?.unita) && remoteMeta.unita.length > 0
                 ? remoteMeta.unita
@@ -437,4 +777,3 @@ export function mergeAnnunciMeta(remoteMeta) {
                 : ["nuovo", "usato"],
     };
 }
-

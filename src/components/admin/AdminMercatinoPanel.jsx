@@ -29,26 +29,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+    DEFAULT_ANNUNCI_META,
+    getAnnunciSubcategoriesFor,
+    getCascadeLevelsForCategory,
+    mergeAnnunciMeta,
+    resolveProductCategoryNode,
+} from "@/lib/serviceCategories";
 
-const DEFAULT_META = {
-    categorie: [
-        "Movimento terra",
-        "Edilizia e betoniere",
-        "Ponteggi e facciate",
-        "Lavori in quota",
-        "Elettroutensili",
-        "Giardinaggio",
-        "Idraulica e riscaldamento",
-        "Trasporto e sollevamento",
-        "Pulizia industriale",
-        "Altro",
-    ],
-    sottocategorie: {},
-    unita: ["giorno", "settimana", "mese", "fisso"],
-    stati_usato: ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"],
-};
+const LEVEL_NONE_VALUE = "__none__";
 
-function emptyProductForm(defaultCat = "Altro") {
+function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Bagno") {
+    const rootNode = resolveProductCategoryNode(null, defaultCat);
     return {
         mode: "create",
         id: "",
@@ -60,6 +52,7 @@ function emptyProductForm(defaultCat = "Altro") {
         cauzione: "",
         categoria: defaultCat,
         sottocategoria: "",
+        categoria_slug: rootNode && rootNode.depth === 1 ? rootNode.slug : "",
         comune: "",
         descrizione: "",
         immagine_url: "",
@@ -88,7 +81,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
     const [tipoFilter, setTipoFilter] = useState("all");
     const [statusFilter, setStatusFilter] = useState("all");
 
-    const [meta, setMeta] = useState(DEFAULT_META);
+    const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [companies, setCompanies] = useState([]);
     const [formModal, setFormModal] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -106,13 +99,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                     ? api.get("/admin/aziende?scope=all&limit=200", { headers: adminHeaders() }).catch(() => null)
                     : Promise.resolve(null),
             ]);
-            if (metaRes?.data?.categorie?.length) {
-                setMeta({
-                    categorie: metaRes.data.categorie,
-                    sottocategorie: metaRes.data.sottocategorie || {},
-                    unita: metaRes.data.unita || DEFAULT_META.unita,
-                    stati_usato: metaRes.data.stati_usato || DEFAULT_META.stati_usato,
-                });
+            if (metaRes?.data && typeof metaRes.data === "object") {
+                setMeta(mergeAnnunciMeta(metaRes.data));
             }
             if (Array.isArray(azRes?.data?.items)) {
                 setCompanies(azRes.data.items);
@@ -165,7 +153,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
     const openCreateModal = () => {
         loadMetaAndCompanies();
-        setFormModal(emptyProductForm(meta.categorie[0] || "Altro"));
+        setFormModal(emptyProductForm(meta.categorie[0] || "Bagno"));
     };
 
     const openEditModal = (item) => {
@@ -185,6 +173,16 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             normalizedFoto.unshift({ id: "main", path: item.immagine_url, filename: "principale.jpg" });
         }
 
+        const resolvedNode = resolveProductCategoryNode(
+            meta,
+            item.categoria || "",
+            item.sottocategoria || "",
+            item.categoria_slug || ""
+        );
+        const nextCat = resolvedNode ? resolvedNode.root_nome : (item.categoria || meta.categorie[0] || "Bagno");
+        const nextSub = resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (item.sottocategoria || "");
+        const nextSlug = resolvedNode ? resolvedNode.slug : (item.categoria_slug || "");
+
         setFormModal({
             mode: "edit",
             id: item.id,
@@ -194,8 +192,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             unita_misura: item.unita_misura || item.unita || (isUsato ? "fisso" : "giorno"),
             stato: item.stato || "Buono",
             cauzione: item.cauzione !== undefined && item.cauzione !== null ? String(item.cauzione) : "",
-            categoria: item.categoria || meta.categorie[0] || "Altro",
-            sottocategoria: item.sottocategoria || "",
+            categoria: nextCat,
+            sottocategoria: nextSub,
+            categoria_slug: nextSlug,
             comune: item.comune || item.zona || "",
             descrizione: item.descrizione || "",
             immagine_url: item.immagine_url || normalizedFoto[0]?.path || "",
@@ -325,8 +324,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                     formModal.tipo === "noleggio" && formModal.cauzione !== ""
                         ? Number(formModal.cauzione)
                         : null,
-                categoria: formModal.categoria || "Altro",
+                categoria: formModal.categoria || "Bagno",
                 sottocategoria: formModal.sottocategoria || null,
+                categoria_slug: String(formModal.categoria_slug || "").trim() || null,
                 comune: formModal.comune.trim(),
                 zona: formModal.comune.trim(),
                 descrizione: formModal.descrizione.trim(),
@@ -393,7 +393,53 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
         }
     };
 
-    const subcatsForSelected = formModal ? meta.sottocategorie?.[formModal.categoria] || [] : [];
+    const subcatsForSelected = formModal ? getAnnunciSubcategoriesFor(formModal.categoria, meta.sottocategorie) : [];
+    const cascade = formModal
+        ? getCascadeLevelsForCategory(meta, formModal.categoria, formModal.sottocategoria, formModal.categoria_slug)
+        : { isTreeRoot: false, levels: [], selectedNodes: [], rootNode: null };
+
+    const handleAdminCategoryChange = (v) => {
+        const rootNode = resolveProductCategoryNode(meta, v);
+        setFormModal((p) =>
+            p
+                ? {
+                      ...p,
+                      categoria: v,
+                      sottocategoria: "",
+                      categoria_slug: rootNode && rootNode.depth === 1 ? rootNode.slug : "",
+                  }
+                : p
+        );
+    };
+
+    const handleAdminCascadeLevelSelect = (levelIdx, val) => {
+        if (!formModal) return;
+        if (val === LEVEL_NONE_VALUE) {
+            const parentNode = levelIdx > 0 ? cascade.selectedNodes[levelIdx - 1] : cascade.rootNode;
+            setFormModal((p) =>
+                p
+                    ? {
+                          ...p,
+                          sottocategoria: parentNode?.sub_path || "",
+                          categoria_slug: parentNode?.slug || "",
+                      }
+                    : p
+            );
+            return;
+        }
+        const level = cascade.levels[levelIdx];
+        const chosen = level?.options?.find((opt) => opt.slug === val);
+        if (!chosen) return;
+        setFormModal((p) =>
+            p
+                ? {
+                      ...p,
+                      sottocategoria: chosen.sub_path || chosen.nome,
+                      categoria_slug: chosen.slug,
+                  }
+                : p
+        );
+    };
 
     const kpiCards = [
         { key: "all", label: "Tutti i prodotti", value: counts.all_total, accent: "text-white" },
@@ -877,11 +923,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     <Label className="text-slate-300">Categoria *</Label>
                                     <Select
                                         value={formModal.categoria}
-                                        onValueChange={(v) =>
-                                            setFormModal((p) => ({ ...p, categoria: v, sottocategoria: "" }))
-                                        }
+                                        onValueChange={handleAdminCategoryChange}
                                     >
-                                        <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                        <SelectTrigger data-testid="admin-mercatino-categoria" className="bg-navy/80 border-white/10 text-white">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent className="bg-navy-700 border-white/10 text-white">
@@ -894,23 +938,46 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     </Select>
                                 </div>
 
-                                {subcatsForSelected.length > 0 ? (
+                                {cascade.isTreeRoot && cascade.levels[0] ? (
                                     <div className="space-y-1.5">
                                         <Label className="text-slate-300">Sottocategoria</Label>
                                         <Select
-                                            value={formModal.sottocategoria || "__none__"}
-                                            onValueChange={(v) =>
-                                                setFormModal((p) => ({
-                                                    ...p,
-                                                    sottocategoria: v === "__none__" ? "" : v,
-                                                }))
-                                            }
+                                            value={cascade.levels[0]?.selectedNode?.slug || LEVEL_NONE_VALUE}
+                                            onValueChange={(v) => handleAdminCascadeLevelSelect(0, v)}
                                         >
-                                            <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                            <SelectTrigger data-testid="admin-mercatino-sottocategoria" className="bg-navy/80 border-white/10 text-white">
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                                <SelectItem value="__none__">Nessuna</SelectItem>
+                                                <SelectItem value={LEVEL_NONE_VALUE}>Nessuna</SelectItem>
+                                                {cascade.levels[0].options.map((opt) => (
+                                                    <SelectItem key={opt.slug} value={opt.slug}>
+                                                        {opt.nome}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ) : subcatsForSelected.length > 0 ? (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Sottocategoria</Label>
+                                        <Select
+                                            value={formModal.sottocategoria || LEVEL_NONE_VALUE}
+                                            onValueChange={(v) => {
+                                                const nextSub = v === LEVEL_NONE_VALUE ? "" : v;
+                                                const node = resolveProductCategoryNode(meta, formModal.categoria, nextSub);
+                                                setFormModal((p) => ({
+                                                    ...p,
+                                                    sottocategoria: nextSub,
+                                                    categoria_slug: node?.slug || "",
+                                                }));
+                                            }}
+                                        >
+                                            <SelectTrigger data-testid="admin-mercatino-sottocategoria" className="bg-navy/80 border-white/10 text-white">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                <SelectItem value={LEVEL_NONE_VALUE}>Nessuna</SelectItem>
                                                 {subcatsForSelected.map((sc) => (
                                                     <SelectItem key={sc} value={sc}>
                                                         {sc}
@@ -919,29 +986,48 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                ) : (
-                                    <div className="space-y-1.5">
-                                        <Label className="text-slate-300">Comune / Città ritiro</Label>
-                                        <Input
-                                            value={formModal.comune}
-                                            onChange={(e) => setFormModal((p) => ({ ...p, comune: e.target.value }))}
-                                            placeholder="Es. Milano"
-                                            className="bg-navy/80 border-white/10 text-white"
-                                        />
-                                    </div>
-                                )}
+                                ) : null}
 
-                                {subcatsForSelected.length > 0 && (
-                                    <div className="space-y-1.5">
-                                        <Label className="text-slate-300">Comune / Città ritiro</Label>
-                                        <Input
-                                            value={formModal.comune}
-                                            onChange={(e) => setFormModal((p) => ({ ...p, comune: e.target.value }))}
-                                            placeholder="Es. Milano"
-                                            className="bg-navy/80 border-white/10 text-white"
-                                        />
-                                    </div>
-                                )}
+                                {cascade.isTreeRoot &&
+                                    cascade.levels.slice(1).map((lvl, sliceIdx) => {
+                                        const levelIdx = sliceIdx + 1;
+                                        const parentName = cascade.selectedNodes[levelIdx - 1]?.nome || formModal.categoria;
+                                        const labelText = lvl.depth === 3 ? "Tipologia prodotto" : "Dettaglio prodotto";
+                                        return (
+                                            <div key={lvl.depth} className="space-y-1.5">
+                                                <Label className="text-slate-300">{labelText}</Label>
+                                                <Select
+                                                    value={lvl.selectedNode?.slug || LEVEL_NONE_VALUE}
+                                                    onValueChange={(v) => handleAdminCascadeLevelSelect(levelIdx, v)}
+                                                >
+                                                    <SelectTrigger
+                                                        data-testid={`admin-mercatino-sottocategoria-level-${lvl.depth}`}
+                                                        className="bg-navy/80 border-white/10 text-white"
+                                                    >
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                        <SelectItem value={LEVEL_NONE_VALUE}>Tutto in {parentName}</SelectItem>
+                                                        {lvl.options.map((opt) => (
+                                                            <SelectItem key={opt.slug} value={opt.slug}>
+                                                                {opt.nome}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        );
+                                    })}
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">Comune / Città ritiro</Label>
+                                    <Input
+                                        value={formModal.comune}
+                                        onChange={(e) => setFormModal((p) => ({ ...p, comune: e.target.value }))}
+                                        placeholder="Es. Milano"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
 
                                 {formModal.tipo === "usato" ? (
                                     <div className="space-y-1.5">

@@ -40,6 +40,7 @@ import {
   adaptIdForColumn,
   aggregateCategoryCounts,
   buildImportStatement,
+  buildOrderedAnnunciMetaCore,
   buildSchemaMetaFromInfoRows,
   executeWithTimeout,
   expandCategorySynonymsServer,
@@ -77,6 +78,7 @@ import {
   nowIsoCore,
   parseImportPayload,
   resolveAnnuncioCategoryCore,
+  resolveProductCategoryNodeCore,
   sanitizePgError,
   verifyPasswordCore,
 } from "../../server/neon-core.ts";
@@ -215,6 +217,62 @@ async function edgeQuery(text: string, params: any[] = []): Promise<{ rows: any[
     }
     throw err;
   }
+}
+
+async function resolveProductCategoryIdEdge(slug: string | null): Promise<number | null> {
+  if (!slug || !isNeonConfiguredCore()) return null;
+  try {
+    const { rows } = await edgeQuery(`SELECT id FROM categorie_prodotti WHERE slug = $1 LIMIT 1`, [slug]);
+    return rows[0]?.id !== undefined && rows[0]?.id !== null ? Number(rows[0].id) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveProductCategoryIdMapEdge(slugs: Array<string | null | undefined>): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  const unique = Array.from(new Set(slugs.map((s) => String(s || "").trim()).filter(Boolean)));
+  if (unique.length === 0 || !isNeonConfiguredCore()) return map;
+  try {
+    const { rows } = await edgeQuery(
+      `SELECT id, slug FROM categorie_prodotti WHERE slug = ANY($1::text[])`,
+      [unique]
+    );
+    for (const r of rows) {
+      if (r?.slug && r?.id !== undefined && r?.id !== null) {
+        map.set(String(r.slug), Number(r.id));
+      }
+    }
+  } catch {
+    // tabella categorie_prodotti opzionale
+  }
+  return map;
+}
+
+function buildResolvedAnnuncioCategoryFieldsEdge(
+  rawCategoria: unknown,
+  rawSottocategoria?: unknown,
+  rawSlug?: unknown
+) {
+  const node = resolveProductCategoryNodeCore(rawCategoria, rawSottocategoria, rawSlug);
+  const cleanCat = String(rawCategoria || "").trim();
+  const cleanSub = String(rawSottocategoria || "").trim();
+  const resolvedCat = node ? node.root_nome : resolveAnnuncioCategoryCore(cleanCat) || cleanCat;
+  const resolvedSub = node ? (node.sub_path || cleanSub || null) : (cleanSub || null);
+  const categoriaSlug = node ? node.slug : (String(rawSlug || "").trim().toLowerCase() || null);
+  const categoriaPath = node
+    ? node.path
+    : resolvedCat
+      ? resolvedSub
+        ? `${resolvedCat} > ${resolvedSub}`
+        : resolvedCat
+      : null;
+  return {
+    categoria: resolvedCat,
+    sottocategoria: resolvedSub,
+    categoria_slug: categoriaSlug,
+    categoria_path: categoriaPath,
+  };
 }
 
 function parseIncomingReviewInputEdge(raw: any, index?: number) {
@@ -1785,8 +1843,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
         }
 
-        const categoria = String(b.categoria || "Altro").trim() || "Altro";
-        const sottocategoria = b.sottocategoria ? String(b.sottocategoria).trim() : null;
+        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || "Altro", b.sottocategoria, b.categoria_slug);
+        const categoria = catFields.categoria || "Altro";
+        const sottocategoria = catFields.sottocategoria;
+        const categoriaSlug = catFields.categoria_slug;
+        const categoriaPath = catFields.categoria_path;
         const comune = String(b.comune || b.zona || "").trim();
         const zona = String(b.zona || b.comune || "").trim();
         const descrizione = String(b.descrizione || "").trim();
@@ -1825,18 +1886,21 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", rawAziendaId, { allowNull: true });
         const ownerIdParam = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", rawOwnerId, { allowNull: true });
         const createdAt = nowIsoCore();
+        const categoriaId = await resolveProductCategoryIdEdge(categoriaSlug);
 
         const inserted = await edgeQuery(
           `INSERT INTO mercatino (
-             id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
              prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8,
-             $9, $10, $11, $12, $13, $14, $15, $16,
-             $17, $18, $19, $20, $21,
-             $22, $23, $24, $25::jsonb, TRUE, $26::timestamptz
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, $19,
+             $20, $21, $22, $23, $24,
+             $25, $26, $27, $28::jsonb, TRUE, $29::timestamptz
            )
            RETURNING *`,
           [
@@ -1846,6 +1910,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             descrizione,
             categoria,
             sottocategoria,
+            categoriaId,
+            categoriaSlug,
+            categoriaPath,
             comune,
             zona,
             prezzo,
@@ -1949,6 +2016,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? null
               : Number(b.cauzione)
             : cur.cauzione;
+        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria || "Altro";
+        const subInput = b.sottocategoria !== undefined ? b.sottocategoria : cur.sottocategoria;
+        const slugInput =
+          b.categoria_slug !== undefined
+            ? b.categoria_slug
+            : b.categoria === undefined && b.sottocategoria === undefined
+              ? cur.categoria_slug
+              : "";
+        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
+        const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
 
         const updated = await edgeQuery(
           `UPDATE mercatino SET
@@ -1957,32 +2034,38 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              descrizione = $3,
              categoria = $4,
              sottocategoria = $5,
-             comune = $6,
-             zona = $7,
-             prezzo = $8,
-             unita = $9,
-             unita_misura = $9,
-             stato = $10,
-             cauzione = $11,
-             disponibile = $12,
-             attivo = $13,
-             venduto = $14,
-             azienda_id = $15,
-             azienda_nome = $16,
-             azienda_verified = $17,
-             azienda_telefono = $18,
-             contatto_telefono = $19,
-             venditore_privato = $20,
-             immagine_url = $21,
-             foto = $22::jsonb
-           WHERE id::text = $23
+             categoria_id = $6,
+             categoria_slug = $7,
+             categoria_path = $8,
+             comune = $9,
+             zona = $10,
+             prezzo = $11,
+             unita = $12,
+             unita_misura = $12,
+             stato = $13,
+             cauzione = $14,
+             disponibile = $15,
+             attivo = $16,
+             venduto = $17,
+             azienda_id = $18,
+             azienda_nome = $19,
+             azienda_verified = $20,
+             azienda_telefono = $21,
+             contatto_telefono = $22,
+             venditore_privato = $23,
+             immagine_url = $24,
+             foto = $25::jsonb
+           WHERE id::text = $26
            RETURNING *`,
           [
             nextTipo,
             nextTitolo,
             b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-            b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Altro",
-            b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria,
+            catFields.categoria || "Altro",
+            catFields.sottocategoria,
+            nextCatId,
+            catFields.categoria_slug,
+            catFields.categoria_path,
             nextComune,
             nextZona,
             nextPrezzo,
@@ -2505,6 +2588,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             );
           }
 
+          const onboardCatIdMap = await resolveProductCategoryIdMapEdge(prodottiNormalizzati.map((p) => p.categoria_slug));
           let prodottiImportati = 0;
           const BATCH_SIZE = 200;
           for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
@@ -2513,14 +2597,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             const batchParams: any[] = [];
             let idx = 1;
             for (const prod of batch) {
+              const catId = prod.categoria_slug ? (onboardCatIdMap.get(prod.categoria_slug) ?? null) : null;
               placeholders.push(
-                `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+                `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
               );
               batchParams.push(
                 artigianoId,
+                aziendaId || null,
                 prod.titolo,
                 prod.categoria,
                 prod.sottocategoria,
+                catId,
+                prod.categoria_slug,
+                prod.categoria_path,
                 prod.condizione,
                 prod.stato_prodotto,
                 prod.descrizione,
@@ -2531,7 +2620,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             }
             await edgeQuery(
               `INSERT INTO prodotti_marketplace (
-                 artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+                 artigiano_id, azienda_id, titolo, categoria, sottocategoria,
+                 categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
                  descrizione, prezzo, disponibilita, immagine_url
                ) VALUES ${placeholders.join(", ")}`,
               batchParams
@@ -3529,13 +3619,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
     // 6. Annunci / Marketplace
     if (method === "GET" && path === "/annunci/meta") {
-      return jsonRes({
-        categorie: Object.keys(CATEGORIE_ANNUNCI_CORE),
-        sottocategorie: CATEGORIE_ANNUNCI_CORE,
-        unita: [...UNITA_ANNUNCI_CORE],
-        stati_usato: [...STATI_USATO_CORE],
-        condizioni: ["nuovo", "usato"],
-      });
+      if (isNeonConfiguredCore()) {
+        try {
+          const { rows } = await edgeQuery(
+            `SELECT id, parent_id, slug, nome, sort_order, depth, path
+             FROM categorie_prodotti
+             WHERE attiva = TRUE
+             ORDER BY depth ASC, sort_order ASC, id ASC`
+          );
+          return jsonRes(buildOrderedAnnunciMetaCore(rows));
+        } catch {
+          // fallback statico ordinato se categorie_prodotti non ancora creata
+        }
+      }
+      return jsonRes(buildOrderedAnnunciMetaCore([]));
     }
 
     if (
@@ -3570,29 +3667,41 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const { rows: pmRows } = await edgeQuery(
           `SELECT
              pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
              pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
              pm.immagine_url, pm.creato_il,
              a.nome_ditta, a.email AS azienda_email, a.citta,
-             az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+             az.telefono AS azienda_telefono,
+             az.zone AS azienda_zone,
              COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
              COALESCE(az.rating, 0) AS rating,
              COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, owner_id
+             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
-           WHERE LOWER(a.email) = $1
+           WHERE (a.email IS NOT NULL AND LOWER(a.email) = $1)
               OR az.owner_id::text = $2
            ORDER BY pm.creato_il DESC
            LIMIT 300`,
           [userEmail, user.id]
         );
-        pmItems = pmRows.map((r: any) => mapProdottoMarketplaceRow(r)).filter(Boolean);
+        pmItems = pmRows
+          .map((r: any) =>
+            mapProdottoMarketplaceRow({
+              ...r,
+              citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
+            })
+          )
+          .filter(Boolean);
       }
 
       const combined = [...mercItems, ...pmItems].sort((a, b) =>
@@ -3606,6 +3715,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const condizioneParam = String(url.searchParams.get("condizione") || "").trim().toLowerCase();
       const categoria = String(url.searchParams.get("categoria") || "").trim();
       const sottocategoria = String(url.searchParams.get("sottocategoria") || "").trim();
+      const categoriaSlug = String(url.searchParams.get("categoria_slug") || "").trim().toLowerCase();
       const zona = String(url.searchParams.get("zona") || url.searchParams.get("comune") || "").trim();
       const q = String(url.searchParams.get("q") || "").trim();
       const pMinStr = url.searchParams.get("prezzo_min");
@@ -3646,9 +3756,59 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const params: any[] = [];
       let pIdx = 1;
 
-      if (sottocategoria) {
-        outerConditions.push(`COALESCE(sottocategoria, '') ILIKE $${pIdx++}`);
-        params.push(sottocategoria);
+      if (categoriaSlug) {
+        const slugNode = resolveProductCategoryNodeCore("", "", categoriaSlug);
+        if (slugNode && slugNode.sub_path) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE $${pIdx + 2} AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})))`
+          );
+          params.push(
+            categoriaSlug,
+            `${categoriaSlug}/%`,
+            slugNode.root_nome,
+            slugNode.sub_path,
+            `${slugNode.sub_path} > %`
+          );
+          pIdx += 5;
+        } else if (slugNode) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE $${pIdx + 2})`
+          );
+          params.push(categoriaSlug, `${categoriaSlug}/%`, `%${slugNode.root_nome}%`);
+          pIdx += 3;
+        } else {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1})`
+          );
+          params.push(categoriaSlug, `${categoriaSlug}/%`);
+          pIdx += 2;
+        }
+      } else if (sottocategoria && sottocategoria !== "Tutti") {
+        const scopedSubNode =
+          categoria && categoria !== "Tutti"
+            ? resolveProductCategoryNodeCore(categoria, sottocategoria, "")
+            : sottocategoria.includes(">")
+              ? resolveProductCategoryNodeCore("", sottocategoria, "")
+              : null;
+        if (scopedSubNode && scopedSubNode.depth >= 2) {
+          outerConditions.push(
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})`
+          );
+          params.push(
+            scopedSubNode.slug,
+            `${scopedSubNode.slug}/%`,
+            scopedSubNode.sub_path,
+            `${scopedSubNode.sub_path} > %`,
+            sottocategoria
+          );
+          pIdx += 5;
+        } else {
+          outerConditions.push(
+            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2})`
+          );
+          params.push(sottocategoria, `${sottocategoria} > %`, `% > ${sottocategoria}`);
+          pIdx += 3;
+        }
       }
       if (effectiveCondizione === "nuovo") {
         outerConditions.push(
@@ -3670,7 +3830,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
       if (q) {
         outerConditions.push(
-          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
+          `(titolo ILIKE $${pIdx} OR descrizione ILIKE $${pIdx} OR categoria ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(categoria_path, '') ILIKE $${pIdx} OR comune ILIKE $${pIdx} OR zona ILIKE $${pIdx} OR azienda_nome ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -3692,6 +3852,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(m.descrizione, '')::text AS descrizione,
           COALESCE(m.categoria, 'Altro')::text AS categoria,
           m.sottocategoria::text AS sottocategoria,
+          m.categoria_id::int AS categoria_id,
+          m.categoria_slug::text AS categoria_slug,
+          m.categoria_path::text AS categoria_path,
           COALESCE(m.comune, '')::text AS comune,
           COALESCE(m.zona, '')::text AS zona,
           COALESCE(m.prezzo, 0)::numeric AS prezzo,
@@ -3737,10 +3900,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           END)::text AS tipo,
           pm.titolo::text AS titolo,
           COALESCE(pm.descrizione, '')::text AS descrizione,
-          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Colori e Vernici')::text AS categoria,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Bagno')::text AS categoria,
           NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
-          COALESCE(a.citta, '')::text AS comune,
-          COALESCE(a.citta, '')::text AS zona,
+          pm.categoria_id::int AS categoria_id,
+          pm.categoria_slug::text AS categoria_slug,
+          pm.categoria_path::text AS categoria_path,
+          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS comune,
+          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS zona,
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
@@ -3758,21 +3924,22 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           FALSE AS venduto,
           COALESCE(az.telefono, '')::text AS contatto_telefono,
           COALESCE(az.telefono, '')::text AS azienda_telefono,
-          az.id::text AS azienda_id,
+          COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
           COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
           COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
           FALSE AS venditore_privato,
-          COALESCE(a.email, '')::text AS azienda_email,
+          COALESCE(a.email, az.email, '')::text AS azienda_email,
           COALESCE(az.rating, 0)::numeric AS rating,
           COALESCE(az.recensioni_count, 0)::int AS recensioni,
           COALESCE(pm.creato_il, NOW()) AS created_at
         FROM prodotti_marketplace pm
-        JOIN artigiani a ON a.id = pm.artigiano_id
+        LEFT JOIN artigiani a ON a.id = pm.artigiano_id
         LEFT JOIN LATERAL (
-          SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+          SELECT id, nome, email, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
           FROM aziende
-          WHERE LOWER(email) = LOWER(a.email)
-          ORDER BY created_at DESC
+          WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+             OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
           LIMIT 1
         ) az ON TRUE
         WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
@@ -3835,8 +4002,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (rawDefaultCat && !isValidAnnuncioCategory(rawDefaultCat)) {
         return jsonRes({ detail: "Categoria predefinita non valida." }, 400);
       }
-      const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Colori e Vernici";
+      const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Bagno";
       const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
+      const defaultCategoriaSlug = String(b.default_categoria_slug || "").trim() || null;
 
       const normalizedItems: NormalizedMarketplaceProduct[] = [];
       let skipped = 0;
@@ -3844,6 +4012,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const norm = normalizeMarketplaceProductInput(row, {
           categoria: defaultCategoria,
           sottocategoria: defaultSottocategoria,
+          categoria_slug: defaultCategoriaSlug,
           condizione: defaultCondizione,
         });
         if (norm) {
@@ -3892,6 +4061,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         artigianoId = Number(artRes.rows[0].id);
       }
 
+      const catIdBySlug = await resolveProductCategoryIdMapEdge(normalizedItems.map((it) => it.categoria_slug));
       let imported = 0;
       const BATCH_SIZE = 200;
       for (let i = 0; i < normalizedItems.length; i += BATCH_SIZE) {
@@ -3900,14 +4070,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
+          const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
+            targetAz?.id || (requestedAzId || null),
             prod.titolo,
             prod.categoria,
             prod.sottocategoria,
+            catId,
+            prod.categoria_slug,
+            prod.categoria_path,
             prod.condizione,
             prod.stato_prodotto,
             prod.descrizione,
@@ -3918,7 +4093,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         await edgeQuery(
           `INSERT INTO prodotti_marketplace (
-             artigiano_id, titolo, categoria, sottocategoria, condizione, stato_prodotto,
+             artigiano_id, azienda_id, titolo, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
              descrizione, prezzo, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
@@ -3944,31 +4120,38 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (path === "/annunci/privato") {
         if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
-        if (!isValidAnnuncioCategory(b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
+        const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
+        if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
         const docId = newUuidOrHex();
         const createdAt = nowIsoCore();
         const zona = String(b.zona || "").trim();
         const tel = String(b.telefono || "").trim();
         const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
         const stato = condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
+        const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
         const inserted = await edgeQuery(
           `INSERT INTO mercatino (
-             id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
              prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
              venditore_privato, owner_id, immagine_url, foto, created_at
            ) VALUES (
-             $1, 'usato', $2, $3, $4, $5, $6, $7,
-             $8, 'fisso', 'fisso', $9, $10, TRUE, TRUE, FALSE,
-             NULL, $11, FALSE, $12, $13,
-             TRUE, $14, $15, '[]'::jsonb, $16::timestamptz
+             $1, 'usato', $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, 'fisso', 'fisso', $12, $13, TRUE, TRUE, FALSE,
+             NULL, $14, FALSE, $15, $16,
+             TRUE, $17, $18, '[]'::jsonb, $19::timestamptz
            ) RETURNING *`,
           [
             docId,
             String(b.titolo || "").trim(),
             String(b.descrizione || "").trim(),
-            resolveAnnuncioCategoryCore(String(b.categoria).trim()),
-            String(b.sottocategoria || "").trim() || null,
+            resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
+            resolvedCatFields.sottocategoria,
+            categoriaId,
+            resolvedCatFields.categoria_slug,
+            resolvedCatFields.categoria_path,
             zona,
             zona,
             Number(b.prezzo),
@@ -3992,7 +4175,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (az.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
       const tipo = String(b.tipo || "").trim().toLowerCase();
       if (!(TIPI_ANNUNCI_CORE as readonly string[]).includes(tipo)) return jsonRes({ detail: "Tipo annuncio non valido" }, 400);
-      if (!isValidAnnuncioCategory(b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
+      const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
+      if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
 
       const isNoleggio = tipo === "noleggio";
       const condizione = isNoleggio
@@ -4006,26 +4190,32 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const docId = newUuidOrHex();
       const createdAt = nowIsoCore();
       const attivo = b.attivo !== false;
+      const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
 
       const inserted = await edgeQuery(
         `INSERT INTO mercatino (
-           id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
+           id, tipo, titolo, descrizione, categoria, sottocategoria,
+           categoria_id, categoria_slug, categoria_path, comune, zona,
            prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            owner_id, foto, created_at
          ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8,
-           $9, $10, $11, $12, $13, $14, $15, FALSE,
-           $16, $17, $18, $19, $20,
-           $21, '[]'::jsonb, $22::timestamptz
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, $17, $18, FALSE,
+           $19, $20, $21, $22, $23,
+           $24, '[]'::jsonb, $25::timestamptz
          ) RETURNING *`,
         [
           docId,
           tipo,
           String(b.titolo || "").trim(),
           String(b.descrizione || "").trim(),
-          resolveAnnuncioCategoryCore(String(b.categoria).trim()),
-          String(b.sottocategoria || "").trim() || null,
+          resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
+          resolvedCatFields.sottocategoria,
+          categoriaId,
+          resolvedCatFields.categoria_slug,
+          resolvedCatFields.categoria_path,
           zona,
           zona,
           Number(b.prezzo),
@@ -4065,20 +4255,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const { rows: pmRows } = await edgeQuery(
             `SELECT
                pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+               pm.categoria_id, pm.categoria_slug, pm.categoria_path,
                pm.condizione, pm.stato_prodotto, pm.prezzo,
                pm.disponibilita, pm.immagine_url, pm.creato_il,
                a.nome_ditta, a.email AS azienda_email, a.citta,
-               az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+               COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+               COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+               az.telefono AS azienda_telefono,
+               az.zone AS azienda_zone,
                COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                COALESCE(az.rating, 0) AS rating,
                COALESCE(az.recensioni_count, 0) AS recensioni
              FROM prodotti_marketplace pm
-             JOIN artigiani a ON a.id = pm.artigiano_id
+             LEFT JOIN artigiani a ON a.id = pm.artigiano_id
              LEFT JOIN LATERAL (
-               SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count, suspended
+               SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
                FROM aziende
-               WHERE LOWER(email) = LOWER(a.email)
-               ORDER BY created_at DESC
+               WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                  OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
                LIMIT 1
              ) az ON TRUE
              WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
@@ -4086,7 +4281,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [pmNumId]
           );
           if (!pmRows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-          return jsonRes(mapProdottoMarketplaceRow(pmRows[0]));
+          return jsonRes(
+            mapProdottoMarketplaceRow({
+              ...pmRows[0],
+              citta: pmRows[0].citta || (Array.isArray(pmRows[0].azienda_zone) ? pmRows[0].azienda_zone[0] : ""),
+            })
+          );
         }
 
         const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
@@ -4106,16 +4306,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const { rows: pmRows } = await edgeQuery(
           `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.zone AS az_zone, az.owner_id AS az_owner_id,
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             SELECT id, nome, telefono, zone, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4144,16 +4345,31 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 ? Boolean(b.disponibilita)
                 : Boolean(curPm.disponibilita !== false);
 
+          const catInput = b.categoria !== undefined ? b.categoria : curPm.categoria;
+          const subInput = b.sottocategoria !== undefined ? b.sottocategoria : curPm.sottocategoria;
+          const slugInput =
+            b.categoria_slug !== undefined
+              ? b.categoria_slug
+              : b.categoria === undefined && b.sottocategoria === undefined
+                ? curPm.categoria_slug
+                : "";
+          const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
+          const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
+
           const upd = await edgeQuery(
             `UPDATE prodotti_marketplace SET
                titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
-               condizione = $5, stato_prodotto = $6, prezzo = $7, disponibilita = $8
-             WHERE id = $9 RETURNING *`,
+               categoria_id = $5, categoria_slug = $6, categoria_path = $7,
+               condizione = $8, stato_prodotto = $9, prezzo = $10, disponibilita = $11
+             WHERE id = $12 RETURNING *`,
             [
               b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
               b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
-              b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : curPm.categoria,
-              b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : curPm.sottocategoria,
+              catFields.categoria || curPm.categoria,
+              catFields.sottocategoria,
+              nextCatId,
+              catFields.categoria_slug,
+              catFields.categoria_path,
               nextCond,
               nextCond,
               b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
@@ -4166,7 +4382,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ...upd.rows[0],
               nome_ditta: curPm.nome_ditta,
               azienda_email: curPm.artigiano_email,
-              citta: curPm.citta,
+              citta: curPm.citta || (Array.isArray(curPm.az_zone) ? curPm.az_zone[0] : ""),
               azienda_id: curPm.az_id,
               azienda_nome: curPm.az_nome,
               azienda_telefono: curPm.az_telefono,
@@ -4208,18 +4424,33 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : cur.stato
           : cur.stato;
 
+        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria;
+        const subInput = b.sottocategoria !== undefined ? b.sottocategoria : cur.sottocategoria;
+        const slugInput =
+          b.categoria_slug !== undefined
+            ? b.categoria_slug
+            : b.categoria === undefined && b.sottocategoria === undefined
+              ? cur.categoria_slug
+              : "";
+        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
+        const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
+
         const updated = await edgeQuery(
           `UPDATE mercatino SET
              titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
-             zona = $5, comune = $6, prezzo = $7, unita = $8, unita_misura = $9,
-             stato = $10, condizione = $11, azienda_telefono = $12, contatto_telefono = $13,
-             attivo = $14, disponibile = $15, venduto = $16
-           WHERE id::text = $17 RETURNING *`,
+             categoria_id = $5, categoria_slug = $6, categoria_path = $7,
+             zona = $8, comune = $9, prezzo = $10, unita = $11, unita_misura = $12,
+             stato = $13, condizione = $14, azienda_telefono = $15, contatto_telefono = $16,
+             attivo = $17, disponibile = $18, venduto = $19
+           WHERE id::text = $20 RETURNING *`,
           [
             b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
-            b.categoria !== undefined ? resolveAnnuncioCategoryCore(String(b.categoria).trim()) : cur.categoria,
-            b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() || null : cur.sottocategoria,
+            catFields.categoria || cur.categoria,
+            catFields.sottocategoria,
+            nextCatId,
+            catFields.categoria_slug,
+            catFields.categoria_path,
             nextZona,
             nextZona,
             b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
@@ -4259,16 +4490,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const { rows: pmRows } = await edgeQuery(
           `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.zone AS az_zone, az.owner_id AS az_owner_id,
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             SELECT id, nome, telefono, zone, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4301,7 +4533,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ...upd.rows[0],
             nome_ditta: curPm.nome_ditta,
             azienda_email: curPm.artigiano_email,
-            citta: curPm.citta,
+            citta: curPm.citta || (Array.isArray(curPm.az_zone) ? curPm.az_zone[0] : ""),
             azienda_id: curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
@@ -4408,16 +4640,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const { rows: pmRows } = await edgeQuery(
           `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.zone AS az_zone, az.owner_id AS az_owner_id,
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
-           JOIN artigiani a ON a.id = pm.artigiano_id
+           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             SELECT id, nome, telefono, zone, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
-             WHERE LOWER(email) = LOWER(a.email)
-             ORDER BY created_at DESC
+             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -4445,7 +4678,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ...upd.rows[0],
             nome_ditta: curPm.nome_ditta,
             azienda_email: curPm.artigiano_email,
-            citta: curPm.citta,
+            citta: curPm.citta || (Array.isArray(curPm.az_zone) ? curPm.az_zone[0] : ""),
             azienda_id: curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
@@ -4545,16 +4778,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pmNums.length > 0
             ? edgeQuery(
                 `SELECT pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+                        pm.categoria_id, pm.categoria_slug, pm.categoria_path,
                         pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita, pm.immagine_url, pm.creato_il,
                         a.nome_ditta, a.email AS azienda_email, a.citta,
-                        az.id AS azienda_id, az.nome AS azienda_nome, az.telefono AS azienda_telefono,
+                        COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+                        COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+                        az.telefono AS azienda_telefono,
+                        az.zone AS azienda_zone,
                         COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                         COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
                  FROM prodotti_marketplace pm
-                 JOIN artigiani a ON a.id = pm.artigiano_id
+                 LEFT JOIN artigiani a ON a.id = pm.artigiano_id
                  LEFT JOIN LATERAL (
-                   SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
-                   FROM aziende WHERE LOWER(email) = LOWER(a.email) ORDER BY created_at DESC LIMIT 1
+                   SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count
+                   FROM aziende
+                   WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                      OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+                   ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC LIMIT 1
                  ) az ON TRUE
                  WHERE pm.id = ANY($1::int[])`,
                 [pmNums]
@@ -4567,7 +4807,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           if (m) byId.set(String(m.id), m);
         }
         for (const r of pmRes.rows) {
-          const p = mapProdottoMarketplaceRow(r);
+          const p = mapProdottoMarketplaceRow({
+            ...r,
+            citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
+          });
           if (p) byId.set(String(p.id), p);
         }
         return jsonRes(favIds.map((id) => byId.get(id)).filter(Boolean));

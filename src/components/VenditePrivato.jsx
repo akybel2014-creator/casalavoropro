@@ -13,13 +13,16 @@ import { useAuth } from "@/context/AuthContext";
 import {
     DEFAULT_ANNUNCI_META,
     getAnnunciSubcategoriesFor,
+    getCascadeLevelsForCategory,
     mergeAnnunciMeta,
     resolveAnnuncioCategory,
+    resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const MAX = 10;
-const EMPTY = { titolo: "", descrizione: "", categoria: "", sottocategoria: "", zona: "", prezzo: "", stato: "Buono", telefono: "" };
+const LEVEL_NONE_VALUE = "__none__";
+const EMPTY = { titolo: "", descrizione: "", categoria: "", sottocategoria: "", categoria_slug: "", zona: "", prezzo: "", stato: "Buono", telefono: "" };
 const rid = () => Math.random().toString(36).slice(2);
 
 function VendiDialog({ meta, record, onSaved, trigger }) {
@@ -38,13 +41,22 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         if (open) {
             if (record) {
                 const resolvedCat = resolveAnnuncioCategory(record.categoria);
-                const subList = getAnnunciSubcategoriesFor(resolvedCat, meta?.sottocategorie);
+                const resolvedNode = resolveProductCategoryNode(
+                    meta,
+                    resolvedCat,
+                    record.sottocategoria || "",
+                    record.categoria_slug || ""
+                );
+                const finalCat = resolvedNode ? resolvedNode.root_nome : (resolvedCat || "");
+                const finalSub = resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (record.sottocategoria || "");
+                const finalSlug = resolvedNode ? resolvedNode.slug : (record.categoria_slug || "");
+                const subList = getAnnunciSubcategoriesFor(finalCat, meta?.sottocategorie);
                 setF({
-                    titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: resolvedCat || "",
-                    sottocategoria: record.sottocategoria || "", zona: record.zona || "", prezzo: record.prezzo ?? "",
+                    titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: finalCat,
+                    sottocategoria: finalSub, categoria_slug: finalSlug, zona: record.zona || "", prezzo: record.prezzo ?? "",
                     stato: record.stato || "Buono", telefono: record.azienda_telefono || "",
                 });
-                setCustomSubMode(Boolean(record.sottocategoria) && !subList.includes(record.sottocategoria));
+                setCustomSubMode(Boolean(finalSub) && !resolvedNode && !subList.includes(finalSub));
                 setFoto(Array.isArray(record.foto) ? record.foto : []);
                 setCurrentId(record.id);
             } else {
@@ -57,9 +69,48 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
     const effectiveMeta = meta || DEFAULT_ANNUNCI_META;
     const sottocats = getAnnunciSubcategoriesFor(f.categoria, effectiveMeta?.sottocategorie);
+    const cascade = getCascadeLevelsForCategory(effectiveMeta, f.categoria, f.sottocategoria, f.categoria_slug);
     const safeFoto = Array.isArray(foto) ? foto : [];
     const safeStaged = Array.isArray(staged) ? staged : [];
     const total = safeFoto.length + safeStaged.length;
+
+    const handleCategoryChange = (v) => {
+        setCustomSubMode(false);
+        const rootNode = resolveProductCategoryNode(effectiveMeta, v);
+        const nextSlug = rootNode && rootNode.depth === 1 ? rootNode.slug : "";
+        setF((p) => ({
+            ...p,
+            categoria: v,
+            sottocategoria: "",
+            categoria_slug: nextSlug,
+        }));
+    };
+
+    const handleCascadeLevelSelect = (levelIdx, val) => {
+        if (val === "__custom__") {
+            setCustomSubMode(true);
+            setF((p) => ({ ...p, sottocategoria: "", categoria_slug: "" }));
+            return;
+        }
+        setCustomSubMode(false);
+        if (val === LEVEL_NONE_VALUE) {
+            const parentNode = levelIdx > 0 ? cascade.selectedNodes[levelIdx - 1] : cascade.rootNode;
+            setF((p) => ({
+                ...p,
+                sottocategoria: parentNode?.sub_path || "",
+                categoria_slug: parentNode?.slug || "",
+            }));
+            return;
+        }
+        const level = cascade.levels[levelIdx];
+        const chosen = level?.options?.find((opt) => opt.slug === val);
+        if (!chosen) return;
+        setF((p) => ({
+            ...p,
+            sottocategoria: chosen.sub_path || chosen.nome,
+            categoria_slug: chosen.slug,
+        }));
+    };
 
     // ---------- Foto: upload immediato (quando l'annuncio esiste già) ----------
     const uploadFilesNow = async (id, files) => {
@@ -154,20 +205,23 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         if (f.telefono.trim().length < 5) return toast.error("Inserisci un numero di telefono per i contatti.");
         setBusy(true);
         try {
+            const payload = {
+                titolo: f.titolo.trim(),
+                descrizione: f.descrizione.trim(),
+                categoria: f.categoria,
+                sottocategoria: f.sottocategoria || null,
+                categoria_slug: String(f.categoria_slug || "").trim() || null,
+                zona: f.zona.trim(),
+                prezzo: Number(f.prezzo),
+                stato: f.stato,
+                telefono: f.telefono.trim(),
+            };
             if (currentId) {
-                await api.put(`/annunci/${currentId}`, {
-                    titolo: f.titolo.trim(), descrizione: f.descrizione.trim(), categoria: f.categoria,
-                    sottocategoria: f.sottocategoria || null, zona: f.zona.trim(), prezzo: Number(f.prezzo),
-                    stato: f.stato, telefono: f.telefono.trim(),
-                });
+                await api.put(`/annunci/${currentId}`, payload);
                 if (staged.length) await uploadStaged(currentId);
                 toast.success("Annuncio aggiornato.");
             } else {
-                const { data } = await api.post("/annunci/privato", {
-                    titolo: f.titolo.trim(), descrizione: f.descrizione.trim(), categoria: f.categoria,
-                    sottocategoria: f.sottocategoria || null, zona: f.zona.trim(), prezzo: Number(f.prezzo),
-                    stato: f.stato, telefono: f.telefono.trim(),
-                });
+                const { data } = await api.post("/annunci/privato", payload);
                 if (staged.length) await uploadStaged(data.id);
                 toast.success(`Prodotto pubblicato!${staged.length ? ` ${staged.length} foto caricate.` : ""}`);
             }
@@ -197,7 +251,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Categoria</Label>
-                            <Select value={f.categoria} onValueChange={(v) => { setCustomSubMode(false); set("categoria", v); set("sottocategoria", ""); }}>
+                            <Select value={f.categoria} onValueChange={handleCategoryChange}>
                                 <SelectTrigger data-testid="vendi-categoria" className={inputCls}><SelectValue placeholder="Scegli" /></SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {(Array.isArray(effectiveMeta?.categorie) ? effectiveMeta.categorie : []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
@@ -206,36 +260,85 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         </div>
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Sottocategoria</Label>
-                            <Select
-                                key={f.categoria || "none"}
-                                value={customSubMode ? "__custom__" : sottocats.includes(f.sottocategoria) ? f.sottocategoria : undefined}
-                                onValueChange={(v) => {
-                                    if (v === "__custom__") {
-                                        setCustomSubMode(true);
-                                        set("sottocategoria", "");
-                                    } else {
-                                        setCustomSubMode(false);
-                                        set("sottocategoria", v);
-                                    }
-                                }}
-                                disabled={!f.categoria}
-                            >
-                                <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Scegli sottocategoria (facoltativa)" : "Prima scegli una categoria"} /></SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                                    <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            {customSubMode && (
-                                <Input
-                                    value={f.sottocategoria}
-                                    onChange={(e) => set("sottocategoria", e.target.value)}
-                                    placeholder="Inserisci sottocategoria"
-                                    className={`${inputCls} mt-2`}
-                                />
+                            {cascade.isTreeRoot && cascade.levels[0] && !customSubMode ? (
+                                <Select
+                                    key={`${f.categoria || "none"}-lvl0`}
+                                    value={cascade.levels[0]?.selectedNode?.slug || undefined}
+                                    onValueChange={(v) => handleCascadeLevelSelect(0, v)}
+                                    disabled={!f.categoria}
+                                >
+                                    <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="Scegli sottocategoria (facoltativa)" /></SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectItem value={LEVEL_NONE_VALUE}>Tutte / Nessuna</SelectItem>
+                                        {cascade.levels[0].options.map((opt) => (
+                                            <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                        ))}
+                                        <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            ) : (
+                                <>
+                                    <Select
+                                        key={f.categoria || "none"}
+                                        value={customSubMode ? "__custom__" : sottocats.includes(f.sottocategoria) ? f.sottocategoria : undefined}
+                                        onValueChange={(v) => {
+                                            if (v === "__custom__") {
+                                                setCustomSubMode(true);
+                                                setF((p) => ({ ...p, sottocategoria: "", categoria_slug: "" }));
+                                            } else {
+                                                setCustomSubMode(false);
+                                                const node = resolveProductCategoryNode(effectiveMeta, f.categoria, v);
+                                                setF((p) => ({ ...p, sottocategoria: v, categoria_slug: node?.slug || "" }));
+                                            }
+                                        }}
+                                        disabled={!f.categoria}
+                                    >
+                                        <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Scegli sottocategoria (facoltativa)" : "Prima scegli una categoria"} /></SelectTrigger>
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                                            <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    {customSubMode && (
+                                        <Input
+                                            value={f.sottocategoria}
+                                            onChange={(e) => setF((p) => ({ ...p, sottocategoria: e.target.value, categoria_slug: "" }))}
+                                            placeholder="Inserisci sottocategoria"
+                                            className={`${inputCls} mt-2`}
+                                        />
+                                    )}
+                                </>
                             )}
                         </div>
                     </div>
+                    {cascade.isTreeRoot && !customSubMode && cascade.levels.length > 1 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {cascade.levels.slice(1).map((lvl, sliceIdx) => {
+                                const levelIdx = sliceIdx + 1;
+                                const parentName = cascade.selectedNodes[levelIdx - 1]?.nome || f.categoria;
+                                const labelText = lvl.depth === 3 ? "Tipologia prodotto" : "Dettaglio prodotto";
+                                return (
+                                    <div key={lvl.depth} className="space-y-1.5">
+                                        <Label className="text-slate-300 text-xs">{labelText}</Label>
+                                        <Select
+                                            value={lvl.selectedNode?.slug || LEVEL_NONE_VALUE}
+                                            onValueChange={(v) => handleCascadeLevelSelect(levelIdx, v)}
+                                        >
+                                            <SelectTrigger data-testid={`vendi-sottocategoria-level-${lvl.depth}`} className={inputCls}>
+                                                <SelectValue placeholder={`Scegli in ${parentName}`} />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                <SelectItem value={LEVEL_NONE_VALUE}>Tutto in {parentName}</SelectItem>
+                                                {lvl.options.map((opt) => (
+                                                    <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Zona</Label>

@@ -44,11 +44,11 @@ function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Bag
     return {
         mode: "create",
         id: "",
-        tipo: "usato",
+        tipo: "nuovo",
         titolo: "",
         prezzo: "",
         unita_misura: "fisso",
-        stato: "Buono",
+        stato: "Nuovo",
         cauzione: "",
         categoria: defaultCat,
         sottocategoria: "",
@@ -158,7 +158,13 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
     const openEditModal = (item) => {
         loadMetaAndCompanies();
-        const isUsato = item.tipo === "usato" || item.tipo === "vendita" || item.tipo === "marketplace";
+        const isNoleggio = item.tipo === "noleggio";
+        const isNuovo =
+            !isNoleggio &&
+            (item.tipo === "nuovo" ||
+                String(item.condizione || "").toLowerCase() === "nuovo" ||
+                String(item.stato || "").toLowerCase() === "nuovo");
+        const resolvedTipo = isNoleggio ? "noleggio" : isNuovo ? "nuovo" : "usato";
         const isPrivato = Boolean(item.venditore_privato) || !item.azienda_id;
         const normalizedFoto = Array.isArray(item.foto)
             ? item.foto
@@ -186,11 +192,11 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
         setFormModal({
             mode: "edit",
             id: item.id,
-            tipo: isUsato ? "usato" : "noleggio",
+            tipo: resolvedTipo,
             titolo: item.titolo || "",
             prezzo: item.prezzo !== undefined && item.prezzo !== null ? String(item.prezzo) : "",
-            unita_misura: item.unita_misura || item.unita || (isUsato ? "fisso" : "giorno"),
-            stato: item.stato || "Buono",
+            unita_misura: item.unita_misura || item.unita || (isNoleggio ? "giorno" : "fisso"),
+            stato: isNuovo ? "Nuovo" : item.stato || "Buono",
             cauzione: item.cauzione !== undefined && item.cauzione !== null ? String(item.cauzione) : "",
             categoria: nextCat,
             sottocategoria: nextSub,
@@ -314,19 +320,39 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             }
             const mainImg = formModal.immagine_url.trim() || finalFoto[0]?.path || null;
 
+            const resolvedNode = resolveProductCategoryNode(
+                meta,
+                formModal.categoria || "Bagno",
+                formModal.sottocategoria || "",
+                formModal.categoria_slug || ""
+            );
+
             const payload = {
                 tipo: formModal.tipo,
+                condizione:
+                    formModal.tipo === "nuovo"
+                        ? "nuovo"
+                        : formModal.tipo === "usato"
+                          ? "usato"
+                          : null,
                 titolo: formModal.titolo.trim(),
                 prezzo: numPrezzo,
                 unita_misura: formModal.unita_misura || (formModal.tipo === "noleggio" ? "giorno" : "fisso"),
-                stato: formModal.tipo === "usato" ? formModal.stato || "Buono" : null,
+                stato:
+                    formModal.tipo === "nuovo"
+                        ? "Nuovo"
+                        : formModal.tipo === "usato"
+                          ? formModal.stato || "Buono"
+                          : null,
                 cauzione:
                     formModal.tipo === "noleggio" && formModal.cauzione !== ""
                         ? Number(formModal.cauzione)
                         : null,
                 categoria: formModal.categoria || "Bagno",
                 sottocategoria: formModal.sottocategoria || null,
-                categoria_slug: String(formModal.categoria_slug || "").trim() || null,
+                categoria_id: resolvedNode?.id ?? null,
+                categoria_slug: String(formModal.categoria_slug || resolvedNode?.slug || "").trim() || null,
+                categoria_path: resolvedNode?.path || null,
                 comune: formModal.comune.trim(),
                 zona: formModal.comune.trim(),
                 descrizione: formModal.descrizione.trim(),
@@ -486,7 +512,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                             Prodotti &amp; Annunci Marketplace
                         </h2>
                         <p className="text-xs text-slate-400 mt-0.5">
-                            Modera, sospendi, modifica o pubblica nuovi prodotti (usato e noleggio) associati alle aziende o ai venditori privati.
+                            Modera, sospendi, modifica o pubblica nuovi prodotti (nuovo, usato e noleggio) associati alle aziende o ai venditori privati.
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -547,7 +573,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                <SelectItem value="all">Usato + Noleggio</SelectItem>
+                                <SelectItem value="all">Tutti i tipi (Nuovo + Usato + Noleggio)</SelectItem>
+                                <SelectItem value="nuovo">Solo Nuovo</SelectItem>
                                 <SelectItem value="usato">Solo Usato</SelectItem>
                                 <SelectItem value="noleggio">Solo Noleggio</SelectItem>
                             </SelectContent>
@@ -594,8 +621,13 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                             <tbody className="divide-y divide-white/5">
                                 {items.map((item) => {
                                     const isBusy = actionBusyId === item.id;
-                                    const isUsato =
-                                        item.tipo === "usato" || item.tipo === "vendita" || item.tipo === "marketplace";
+                                    const isNoleggio = item.tipo === "noleggio";
+                                    const isNuovo =
+                                        !isNoleggio &&
+                                        (item.tipo === "nuovo" ||
+                                            String(item.condizione || "").toLowerCase() === "nuovo" ||
+                                            String(item.stato || "").toLowerCase() === "nuovo");
+                                    const isUsato = !isNoleggio && !isNuovo;
                                     const isSold = Boolean(item.venduto);
                                     const isActive = item.attivo !== false && item.disponibile !== false && !isSold;
                                     const isPrivato = Boolean(item.venditore_privato) || !item.azienda_id;
@@ -623,22 +655,29 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                                             <span
                                                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                                                    isUsato
-                                                                        ? "bg-emerald-500/20 text-emerald-300"
-                                                                        : "bg-brand/20 text-brand"
+                                                                    isNuovo
+                                                                        ? "bg-sky-500/20 text-sky-300"
+                                                                        : isUsato
+                                                                          ? "bg-emerald-500/20 text-emerald-300"
+                                                                          : "bg-brand/20 text-brand"
                                                                 }`}
                                                             >
-                                                                {isUsato ? (
+                                                                {isNuovo ? (
+                                                                    <Package className="h-2.5 w-2.5" />
+                                                                ) : isUsato ? (
                                                                     <Recycle className="h-2.5 w-2.5" />
                                                                 ) : (
                                                                     <Truck className="h-2.5 w-2.5" />
                                                                 )}
-                                                                {isUsato ? "Usato" : "Noleggio"}
+                                                                {isNuovo ? "Nuovo" : isUsato ? "Usato" : "Noleggio"}
                                                             </span>
-                                                            {item.categoria && (
+                                                            {(item.categoria_path || item.categoria) && (
                                                                 <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
                                                                     <Tag className="h-2.5 w-2.5 text-brand" />
-                                                                    {item.categoria}
+                                                                    {item.categoria_path ||
+                                                                        (item.sottocategoria
+                                                                            ? `${item.categoria} > ${item.sottocategoria}`
+                                                                            : item.categoria)}
                                                                 </span>
                                                             )}
                                                         </div>
@@ -662,7 +701,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                             Cauzione: {Number(item.cauzione).toLocaleString("it-IT")} €
                                                         </p>
                                                     )}
-                                                {isUsato && item.stato && (
+                                                {(isUsato || isNuovo) && item.stato && (
                                                     <p className="text-[11px] text-slate-400 mt-0.5">
                                                         Stato: {item.stato}
                                                     </p>
@@ -845,22 +884,32 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
                         <form onSubmit={handleSaveModal} className="space-y-4">
                             {/* Tipo annuncio */}
-                            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-navy/70 border border-white/10">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 rounded-2xl bg-navy/70 border border-white/10">
                                 {[
+                                    { key: "nuovo", label: "Marketplace Nuovo", icon: Package },
                                     { key: "usato", label: "Vendita Usato", icon: Recycle },
                                     { key: "noleggio", label: "Noleggio Mezzo / Attrezzo", icon: Truck },
                                 ].map((opt) => (
                                     <button
                                         key={opt.key}
                                         type="button"
+                                        data-testid={`admin-mercatino-modal-tipo-${opt.key}`}
                                         onClick={() =>
                                             setFormModal((p) => ({
                                                 ...p,
                                                 tipo: opt.key,
                                                 unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
+                                                stato:
+                                                    opt.key === "nuovo"
+                                                        ? "Nuovo"
+                                                        : opt.key === "usato"
+                                                          ? p.stato === "Nuovo"
+                                                              ? "Buono"
+                                                              : p.stato || "Buono"
+                                                          : p.stato,
                                             }))
                                         }
-                                        className={`inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold transition-colors ${
+                                        className={`inline-flex items-center justify-center gap-2 rounded-xl py-2.5 px-2 text-xs font-semibold transition-colors ${
                                             formModal.tipo === opt.key
                                                 ? "bg-brand text-white shadow"
                                                 : "text-slate-400 hover:text-white"
@@ -1029,7 +1078,14 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     />
                                 </div>
 
-                                {formModal.tipo === "usato" ? (
+                                {formModal.tipo === "nuovo" ? (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-300">Condizione prodotto</Label>
+                                        <div className="h-10 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 flex items-center text-xs font-semibold text-sky-300">
+                                            Nuovo (Marketplace Nuovo)
+                                        </div>
+                                    </div>
+                                ) : formModal.tipo === "usato" ? (
                                     <div className="space-y-1.5">
                                         <Label className="text-slate-300">Condizioni usato</Label>
                                         <Select
@@ -1040,11 +1096,13 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                                {meta.stati_usato.map((st) => (
-                                                    <SelectItem key={st} value={st}>
-                                                        {st}
-                                                    </SelectItem>
-                                                ))}
+                                                {meta.stati_usato
+                                                    .filter((st) => st !== "Nuovo")
+                                                    .map((st) => (
+                                                        <SelectItem key={st} value={st}>
+                                                            {st}
+                                                        </SelectItem>
+                                                    ))}
                                             </SelectContent>
                                         </Select>
                                     </div>

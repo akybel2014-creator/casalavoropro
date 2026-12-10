@@ -7423,7 +7423,7 @@ apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, r
 apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
   const q = String(req.query.q || "").trim();
   const tipoRaw = String(req.query.tipo || "all").trim().toLowerCase();
-  const tipo = ["noleggio", "usato"].includes(tipoRaw) ? tipoRaw : "all";
+  const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
   const statusRaw = String(req.query.status || "all").trim().toLowerCase();
   const statusFilter = ["active", "suspended", "sold"].includes(statusRaw) ? statusRaw : "all";
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
@@ -7435,8 +7435,14 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
       const params: any[] = [];
       let pIdx = 1;
 
-      if (tipo === "usato") {
-        conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+      if (tipo === "nuovo") {
+        conditions.push(
+          `(tipo = 'nuovo' OR LOWER(COALESCE(condizione, '')) = 'nuovo' OR (tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(stato, '')) = 'nuovo'))`
+        );
+      } else if (tipo === "usato") {
+        conditions.push(
+          `(tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(condizione, '')) <> 'nuovo' AND LOWER(COALESCE(stato, '')) <> 'nuovo')`
+        );
       } else if (tipo === "noleggio") {
         conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
       }
@@ -7451,7 +7457,7 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
 
       if (q) {
         conditions.push(
-          `(id::text ILIKE $${pIdx} OR COALESCE(titolo, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(categoria, '') ILIKE $${pIdx} OR COALESCE(comune, '') ILIKE $${pIdx} OR COALESCE(zona, '') ILIKE $${pIdx} OR COALESCE(azienda_nome, '') ILIKE $${pIdx})`
+          `(id::text ILIKE $${pIdx} OR COALESCE(titolo, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(categoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(categoria_path, '') ILIKE $${pIdx} OR COALESCE(comune, '') ILIKE $${pIdx} OR COALESCE(zona, '') ILIKE $${pIdx} OR COALESCE(azienda_nome, '') ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -7494,7 +7500,12 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
   const filtered = db.annunci.filter((a) => {
     const isSold = Boolean(a.venduto);
     const isActive = a.attivo !== false && !isSold;
-    if (tipo === "usato" && a.tipo === "noleggio") return false;
+    const isNuovo =
+      a.tipo === "nuovo" ||
+      String(a.condizione || "").toLowerCase() === "nuovo" ||
+      (a.tipo !== "noleggio" && String(a.stato || "").toLowerCase() === "nuovo");
+    if (tipo === "nuovo" && !isNuovo) return false;
+    if (tipo === "usato" && (a.tipo === "noleggio" || isNuovo)) return false;
     if (tipo === "noleggio" && a.tipo !== "noleggio") return false;
     if (statusFilter === "active" && !isActive) return false;
     if (statusFilter === "suspended" && (isActive || isSold)) return false;
@@ -7534,24 +7545,36 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     return;
   }
 
-  const tipoRaw = String(b.tipo || "usato").trim().toLowerCase();
-  const tipo = ["usato", "vendita", "marketplace"].includes(tipoRaw) ? "usato" : "noleggio";
+  const condRaw = String(b.condizione ?? b.stato ?? "").trim().toLowerCase();
+  const tipoRaw = String(b.tipo || (condRaw ? (condRaw === "usato" ? "usato" : "nuovo") : "usato")).trim().toLowerCase();
+  const tipo =
+    tipoRaw === "noleggio"
+      ? "noleggio"
+      : tipoRaw === "nuovo" || condRaw === "nuovo"
+        ? "nuovo"
+        : "usato";
+  const isNoleggio = tipo === "noleggio";
+  const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
   const prezzo = Number(b.prezzo);
   if (!Number.isFinite(prezzo) || prezzo < 0) {
     res.status(400).json({ detail: "Inserisci un prezzo valido." });
     return;
   }
 
-  const catFields = buildResolvedAnnuncioCategoryFields(b.categoria || "Altro", b.sottocategoria, b.categoria_slug);
-  const categoria = catFields.categoria || "Altro";
+  const catFields = buildResolvedAnnuncioCategoryFields(b.categoria || "Bagno", b.sottocategoria, b.categoria_slug);
+  const categoria = catFields.categoria || "Bagno";
   const sottocategoria = catFields.sottocategoria;
   const categoriaSlug = catFields.categoria_slug;
   const categoriaPath = catFields.categoria_path;
-  const comune = String(b.comune || b.zona || "").trim();
-  const zona = String(b.zona || b.comune || "").trim();
+  let comune = String(b.comune || b.zona || "").trim();
+  let zona = String(b.zona || b.comune || "").trim();
   const descrizione = String(b.descrizione || "").trim();
-  const unita = String(b.unita_misura || b.unita || (tipo === "noleggio" ? "giorno" : "fisso")).trim();
-  const stato = tipo === "usato" ? String(b.stato || "Buono").trim() : b.stato ? String(b.stato).trim() : null;
+  const unita = String(b.unita_misura || b.unita || (isNoleggio ? "giorno" : "fisso")).trim();
+  const stato = isNoleggio
+    ? (b.stato ? String(b.stato).trim() : null)
+    : condizione === "nuovo"
+      ? "Nuovo"
+      : String(b.stato || "Buono").trim();
   const cauzioneRaw = b.cauzione !== undefined && b.cauzione !== null && b.cauzione !== "" ? Number(b.cauzione) : null;
   const cauzione = cauzioneRaw !== null && Number.isFinite(cauzioneRaw) ? cauzioneRaw : null;
   const attivo = b.attivo !== undefined ? Boolean(b.attivo) : true;
@@ -7582,6 +7605,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           aziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
           if (!aziendaTelefono) aziendaTelefono = String(azRow.telefono || "");
           if (!contattoTelefono) contattoTelefono = String(azRow.telefono || "");
+          if (!comune && Array.isArray(azRow.zone) && azRow.zone[0]) comune = String(azRow.zone[0] || "").trim();
+          if (!zona && Array.isArray(azRow.zone) && azRow.zone[0]) zona = String(azRow.zone[0] || "").trim();
           if (!rawOwnerId) rawOwnerId = normalizeNullableId(azRow.owner_id);
         }
       }
@@ -7594,15 +7619,15 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
            venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, $19,
-           $20, $21, $22, $23, $24,
-           $25, $26, $27, $28::jsonb, TRUE, $29::timestamptz
+           $12, $13, $14, $15, $16, $17, $18, $19, $20,
+           $21, $22, $23, $24, $25,
+           $26, $27, $28, $29::jsonb, TRUE, $30::timestamptz
          )
          RETURNING *`,
         [
@@ -7621,6 +7646,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           unita,
           unita,
           stato,
+          condizione,
           cauzione,
           disponibile,
           attivo,
@@ -7656,6 +7682,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
       aziendaVerified = Boolean(az.verified);
       if (!aziendaTelefono) aziendaTelefono = az.telefono || "";
       if (!contattoTelefono) contattoTelefono = az.telefono || "";
+      if (!comune && Array.isArray(az.zone) && az.zone[0]) comune = String(az.zone[0] || "").trim();
+      if (!zona && Array.isArray(az.zone) && az.zone[0]) zona = String(az.zone[0] || "").trim();
       if (!ownerId) ownerId = az.owner_id || "";
     }
   }
@@ -7675,6 +7703,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     unita,
     unita_misura: unita,
     stato,
+    condizione,
     cauzione,
     disponibile,
     attivo,
@@ -7716,7 +7745,19 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
         return;
       }
       const nextTipoRaw = b.tipo !== undefined ? String(b.tipo).trim().toLowerCase() : String(cur.tipo || "noleggio");
-      const nextTipo = ["usato", "vendita", "marketplace"].includes(nextTipoRaw) ? "usato" : "noleggio";
+      const nextCondRaw = b.condizione !== undefined ? String(b.condizione || "").trim().toLowerCase() : String(cur.condizione || "").trim().toLowerCase();
+      const nextTipo =
+        nextTipoRaw === "noleggio"
+          ? "noleggio"
+          : nextTipoRaw === "nuovo" || (["vendita", "usato", "marketplace"].includes(nextTipoRaw) && nextCondRaw === "nuovo")
+            ? "nuovo"
+            : "usato";
+      const nextCondizione =
+        nextTipo === "noleggio"
+          ? null
+          : nextTipo === "nuovo"
+            ? "nuovo"
+            : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
       const nextPrezzo = b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo);
       if (!Number.isFinite(nextPrezzo) || nextPrezzo < 0) {
         res.status(400).json({ detail: "Prezzo non valido." });
@@ -7778,7 +7819,7 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
             : Number(b.cauzione)
           : cur.cauzione;
 
-      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Altro";
+      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Bagno";
       const subInput = b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria;
       const slugInput =
         b.categoria_slug !== undefined
@@ -7790,6 +7831,12 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
       const nextCatId = catFields.categoria_slug
         ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
         : null;
+      const nextStato =
+        nextTipo === "noleggio"
+          ? (b.stato !== undefined ? (b.stato ? String(b.stato).trim() : null) : cur.stato)
+          : nextCondizione === "nuovo"
+            ? "Nuovo"
+            : (b.stato !== undefined ? (b.stato ? String(b.stato).trim() : "Buono") : (cur.stato === "Nuovo" ? "Buono" : cur.stato || "Buono"));
 
       const updated = await neonQuery(
         `UPDATE mercatino SET
@@ -7807,25 +7854,26 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
            unita = $12,
            unita_misura = $12,
            stato = $13,
-           cauzione = $14,
-           disponibile = $15,
-           attivo = $16,
-           venduto = $17,
-           azienda_id = $18,
-           azienda_nome = $19,
-           azienda_verified = $20,
-           azienda_telefono = $21,
-           contatto_telefono = $22,
-           venditore_privato = $23,
-           immagine_url = $24,
-           foto = $25::jsonb
-         WHERE id::text = $26
+           condizione = $14,
+           cauzione = $15,
+           disponibile = $16,
+           attivo = $17,
+           venduto = $18,
+           azienda_id = $19,
+           azienda_nome = $20,
+           azienda_verified = $21,
+           azienda_telefono = $22,
+           contatto_telefono = $23,
+           venditore_privato = $24,
+           immagine_url = $25,
+           foto = $26::jsonb
+         WHERE id::text = $27
          RETURNING *`,
         [
           nextTipo,
           nextTitolo,
           b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-          catFields.categoria || "Altro",
+          catFields.categoria || "Bagno",
           catFields.sottocategoria,
           nextCatId,
           catFields.categoria_slug,
@@ -7834,7 +7882,8 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           nextZona,
           nextPrezzo,
           nextUnita,
-          b.stato !== undefined ? (b.stato ? String(b.stato).trim() : null) : cur.stato,
+          nextStato,
+          nextCondizione,
           nextCauzione,
           nextDisponibile,
           nextAttivo,
@@ -7874,13 +7923,24 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
     }
     item.titolo = nextT;
   }
-  if (b.tipo !== undefined) {
-    const tRaw = String(b.tipo).trim().toLowerCase();
-    item.tipo = ["usato", "vendita", "marketplace"].includes(tRaw) ? "usato" : "noleggio";
+  if (b.tipo !== undefined || b.condizione !== undefined) {
+    const tRaw = String(b.tipo ?? item.tipo ?? "noleggio").trim().toLowerCase();
+    const cRaw = String(b.condizione ?? "").trim().toLowerCase();
+    item.tipo = tRaw === "noleggio" ? "noleggio" : tRaw === "nuovo" || cRaw === "nuovo" ? "nuovo" : "usato";
+    item.condizione = item.tipo === "noleggio" ? null : item.tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato ?? item.condizione, "usato");
   }
   if (b.descrizione !== undefined) item.descrizione = String(b.descrizione);
-  if (b.categoria !== undefined) item.categoria = String(b.categoria).trim();
-  if (b.sottocategoria !== undefined) item.sottocategoria = b.sottocategoria ? String(b.sottocategoria).trim() : null;
+  if (b.categoria !== undefined || b.sottocategoria !== undefined || b.categoria_slug !== undefined) {
+    const catFields = buildResolvedAnnuncioCategoryFields(
+      b.categoria !== undefined ? b.categoria : item.categoria,
+      b.sottocategoria !== undefined ? b.sottocategoria : item.sottocategoria,
+      b.categoria_slug !== undefined ? b.categoria_slug : item.categoria_slug
+    );
+    item.categoria = catFields.categoria || item.categoria;
+    item.sottocategoria = catFields.sottocategoria;
+    item.categoria_slug = catFields.categoria_slug;
+    item.categoria_path = catFields.categoria_path;
+  }
   if (b.comune !== undefined || b.zona !== undefined) {
     const zVal = String(b.comune ?? b.zona).trim();
     item.comune = zVal;

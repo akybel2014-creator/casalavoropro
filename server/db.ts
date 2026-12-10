@@ -311,6 +311,34 @@ export async function importRowsIntoNeon(
 
   const schemaMeta = await getNeonSchemaMeta();
 
+  if (table === "mercatino") {
+    const slugs = Array.from(
+      new Set(normalized.map((r) => String(r.categoria_slug || "").trim()).filter(Boolean))
+    );
+    if (slugs.length > 0) {
+      try {
+        const catRes = await neonQuery(
+          `SELECT id, slug FROM categorie_prodotti WHERE slug = ANY($1::text[])`,
+          [slugs]
+        );
+        const bySlug = new Map<string, number>();
+        for (const r of catRes.rows) {
+          if (r?.slug && r?.id !== undefined && r?.id !== null) {
+            bySlug.set(String(r.slug), Number(r.id));
+          }
+        }
+        for (const row of normalized) {
+          if ((row.categoria_id === null || row.categoria_id === undefined) && row.categoria_slug) {
+            const foundId = bySlug.get(String(row.categoria_slug));
+            if (foundId !== undefined) row.categoria_id = foundId;
+          }
+        }
+      } catch {
+        // tabella opzionale se non ancora migrata
+      }
+    }
+  }
+
   return withNeonTransaction(async (client) => {
     let imported = 0;
     let skipped = 0;

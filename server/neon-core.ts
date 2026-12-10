@@ -3003,9 +3003,42 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const id = String(raw.id || "").trim() || newUuidOrHex();
     const titolo = String(raw.titolo || raw.title || "").trim();
     if (!titolo) throw new Error("Ogni riga della tabella 'mercatino' deve avere il campo 'titolo'.");
-    const tipoRaw = String(raw.tipo || "noleggio").trim().toLowerCase();
-    const tipo = ["vendita", "usato", "marketplace"].includes(tipoRaw) ? (tipoRaw === "marketplace" ? "usato" : tipoRaw) : "noleggio";
-    const unita = String(raw.unita || raw.unita_misura || (tipo === "noleggio" ? "giorno" : "fisso")).trim();
+    const condRaw = String(raw.condizione ?? raw.stato_prodotto ?? "").trim().toLowerCase();
+    const statoRaw = String(raw.stato || "").trim();
+    const tipoRaw = String(raw.tipo || (condRaw ? (condRaw === "usato" ? "usato" : "nuovo") : "noleggio")).trim().toLowerCase();
+    const tipo =
+      tipoRaw === "noleggio"
+        ? "noleggio"
+        : tipoRaw === "nuovo" || condRaw === "nuovo" || statoRaw.toLowerCase() === "nuovo"
+          ? "nuovo"
+          : ["vendita", "usato", "marketplace"].includes(tipoRaw)
+            ? "usato"
+            : "noleggio";
+    const isNoleggio = tipo === "noleggio";
+    const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(raw.condizione ?? raw.stato, "usato");
+    const unita = String(raw.unita || raw.unita_misura || (isNoleggio ? "giorno" : "fisso")).trim();
+    const stato = isNoleggio
+      ? (statoRaw || null)
+      : condizione === "nuovo"
+        ? "Nuovo"
+        : (statoRaw || "Buono");
+    const matchedNode = resolveProductCategoryNodeCore(
+      raw.categoria || "Bagno",
+      raw.sottocategoria || "",
+      raw.categoria_slug || raw.slug || ""
+    );
+    const categoria = matchedNode ? matchedNode.root_nome : String(raw.categoria || "Altro").trim();
+    const sottocategoria = matchedNode
+      ? (matchedNode.sub_path || (raw.sottocategoria ? String(raw.sottocategoria).trim() : null))
+      : (raw.sottocategoria ? String(raw.sottocategoria).trim() : null);
+    const categoria_slug = matchedNode
+      ? matchedNode.slug
+      : (raw.categoria_slug ? String(raw.categoria_slug).trim().toLowerCase() : null);
+    const categoria_path = matchedNode
+      ? matchedNode.path
+      : (raw.categoria_path ? String(raw.categoria_path).trim() : null);
+    const rawCatId = normalizeNumber(raw.categoria_id, null);
+    const categoria_id = rawCatId !== null && Number.isInteger(rawCatId) ? rawCatId : null;
     const comune = String(raw.comune || raw.zona || "").trim();
     const zona = String(raw.zona || raw.comune || "").trim();
     const disponibile = normalizeBoolean(raw.disponibile ?? raw.attivo, true);
@@ -3016,14 +3049,18 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       tipo,
       titolo,
       descrizione: String(raw.descrizione || "").trim(),
-      categoria: String(raw.categoria || "Altro").trim(),
-      sottocategoria: raw.sottocategoria ? String(raw.sottocategoria).trim() : null,
+      categoria,
+      sottocategoria,
+      categoria_id,
+      categoria_slug,
+      categoria_path,
       comune,
       zona,
       prezzo: normalizeNumber(raw.prezzo, 0) ?? 0,
       unita,
       unita_misura: unita,
-      stato: raw.stato ? String(raw.stato).trim() : null,
+      stato,
+      condizione,
       cauzione: normalizeNumber(raw.cauzione, null),
       disponibile,
       attivo: normalizeBoolean(raw.attivo ?? raw.disponibile, disponibile),
@@ -3243,12 +3280,16 @@ export function buildImportStatement(
              descrizione = EXCLUDED.descrizione,
              categoria = EXCLUDED.categoria,
              sottocategoria = EXCLUDED.sottocategoria,
+             categoria_id = COALESCE(EXCLUDED.categoria_id, mercatino.categoria_id),
+             categoria_slug = COALESCE(EXCLUDED.categoria_slug, mercatino.categoria_slug),
+             categoria_path = COALESCE(EXCLUDED.categoria_path, mercatino.categoria_path),
              comune = EXCLUDED.comune,
              zona = EXCLUDED.zona,
              prezzo = EXCLUDED.prezzo,
              unita = EXCLUDED.unita,
              unita_misura = EXCLUDED.unita_misura,
              stato = EXCLUDED.stato,
+             condizione = EXCLUDED.condizione,
              cauzione = EXCLUDED.cauzione,
              disponibile = EXCLUDED.disponibile,
              attivo = EXCLUDED.attivo,
@@ -3268,17 +3309,19 @@ export function buildImportStatement(
 
     return {
       text: `INSERT INTO mercatino (
-         id, tipo, titolo, descrizione, categoria, sottocategoria, comune, zona,
-         prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
+         id, tipo, titolo, descrizione, categoria, sottocategoria,
+         categoria_id, categoria_slug, categoria_path, comune, zona,
+         prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
          azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
          venditore_privato, owner_id, immagine_url, foto, rating, recensioni,
          created_by_admin, created_at
        ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8,
-         $9, $10, $11, $12, $13, $14, $15, $16,
-         $17, $18, $19, $20, $21,
-         $22, $23, $24, $25::jsonb, $26, $27,
-         $28, $29::timestamptz
+         $1, $2, $3, $4, $5, $6,
+         $7, $8, $9, $10, $11,
+         $12, $13, $14, $15, $16, $17, $18, $19, $20,
+         $21, $22, $23, $24, $25,
+         $26, $27, $28, $29::jsonb, $30, $31,
+         $32, $33::timestamptz
        ) ${conflictSql}`,
       params: [
         mercIdVal,
@@ -3287,12 +3330,16 @@ export function buildImportStatement(
         row.descrizione,
         row.categoria,
         row.sottocategoria,
+        row.categoria_id ?? null,
+        row.categoria_slug ?? null,
+        row.categoria_path ?? null,
         row.comune,
         row.zona,
         row.prezzo,
         row.unita,
         row.unita_misura,
         row.stato,
+        row.condizione ?? null,
         row.cauzione,
         row.disponibile,
         row.attivo,

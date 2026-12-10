@@ -22,10 +22,12 @@ import {
     Copy,
     UserPlus,
     Package,
+    Plus,
     Trash2,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
+import { resolveProductCategoryNode } from "@/lib/serviceCategories";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import AdminAziendePanel from "@/components/admin/AdminAziendePanel";
 import AdminMercatinoPanel from "@/components/admin/AdminMercatinoPanel";
+import AdminNuovoProdottoPanel from "@/components/admin/AdminNuovoProdottoPanel";
 
 const ADMIN_SESSION_STORAGE_KEY = "clpro_admin_session_token";
 
@@ -61,7 +64,7 @@ function adminHeaders() {
 
 const TABLE_LABELS = {
     aziende: "Aziende (directory)",
-    mercatino: "Marketplace (noleggio & usato)",
+    mercatino: "Marketplace (nuovo, usato & noleggio)",
     profili: "Profili utenti",
     statistiche_sito: "Statistiche sito",
     recensioni: "Recensioni aziende",
@@ -70,7 +73,7 @@ const TABLE_LABELS = {
 
 const TABLE_HINTS = {
     aziende: "Converte categorie e zone in text[] (da JSON array, {a,b} o valori separati da virgola/pipe) e foto/docs/location in jsonb.",
-    mercatino: "Converte foto in jsonb, prezzi e cauzioni in numeric, e disponibile/attivo/venduto in boolean.",
+    mercatino: "Supporta nuovo, usato e noleggio con gerarchia Bagno/Contract/Decor (categoria_id, categoria_slug, categoria_path) e azienda_id.",
     profili: "Importa utenti nella tabella profili. Se manca password_hash viene generato un hash sicuro casuale.",
     statistiche_sito: "Aggiorna contatori come homepage_visits convertendo count in bigint e metadata in jsonb.",
     recensioni: "Importa recensioni collegate ad azienda_id con voto numerico (1–5).",
@@ -105,17 +108,19 @@ const JSON_SAMPLES = {
         [
             {
                 id: "merc-demo-1",
-                tipo: "noleggio",
-                titolo: "Martello Demolitore Bosch GSH 11 E",
-                descrizione: "Potente demolitore SDS-max per lavori gravosi su muratura e cemento.",
-                categoria: "Elettroutensili",
-                comune: "Milano",
-                prezzo: 35,
-                unita_misura: "giorno",
-                cauzione: 100,
+                tipo: "nuovo",
+                condizione: "nuovo",
+                titolo: "Porta asciugamani a parete cromato",
+                descrizione: "Accessorio bagno nuovo con fissaggio a tasselli incluso.",
+                categoria: "Bagno",
+                sottocategoria: "Accessori per bagno > Porta asciugamani",
+                categoria_slug: "bagno/accessori-per-bagno/porta-asciugamani",
+                comune: "Rossano Veneto",
+                prezzo: 49.9,
+                unita_misura: "fisso",
                 disponibile: true,
-                azienda_nome: "EdilNoleggi Nord",
-                foto: [{ id: "m1", path: "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=800", filename: "demolitore.jpg" }],
+                azienda_nome: "Rebellato Vasco S.r.l.",
+                foto: [{ id: "m1", path: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=800", filename: "accessorio.jpg" }],
             },
         ],
         null,
@@ -180,8 +185,8 @@ const JSON_SAMPLES = {
 const CSV_SAMPLES = {
     aziende: `id,nome,categorie,zone,telefono,indirizzo,emergenze,verificata,foto
 az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,true,"[]"`,
-    mercatino: `id,tipo,titolo,categoria,comune,prezzo,unita_misura,disponibile,foto
-merc-csv-1,usato,"Scala telescopica in alluminio 5m","Lavori in quota",Bologna,140,fisso,true,"[]"`,
+    mercatino: `id,tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,comune,prezzo,unita_misura,disponibile,foto
+merc-csv-1,nuovo,nuovo,"Sedile doccia ribaltabile acciaio inox",Bagno,"Bagni per disabili > Sedili doccia",bagno/bagni-per-disabili/sedili-doccia,Vicenza,185,fisso,true,"[]"`,
     profili: `id,email,name,role,telefono
 prof-csv-1,mario.verdi@example.it,Mario Verdi,privato,+39 340 0001112`,
     statistiche_sito: `id,count,metadata
@@ -379,10 +384,16 @@ function parseProductsCatalogFile(text, fileName = "") {
             continue;
         }
         const sku = String(entries.sku ?? entries.codice ?? entries.code ?? entries.id ?? "").trim();
-        const categoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Colori e Vernici";
-        const sottocategoria = String(
+        const rawCategoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Bagno";
+        const rawSottocategoria = String(
             entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? ""
         ).trim() || null;
+        const rawSlug = String(entries.categoria_slug ?? entries.slug_categoria ?? "").trim() || null;
+        const resolvedNode = resolveProductCategoryNode(null, rawCategoria, rawSottocategoria || "", rawSlug || "");
+        const categoria = resolvedNode?.root_nome || rawCategoria;
+        const sottocategoria = resolvedNode?.sub_path || rawSottocategoria;
+        const categoria_slug = resolvedNode?.slug || rawSlug;
+        const categoria_path = resolvedNode?.path || (sottocategoria ? `${categoria} > ${sottocategoria}` : categoria);
         const rawCond = String(entries.condizione ?? entries.stato_prodotto ?? entries.stato ?? entries.modalita ?? "").trim().toLowerCase();
         const condizione = rawCond && (rawCond === "usato" || rawCond === "used" || rawCond.includes("usat")) ? "usato" : "nuovo";
         const descrizione = String(entries.descrizione ?? entries.description ?? entries.note ?? entries.dettagli ?? "").trim();
@@ -397,6 +408,8 @@ function parseProductsCatalogFile(text, fileName = "") {
             titolo,
             categoria,
             sottocategoria,
+            categoria_slug,
+            categoria_path,
             condizione,
             descrizione,
             prezzo,
@@ -417,7 +430,17 @@ export default function AdminImport() {
     const [loadingStatus, setLoadingStatus] = useState(true);
     const [adminKey, setAdminKey] = useState("");
     const [authBusy, setAuthBusy] = useState(false);
-    const [activeTab, setActiveTab] = useState("aziende");
+    const [activeTab, setActiveTab] = useState(() => {
+        try {
+            const tab = new URLSearchParams(window.location.search).get("tab");
+            if (["aziende", "mercatino", "nuovo", "import", "artigiano-link"].includes(tab || "")) {
+                return tab;
+            }
+        } catch {
+            // ignore
+        }
+        return "aziende";
+    });
 
     const [table, setTable] = useState("aziende");
     const [format, setFormat] = useState("auto");
@@ -872,6 +895,19 @@ export default function AdminImport() {
                             </button>
                             <button
                                 type="button"
+                                data-testid="admin-tab-nuovo"
+                                onClick={() => setActiveTab("nuovo")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "nuovo"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-brand/40"
+                                }`}
+                            >
+                                <Plus className="h-4 w-4" />
+                                Nuovo
+                            </button>
+                            <button
+                                type="button"
                                 data-testid="admin-tab-import"
                                 onClick={() => setActiveTab("import")}
                                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
@@ -904,6 +940,16 @@ export default function AdminImport() {
                                 adminHeaders={adminHeaders}
                                 onUnauthorized={handleUnauthorizedIfNeeded}
                                 onCountsChanged={loadStatus}
+                            />
+                        )}
+
+                        {activeTab === "nuovo" && (
+                            <AdminNuovoProdottoPanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCountsChanged={loadStatus}
+                                onOpenMercatinoList={() => setActiveTab("mercatino")}
                             />
                         )}
 

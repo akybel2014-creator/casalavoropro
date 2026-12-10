@@ -1769,7 +1769,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const q = String(url.searchParams.get("q") || "").trim();
         const tipoRaw = String(url.searchParams.get("tipo") || "all").trim().toLowerCase();
-        const tipo = ["noleggio", "usato"].includes(tipoRaw) ? tipoRaw : "all";
+        const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
         const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
         const statusFilter = ["active", "suspended", "sold"].includes(statusRaw) ? statusRaw : "all";
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
@@ -1779,8 +1779,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const params: any[] = [];
         let pIdx = 1;
 
-        if (tipo === "usato") {
-          conditions.push(`tipo IN ('vendita', 'usato', 'marketplace')`);
+        if (tipo === "nuovo") {
+          conditions.push(
+            `(tipo = 'nuovo' OR LOWER(COALESCE(condizione, '')) = 'nuovo' OR (tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(stato, '')) = 'nuovo'))`
+          );
+        } else if (tipo === "usato") {
+          conditions.push(
+            `(tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(condizione, '')) <> 'nuovo' AND LOWER(COALESCE(stato, '')) <> 'nuovo')`
+          );
         } else if (tipo === "noleggio") {
           conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
         }
@@ -1793,7 +1799,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         if (q) {
           conditions.push(
-            `(id::text ILIKE $${pIdx} OR COALESCE(titolo, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(categoria, '') ILIKE $${pIdx} OR COALESCE(comune, '') ILIKE $${pIdx} OR COALESCE(zona, '') ILIKE $${pIdx} OR COALESCE(azienda_nome, '') ILIKE $${pIdx})`
+            `(id::text ILIKE ${pIdx} OR COALESCE(titolo, '') ILIKE ${pIdx} OR COALESCE(descrizione, '') ILIKE ${pIdx} OR COALESCE(categoria, '') ILIKE ${pIdx} OR COALESCE(sottocategoria, '') ILIKE ${pIdx} OR COALESCE(categoria_path, '') ILIKE ${pIdx} OR COALESCE(comune, '') ILIKE ${pIdx} OR COALESCE(zona, '') ILIKE ${pIdx} OR COALESCE(azienda_nome, '') ILIKE ${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
@@ -1836,23 +1842,35 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!titolo) {
           return jsonRes({ detail: "Il titolo del prodotto è obbligatorio." }, 400);
         }
-        const tipoRaw = String(b.tipo || "usato").trim().toLowerCase();
-        const tipo = ["usato", "vendita", "marketplace"].includes(tipoRaw) ? "usato" : "noleggio";
+        const condRaw = String(b.condizione ?? b.stato ?? "").trim().toLowerCase();
+        const tipoRaw = String(b.tipo || (condRaw ? (condRaw === "usato" ? "usato" : "nuovo") : "usato")).trim().toLowerCase();
+        const tipo =
+          tipoRaw === "noleggio"
+            ? "noleggio"
+            : tipoRaw === "nuovo" || condRaw === "nuovo"
+              ? "nuovo"
+              : "usato";
+        const isNoleggio = tipo === "noleggio";
+        const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
         const prezzo = Number(b.prezzo);
         if (!Number.isFinite(prezzo) || prezzo < 0) {
           return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
         }
 
-        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || "Altro", b.sottocategoria, b.categoria_slug);
-        const categoria = catFields.categoria || "Altro";
+        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || "Bagno", b.sottocategoria, b.categoria_slug);
+        const categoria = catFields.categoria || "Bagno";
         const sottocategoria = catFields.sottocategoria;
         const categoriaSlug = catFields.categoria_slug;
         const categoriaPath = catFields.categoria_path;
-        const comune = String(b.comune || b.zona || "").trim();
-        const zona = String(b.zona || b.comune || "").trim();
+        let comune = String(b.comune || b.zona || "").trim();
+        let zona = String(b.zona || b.comune || "").trim();
         const descrizione = String(b.descrizione || "").trim();
-        const unita = String(b.unita_misura || b.unita || (tipo === "noleggio" ? "giorno" : "fisso")).trim();
-        const stato = tipo === "usato" ? String(b.stato || "Buono").trim() : b.stato ? String(b.stato).trim() : null;
+        const unita = String(b.unita_misura || b.unita || (isNoleggio ? "giorno" : "fisso")).trim();
+        const stato = isNoleggio
+          ? (b.stato ? String(b.stato).trim() : null)
+          : condizione === "nuovo"
+            ? "Nuovo"
+            : String(b.stato || "Buono").trim();
         const cauzioneRaw = b.cauzione !== undefined && b.cauzione !== null && b.cauzione !== "" ? Number(b.cauzione) : null;
         const cauzione = cauzioneRaw !== null && Number.isFinite(cauzioneRaw) ? cauzioneRaw : null;
         const attivo = b.attivo !== undefined ? Boolean(b.attivo) : true;
@@ -1874,6 +1892,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             aziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
             if (!aziendaTelefono) aziendaTelefono = String(azRow.telefono || "");
             if (!contattoTelefono) contattoTelefono = String(azRow.telefono || "");
+            if (!comune && Array.isArray(azRow.zone) && azRow.zone[0]) comune = String(azRow.zone[0] || "").trim();
+            if (!zona && Array.isArray(azRow.zone) && azRow.zone[0]) zona = String(azRow.zone[0] || "").trim();
             if (!rawOwnerId) rawOwnerId = normalizeNullableId(azRow.owner_id);
           }
         }
@@ -1892,15 +1912,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, stato, cauzione, disponibile, attivo, venduto,
+             prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, $19,
-             $20, $21, $22, $23, $24,
-             $25, $26, $27, $28::jsonb, TRUE, $29::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, $20,
+             $21, $22, $23, $24, $25,
+             $26, $27, $28, $29::jsonb, TRUE, $30::timestamptz
            )
            RETURNING *`,
           [
@@ -1919,6 +1939,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             unita,
             unita,
             stato,
+            condizione,
             cauzione,
             disponibile,
             attivo,
@@ -1956,7 +1977,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Il titolo del prodotto è obbligatorio." }, 400);
         }
         const nextTipoRaw = b.tipo !== undefined ? String(b.tipo).trim().toLowerCase() : String(cur.tipo || "noleggio");
-        const nextTipo = ["usato", "vendita", "marketplace"].includes(nextTipoRaw) ? "usato" : "noleggio";
+        const nextCondRaw = b.condizione !== undefined ? String(b.condizione || "").trim().toLowerCase() : String(cur.condizione || "").trim().toLowerCase();
+        const nextTipo =
+          nextTipoRaw === "noleggio"
+            ? "noleggio"
+            : nextTipoRaw === "nuovo" || (["vendita", "usato", "marketplace"].includes(nextTipoRaw) && nextCondRaw === "nuovo")
+              ? "nuovo"
+              : "usato";
+        const nextCondizione =
+          nextTipo === "noleggio"
+            ? null
+            : nextTipo === "nuovo"
+              ? "nuovo"
+              : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
         const nextPrezzo = b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo);
         if (!Number.isFinite(nextPrezzo) || nextPrezzo < 0) {
           return jsonRes({ detail: "Prezzo non valido." }, 400);
@@ -2016,7 +2049,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? null
               : Number(b.cauzione)
             : cur.cauzione;
-        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria || "Altro";
+        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria || "Bagno";
         const subInput = b.sottocategoria !== undefined ? b.sottocategoria : cur.sottocategoria;
         const slugInput =
           b.categoria_slug !== undefined
@@ -2026,6 +2059,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : "";
         const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
         const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
+        const nextStato =
+          nextTipo === "noleggio"
+            ? (b.stato !== undefined ? (b.stato ? String(b.stato).trim() : null) : cur.stato)
+            : nextCondizione === "nuovo"
+              ? "Nuovo"
+              : (b.stato !== undefined ? (b.stato ? String(b.stato).trim() : "Buono") : (cur.stato === "Nuovo" ? "Buono" : cur.stato || "Buono"));
 
         const updated = await edgeQuery(
           `UPDATE mercatino SET
@@ -2043,25 +2082,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              unita = $12,
              unita_misura = $12,
              stato = $13,
-             cauzione = $14,
-             disponibile = $15,
-             attivo = $16,
-             venduto = $17,
-             azienda_id = $18,
-             azienda_nome = $19,
-             azienda_verified = $20,
-             azienda_telefono = $21,
-             contatto_telefono = $22,
-             venditore_privato = $23,
-             immagine_url = $24,
-             foto = $25::jsonb
-           WHERE id::text = $26
+             condizione = $14,
+             cauzione = $15,
+             disponibile = $16,
+             attivo = $17,
+             venduto = $18,
+             azienda_id = $19,
+             azienda_nome = $20,
+             azienda_verified = $21,
+             azienda_telefono = $22,
+             contatto_telefono = $23,
+             venditore_privato = $24,
+             immagine_url = $25,
+             foto = $26::jsonb
+           WHERE id::text = $27
            RETURNING *`,
           [
             nextTipo,
             nextTitolo,
             b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-            catFields.categoria || "Altro",
+            catFields.categoria || "Bagno",
             catFields.sottocategoria,
             nextCatId,
             catFields.categoria_slug,
@@ -2070,7 +2110,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextZona,
             nextPrezzo,
             nextUnita,
-            b.stato !== undefined ? (b.stato ? String(b.stato).trim() : null) : cur.stato,
+            nextStato,
+            nextCondizione,
             nextCauzione,
             nextDisponibile,
             nextAttivo,
@@ -2411,6 +2452,33 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
             const sql = await ensureNeonSchemaEdge();
             const schemaMeta = await getEdgeSchemaMeta();
+            if (table === "mercatino") {
+              const slugs = Array.from(
+                new Set(normalized.map((r) => String(r.categoria_slug || "").trim()).filter(Boolean))
+              );
+              if (slugs.length > 0) {
+                try {
+                  const catRes = await edgeQuery(
+                    `SELECT id, slug FROM categorie_prodotti WHERE slug = ANY($1::text[])`,
+                    [slugs]
+                  );
+                  const bySlug = new Map<string, number>();
+                  for (const r of catRes.rows) {
+                    if (r?.slug && r?.id !== undefined && r?.id !== null) {
+                      bySlug.set(String(r.slug), Number(r.id));
+                    }
+                  }
+                  for (const row of normalized) {
+                    if ((row.categoria_id === null || row.categoria_id === undefined) && row.categoria_slug) {
+                      const foundId = bySlug.get(String(row.categoria_slug));
+                      if (foundId !== undefined) row.categoria_id = foundId;
+                    }
+                  }
+                } catch {
+                  // tabella opzionale se non ancora migrata
+                }
+              }
+            }
             const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
             const txResults = await sql.transaction((txn) =>
               statements.map((stmt) => txn.query(stmt.text, stmt.params))

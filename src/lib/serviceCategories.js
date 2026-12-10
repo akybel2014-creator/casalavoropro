@@ -274,6 +274,350 @@ const RAW_PRODUCT_CATEGORY_TREE = [
             },
         ],
     },
+    {
+        nome: "Edilizia, Materiali e Finiture",
+        children: [
+            {
+                nome: "Edilizia e Cantiere",
+                children: [
+                    { nome: "Utensili manuali" },
+                    { nome: "Elettroutensili" },
+                    { nome: "Ponteggi e Scale" },
+                    { nome: "Sicurezza e DPI" },
+                    { nome: "Materiali edili" },
+                    { nome: "Betoniere e Impastatrici" },
+                    { nome: "Casseforme e Puntelli" },
+                    { nome: "Malte, Cementi e Premiscelati" },
+                ],
+            },
+            {
+                nome: "Colori e Vernici",
+                children: [
+                    { nome: "Idropitture" },
+                    { nome: "Smalti e Lacche" },
+                    { nome: "Fondi e Primer" },
+                    { nome: "Stucchi e Rasanti" },
+                    { nome: "Pennelli e Rulli" },
+                    { nome: "Nastri e Coperture" },
+                    { nome: "Sverniciatori e Solventi" },
+                    { nome: "Resine e Protettivi" },
+                ],
+            },
+            {
+                nome: "Pavimenti e Rivestimenti",
+                children: [
+                    { nome: "Piastrelle e Gres Porcellanato" },
+                    { nome: "Parquet e Laminati" },
+                    { nome: "Resine e Microcemento" },
+                    { nome: "Colle, Stucchi e Distanziatori" },
+                    { nome: "Battiscopa e Profili" },
+                ],
+            },
+            {
+                nome: "Serramenti e Infissi",
+                children: [
+                    { nome: "Finestre e Portefinestre" },
+                    { nome: "Porte interne e Blindate" },
+                    { nome: "Tapparelle e Persiane" },
+                    { nome: "Zanzariere e Tende" },
+                    { nome: "Accessori e Maniglie" },
+                    { nome: "Vetri e Guarnizioni" },
+                ],
+            },
+            {
+                nome: "Idraulica e Termoidraulica",
+                children: [
+                    { nome: "Tubi e Raccordi" },
+                    { nome: "Rubinetteria e Sanitari" },
+                    { nome: "Caldaie e Scaldabagni" },
+                    { nome: "Climatizzazione e Pompe di Calore" },
+                    { nome: "Pompe e Disgorgatrici" },
+                    { nome: "Radiatori e Valvole" },
+                    { nome: "Addolcitori e Filtri Acqua" },
+                ],
+            },
+            {
+                nome: "Elettricità e Illuminazione",
+                children: [
+                    { nome: "Cavi e Canalizzazioni" },
+                    { nome: "Quadri e Interruttori" },
+                    { nome: "Illuminazione LED" },
+                    { nome: "Domotica e Sicurezza" },
+                    { nome: "Strumenti di misura" },
+                    { nome: "Fotovoltaico e Inverter" },
+                    { nome: "Prese, Placche e Serie Civili" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Macchine, Utensili e Giardinaggio",
+        children: [
+            {
+                nome: "Mezzi e Attrezzature",
+                children: [
+                    { nome: "Escavatori e Miniescavatori" },
+                    { nome: "Piattaforme aeree" },
+                    { nome: "Carrelli elevatori e Transpallet" },
+                    { nome: "Generatori e Compressori" },
+                    { nome: "Idropulitrici e Pulizia industriale" },
+                    { nome: "Furgoni e Mezzi da trasporto" },
+                ],
+            },
+            {
+                nome: "Ferramenta e Fissaggi",
+                children: [
+                    { nome: "Viteria e Bulloneria" },
+                    { nome: "Tasselli e Ancoraggi" },
+                    { nome: "Serrature e Cerniere" },
+                    { nome: "Colle e Sigillanti" },
+                    { nome: "Dischi e Punte" },
+                    { nome: "Scale, Scaffali e Bancali" },
+                ],
+            },
+            {
+                nome: "Utensileria Professionale",
+                children: [
+                    { nome: "Trapani e Avvitatori" },
+                    { nome: "Smerigliatrici e Troncatrici" },
+                    { nome: "Seghe e Fresatrici" },
+                    { nome: "Saldatrici e Compressori" },
+                    { nome: "Strumenti di misurazione laser" },
+                ],
+            },
+            {
+                nome: "Giardinaggio e Esterni",
+                children: [
+                    { nome: "Tagliaerba e Decespugliatori" },
+                    { nome: "Potatura e Motoseghe" },
+                    { nome: "Irrigazione" },
+                    { nome: "Arredo e Recinzioni" },
+                    { nome: "Terricci e Concimi" },
+                    { nome: "Idropulitrici da esterno" },
+                    { nome: "Piscine e Spa da giardino" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Sport e Tempo Libero",
+        children: [
+            {
+                nome: "Sci e Sport Invernali",
+                children: [
+                    { nome: "Sci" },
+                    { nome: "Scarponi da sci" },
+                    { nome: "Attacchi e Bastoncini" },
+                    { nome: "Snowboard" },
+                    { nome: "Caschi, Maschere e Protezioni" },
+                    { nome: "Abbigliamento da sci" },
+                ],
+            },
+            {
+                nome: "Ciclismo e Mobilità",
+                children: [
+                    { nome: "Biciclette da corsa e MTB" },
+                    { nome: "E-bike e Bici elettriche" },
+                    { nome: "Monopattini elettrici" },
+                    { nome: "Caschi, Ricambi e Accessori bici" },
+                ],
+            },
+            {
+                nome: "Fitness e Palestra",
+                children: [
+                    { nome: "Pesi, Manubri e Bilancieri" },
+                    { nome: "Tapis roulant e Cyclette" },
+                    { nome: "Panche e Rack" },
+                    { nome: "Yoga e Pilates" },
+                ],
+            },
+            {
+                nome: "Sport Acquatici, Campeggio e Outdoor",
+                children: [
+                    { nome: "Campeggio e Trekking" },
+                    { nome: "SUP, Kayak e Vela" },
+                    { nome: "Calcio, Tennis e Padel" },
+                    { nome: "Caccia, Pesca e Subacquea" },
+                ],
+            },
+            {
+                nome: "Strumenti Musicali e Tempo Libero",
+                children: [
+                    { nome: "Chitarre, Bassi e Amplificatori" },
+                    { nome: "Pianoforti e Tastiere" },
+                    { nome: "Batterie e Percussioni" },
+                    { nome: "Audio DJ e Strumentazione studio" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Giochi, LEGO e Collezionismo",
+        children: [
+            {
+                nome: "LEGO e Costruzioni",
+                children: [
+                    { nome: "Set LEGO nuovi e sigillati" },
+                    { nome: "Set LEGO usati e completi" },
+                    { nome: "Minifigure e Pezzi sfusi" },
+                    { nome: "Costruzioni e Mattoncini compatibili" },
+                ],
+            },
+            {
+                nome: "Giochi e Giocattoli",
+                children: [
+                    { nome: "Giochi da tavolo e di società" },
+                    { nome: "Puzzle" },
+                    { nome: "Bambole, Peluche e Action Figure" },
+                    { nome: "Modellismo e Droni giocattolo" },
+                ],
+            },
+            {
+                nome: "Videogiochi e Console",
+                children: [
+                    { nome: "Console PlayStation, Xbox e Nintendo" },
+                    { nome: "Giochi per console e PC" },
+                    { nome: "Accessori Gaming e Volanti" },
+                ],
+            },
+            {
+                nome: "Collezionismo e Vintage",
+                children: [
+                    { nome: "Carte collezionabili" },
+                    { nome: "Monete, Francobolli e Cartoline" },
+                    { nome: "Fumetti e Manga" },
+                    { nome: "Antiquariato e Modernariato" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Casa, Arredo e Elettrodomestici",
+        children: [
+            {
+                nome: "Mobili e Arredamento",
+                children: [
+                    { nome: "Divani, Poltrone e Salotto" },
+                    { nome: "Tavoli, Sedie e Cucina" },
+                    { nome: "Letti, Armadi e Camera" },
+                    { nome: "Scrivanie e Arredo Ufficio" },
+                ],
+            },
+            {
+                nome: "Elettrodomestici",
+                children: [
+                    { nome: "Grandi elettrodomestici" },
+                    { nome: "Piccoli elettrodomestici cucina" },
+                    { nome: "Aspirapolvere e Pulizia casa" },
+                    { nome: "Climatizzatori e Stufe" },
+                ],
+            },
+            {
+                nome: "Casalinghi e Tessili",
+                children: [
+                    { nome: "Lampadari, Applique e Lampade" },
+                    { nome: "Tende, Tappeti e Biancheria" },
+                    { nome: "Pentole, Stoviglie e Servizio tavola" },
+                    { nome: "Organizzazione casa e Cantina" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Informatica, Telefonia e Foto",
+        children: [
+            {
+                nome: "Informatica e Computer",
+                children: [
+                    { nome: "Notebook e Portatili" },
+                    { nome: "PC Desktop e Workstation" },
+                    { nome: "Monitor, Stampanti e Scanner" },
+                    { nome: "Componenti PC e Rete" },
+                ],
+            },
+            {
+                nome: "Telefonia e Tablet",
+                children: [
+                    { nome: "Smartphone" },
+                    { nome: "Tablet e iPad" },
+                    { nome: "Smartwatch e Wearable" },
+                    { nome: "Cover, Caricatori e Accessori" },
+                ],
+            },
+            {
+                nome: "Foto, Video e Audio Hi-Fi",
+                children: [
+                    { nome: "Fotocamere e Obiettivi" },
+                    { nome: "Videocamere e Droni" },
+                    { nome: "TV, Soundbar e Home Cinema" },
+                    { nome: "Cuffie, Casse e Giradischi" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Abbigliamento, Accessori e Infanzia",
+        children: [
+            {
+                nome: "Abbigliamento e Calzature",
+                children: [
+                    { nome: "Abbigliamento Uomo" },
+                    { nome: "Abbigliamento Donna" },
+                    { nome: "Scarpe e Sneakers" },
+                    { nome: "Abbigliamento da Lavoro e Antinfortunistica" },
+                ],
+            },
+            {
+                nome: "Borse, Orologi e Accessori",
+                children: [
+                    { nome: "Borse, Zaini e Valigie" },
+                    { nome: "Orologi e Gioielli" },
+                    { nome: "Occhiali e Pelletteria" },
+                ],
+            },
+            {
+                nome: "Infanzia e Premaman",
+                children: [
+                    { nome: "Passeggini, Trio e Seggiolini auto" },
+                    { nome: "Lettini, Culle e Fasciatoi" },
+                    { nome: "Abbigliamento Bimbi" },
+                    { nome: "Giochi prima infanzia" },
+                ],
+            },
+        ],
+    },
+    {
+        nome: "Veicoli, Ricambi e Altro",
+        children: [
+            {
+                nome: "Auto, Moto e Veicoli Commerciali",
+                children: [
+                    { nome: "Auto" },
+                    { nome: "Moto e Scooter" },
+                    { nome: "Furgoni e Veicoli da lavoro" },
+                    { nome: "Camper, Rimorchi e Barche" },
+                ],
+            },
+            {
+                nome: "Ricambi e Accessori Veicoli",
+                children: [
+                    { nome: "Cerchi e Pneumatici" },
+                    { nome: "Ricambi Auto e Moto" },
+                    { nome: "Autoradio, Navigatori e Box tetto" },
+                    { nome: "Caschi e Abbigliamento moto" },
+                ],
+            },
+            {
+                nome: "Altro",
+                children: [
+                    { nome: "Attrezzature varie" },
+                    { nome: "Materiali vari" },
+                    { nome: "Libri, Riviste e Ufficio" },
+                    { nome: "Altro" },
+                ],
+            },
+        ],
+    },
 ];
 
 function slugifyProductSegment(label) {
@@ -328,10 +672,61 @@ export function flattenProductCategoryTree(nodes = PRODUCT_CATEGORY_TREE) {
 
 export const PRODUCT_CATEGORY_FLAT = flattenProductCategoryTree(PRODUCT_CATEGORY_TREE);
 
+const LEGACY_ANNUNCIO_TO_MACRO = {
+    "movimento terra": "Macchine, Utensili e Giardinaggio",
+    "edilizia e betoniere": "Edilizia, Materiali e Finiture",
+    "ponteggi e facciate": "Edilizia, Materiali e Finiture",
+    "lavori in quota": "Edilizia, Materiali e Finiture",
+    elettroutensili: "Edilizia, Materiali e Finiture",
+    giardinaggio: "Macchine, Utensili e Giardinaggio",
+    "idraulica e riscaldamento": "Edilizia, Materiali e Finiture",
+    "trasporto e sollevamento": "Macchine, Utensili e Giardinaggio",
+    "pulizia industriale": "Macchine, Utensili e Giardinaggio",
+    "edilizia e cantiere": "Edilizia, Materiali e Finiture",
+    "colori e vernici": "Edilizia, Materiali e Finiture",
+    "idraulica e termoidraulica": "Edilizia, Materiali e Finiture",
+    "elettricita e illuminazione": "Edilizia, Materiali e Finiture",
+    "serramenti e infissi": "Edilizia, Materiali e Finiture",
+    "pavimenti e rivestimenti": "Edilizia, Materiali e Finiture",
+    "ferramenta e fissaggi": "Macchine, Utensili e Giardinaggio",
+    "giardinaggio e esterni": "Macchine, Utensili e Giardinaggio",
+    "mezzi e attrezzature": "Macchine, Utensili e Giardinaggio",
+    altro: "Veicoli, Ricambi e Altro",
+};
+
+function cloneProductTreeNode(node) {
+    return {
+        ...node,
+        children: Array.isArray(node?.children) ? node.children.map(cloneProductTreeNode) : [],
+    };
+}
+
+function mergeProductTrees(primaryNodes, fallbackNodes = PRODUCT_CATEGORY_TREE) {
+    const base = Array.isArray(primaryNodes) ? primaryNodes.map(cloneProductTreeNode) : [];
+    const bySlug = new Map();
+    for (const node of base) {
+        if (node?.slug) bySlug.set(String(node.slug).toLowerCase(), node);
+    }
+    for (const seed of Array.isArray(fallbackNodes) ? fallbackNodes : []) {
+        const key = String(seed?.slug || "").toLowerCase();
+        const existing = bySlug.get(key);
+        if (existing) {
+            existing.children = mergeProductTrees(existing.children || [], seed.children || []);
+        } else {
+            const cloned = cloneProductTreeNode(seed);
+            base.push(cloned);
+            if (key) bySlug.set(key, cloned);
+        }
+    }
+    return base;
+}
+
 export function getProductTreeFromMeta(metaOrTree) {
-    if (Array.isArray(metaOrTree) && metaOrTree.length > 0) return metaOrTree;
+    if (Array.isArray(metaOrTree) && metaOrTree.length > 0) {
+        return mergeProductTrees(metaOrTree, PRODUCT_CATEGORY_TREE);
+    }
     if (Array.isArray(metaOrTree?.albero_categorie_prodotti) && metaOrTree.albero_categorie_prodotti.length > 0) {
-        return metaOrTree.albero_categorie_prodotti;
+        return mergeProductTrees(metaOrTree.albero_categorie_prodotti, PRODUCT_CATEGORY_TREE);
     }
     return PRODUCT_CATEGORY_TREE;
 }
@@ -351,9 +746,25 @@ export function resolveProductCategoryNode(metaOrTree, rawCategoria, rawSottocat
     const nSub = normStr(cleanSub);
 
     if (nSub) {
-        const pool = nCat
-            ? flat.filter((n) => normStr(n.root_nome) === nCat)
-            : flat;
+        let pool = flat;
+        if (nCat) {
+            const rootPool = flat.filter((n) => normStr(n.root_nome) === nCat);
+            if (rootPool.length > 0) {
+                pool = rootPool;
+            } else {
+                const subRootNode = flat.find((n) => normStr(n.nome) === nCat || normStr(n.path) === nCat);
+                if (subRootNode) {
+                    pool = flat.filter(
+                        (n) => n.slug === subRootNode.slug || String(n.slug || "").startsWith(`${subRootNode.slug}/`)
+                    );
+                } else if (LEGACY_ANNUNCIO_TO_MACRO[nCat]) {
+                    const macro = normStr(LEGACY_ANNUNCIO_TO_MACRO[nCat]);
+                    pool = flat.filter((n) => normStr(n.root_nome) === macro);
+                } else {
+                    pool = [];
+                }
+            }
+        }
 
         const exact = pool.find(
             (n) => normStr(n.sub_path) === nSub || normStr(n.path) === nSub
@@ -363,15 +774,13 @@ export function resolveProductCategoryNode(metaOrTree, rawCategoria, rawSottocat
         const byName = pool.find((n) => Number(n.depth || 1) >= 2 && normStr(n.nome) === nSub);
         if (byName) return byName;
 
-        if (!nCat) {
-            const globalMatch = flat.find(
-                (n) =>
-                    normStr(n.sub_path) === nSub ||
-                    normStr(n.path) === nSub ||
-                    (Number(n.depth || 1) >= 2 && normStr(n.nome) === nSub)
-            );
-            if (globalMatch) return globalMatch;
-        }
+        const globalMatch = flat.find(
+            (n) =>
+                normStr(n.sub_path) === nSub ||
+                normStr(n.path) === nSub ||
+                (Number(n.depth || 1) >= 2 && normStr(n.nome) === nSub)
+        );
+        if (globalMatch) return globalMatch;
     }
 
     if (nCat) {
@@ -384,6 +793,12 @@ export function resolveProductCategoryNode(metaOrTree, rawCategoria, rawSottocat
 
         const byNodeName = flat.find((n) => normStr(n.nome) === nCat);
         if (byNodeName) return byNodeName;
+
+        if (LEGACY_ANNUNCIO_TO_MACRO[nCat]) {
+            const macro = normStr(LEGACY_ANNUNCIO_TO_MACRO[nCat]);
+            const macroNode = tree.find((n) => normStr(n.nome) === macro);
+            if (macroNode) return macroNode;
+        }
     }
 
     return null;
@@ -454,6 +869,7 @@ export function getCascadeLevelsForCategory(metaOrTree, selectedRootName, curren
 export function matchAnnuncioCategoryAndBranch(item, targetCategoria, targetSottocategoria, targetSlug = "", metaOrTree = null) {
     if (!item) return false;
     const itemCat = normStr(item.categoria);
+    const itemResolvedMacro = normStr(resolveAnnuncioCategory(item.categoria));
     const itemSub = normStr(item.sottocategoria);
     const itemSlug = String(item.categoria_slug || "").trim().toLowerCase();
     const cleanSlug = String(targetSlug || "").trim().toLowerCase();
@@ -464,16 +880,29 @@ export function matchAnnuncioCategoryAndBranch(item, targetCategoria, targetSott
         }
         const slugNode = resolveProductCategoryNode(metaOrTree, "", "", cleanSlug);
         if (slugNode) {
-            if (normStr(slugNode.root_nome) !== itemCat) return false;
+            const targetRoot = normStr(slugNode.root_nome);
+            if (itemCat !== targetRoot && itemResolvedMacro !== targetRoot) return false;
             if (!slugNode.sub_path) return true;
             const nSubPath = normStr(slugNode.sub_path);
-            return itemSub === nSubPath || itemSub.startsWith(`${nSubPath} > `);
+            const nLeafName = normStr(slugNode.nome);
+            return (
+                itemSub === nSubPath ||
+                itemSub.startsWith(`${nSubPath} > `) ||
+                itemCat === nLeafName ||
+                itemSub === nLeafName ||
+                itemSub.startsWith(`${nLeafName} > `)
+            );
         }
     }
 
     if (targetCategoria && targetCategoria !== "Tutti") {
         const nTargetCat = normStr(targetCategoria);
-        if (!itemCat.includes(nTargetCat) && !nTargetCat.includes(itemCat)) {
+        const targetMacro = normStr(resolveAnnuncioCategory(targetCategoria));
+        const directMatch = itemCat.includes(nTargetCat) || nTargetCat.includes(itemCat);
+        const macroMatch =
+            Boolean(targetMacro) &&
+            (itemResolvedMacro === targetMacro || itemCat === targetMacro);
+        if (!directMatch && !macroMatch) {
             return false;
         }
     }
@@ -629,10 +1058,7 @@ const LEGACY_ANNUNCI_CATEGORY_CATALOG = [
     },
 ];
 
-export const ANNUNCI_CATEGORY_CATALOG = [
-    ...ORDERED_PRODUCT_ANNUNCI_CATALOG,
-    ...LEGACY_ANNUNCI_CATEGORY_CATALOG,
-];
+export const ANNUNCI_CATEGORY_CATALOG = [...ORDERED_PRODUCT_ANNUNCI_CATALOG];
 
 export const ANNUNCI_CATEGORIES = ANNUNCI_CATEGORY_CATALOG.map((c) => c.name);
 
@@ -658,6 +1084,7 @@ export function resolveAnnuncioCategory(raw) {
     const prodNode = resolveProductCategoryNode(PRODUCT_CATEGORY_TREE, clean);
     if (prodNode) return prodNode.root_nome;
     const n = normStr(clean);
+    if (LEGACY_ANNUNCIO_TO_MACRO[n]) return LEGACY_ANNUNCIO_TO_MACRO[n];
     const exact = ANNUNCI_CATEGORIES.find((c) => normStr(c) === n);
     if (exact) return exact;
     for (const item of ANNUNCI_CATEGORY_CATALOG) {
@@ -696,9 +1123,10 @@ export function getAnnunciSubcategoriesFor(categoryName, extraMap = null) {
 }
 
 export function mergeAnnunciMeta(remoteMeta) {
-    const remoteTree = Array.isArray(remoteMeta?.albero_categorie_prodotti) && remoteMeta.albero_categorie_prodotti.length > 0
-        ? remoteMeta.albero_categorie_prodotti
-        : PRODUCT_CATEGORY_TREE;
+    const remoteTree = mergeProductTrees(
+        Array.isArray(remoteMeta?.albero_categorie_prodotti) ? remoteMeta.albero_categorie_prodotti : [],
+        PRODUCT_CATEGORY_TREE
+    );
 
     const mergedSubMap = {};
     for (const root of remoteTree) {

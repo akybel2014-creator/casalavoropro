@@ -977,7 +977,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                         <SelectTrigger data-testid="admin-mercatino-categoria" className="bg-navy/80 border-white/10 text-white">
                                             <SelectValue />
                                         </SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                             {meta.categorie.map((c) => (
                                                 <SelectItem key={c} value={c}>
                                                     {c}
@@ -997,7 +997,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                             <SelectTrigger data-testid="admin-mercatino-sottocategoria" className="bg-navy/80 border-white/10 text-white">
                                                 <SelectValue />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                                 <SelectItem value={LEVEL_NONE_VALUE}>Nessuna</SelectItem>
                                                 {cascade.levels[0].options.map((opt) => (
                                                     <SelectItem key={opt.slug} value={opt.slug}>
@@ -1025,7 +1025,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                             <SelectTrigger data-testid="admin-mercatino-sottocategoria" className="bg-navy/80 border-white/10 text-white">
                                                 <SelectValue />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                                 <SelectItem value={LEVEL_NONE_VALUE}>Nessuna</SelectItem>
                                                 {subcatsForSelected.map((sc) => (
                                                     <SelectItem key={sc} value={sc}>
@@ -1055,7 +1055,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                     >
                                                         <SelectValue />
                                                     </SelectTrigger>
-                                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                                         <SelectItem value={LEVEL_NONE_VALUE}>Tutto in {parentName}</SelectItem>
                                                         {lvl.options.map((opt) => (
                                                             <SelectItem key={opt.slug} value={opt.slug}>

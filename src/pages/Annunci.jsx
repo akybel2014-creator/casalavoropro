@@ -337,16 +337,17 @@ export default function Annunci({ tipo = "noleggio" }) {
                 }
             }
 
-            // Filtro testuale di ricerca (titolo, descrizione, comune, categoria, sottocategoria)
+            // Filtro testuale di ricerca (titolo, descrizione, comune, categoria, percorso gerarchico, sottocategoria)
             if (q) {
                 const queryText = q.toLowerCase();
                 const matchTitle = String(item.titolo || "").toLowerCase().includes(queryText);
                 const matchDesc = String(item.descrizione || "").toLowerCase().includes(queryText);
                 const matchCat = String(item.categoria || "").toLowerCase().includes(queryText);
+                const matchPath = String(item.categoria_path || "").toLowerCase().includes(queryText);
                 const matchSub = String(item.sottocategoria || "").toLowerCase().includes(queryText);
                 const matchCom = String(item.comune || item.zona || "").toLowerCase().includes(queryText);
                 const matchSeller = String(item.azienda_nome || "").toLowerCase().includes(queryText);
-                if (!matchTitle && !matchDesc && !matchCat && !matchSub && !matchCom && !matchSeller) {
+                if (!matchTitle && !matchDesc && !matchCat && !matchPath && !matchSub && !matchCom && !matchSeller) {
                     return false;
                 }
             }
@@ -609,7 +610,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 >
                                     <SelectValue placeholder="Categoria" />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                     {availableCategories.map((x) => (
                                         <SelectItem key={x} value={x}>
                                             {x}
@@ -631,7 +632,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     >
                                         <SelectValue placeholder="Sottocategoria" />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         <SelectItem value="__all__">Tutte le sottocategorie</SelectItem>
                                         {cascadeState.levels[0].options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>
@@ -651,7 +652,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     >
                                         <SelectValue placeholder="Sottocategoria" />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {availableSubcategories.map((s) => (
                                             <SelectItem key={s} value={s}>
                                                 {s === "Tutti" ? "Tutte le sottocategorie" : s}
@@ -702,7 +703,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                             >
                                                 <SelectValue placeholder={`Sotto-livello (${cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || ""})`} />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                                 <SelectItem value="__all__">
                                                     Tutte ({cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || categoria})
                                                 </SelectItem>

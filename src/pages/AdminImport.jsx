@@ -73,7 +73,7 @@ const TABLE_LABELS = {
 
 const TABLE_HINTS = {
     aziende: "Converte categorie e zone in text[] (da JSON array, {a,b} o valori separati da virgola/pipe) e foto/docs/location in jsonb.",
-    mercatino: "Supporta nuovo, usato e noleggio con gerarchia Bagno/Contract/Decor (categoria_id, categoria_slug, categoria_path) e azienda_id.",
+    mercatino: "Supporta nuovo, usato e noleggio con l'albero categorie Marketplace (Bagno, Contract, Decor, Edilizia, Macchine, Sport, Giochi/LEGO, Casa, Informatica, Abbigliamento, Veicoli) salvando categoria_id, categoria_slug, categoria_path e azienda_id.",
     profili: "Importa utenti nella tabella profili. Se manca password_hash viene generato un hash sicuro casuale.",
     statistiche_sito: "Aggiorna contatori come homepage_visits convertendo count in bigint e metadata in jsonb.",
     recensioni: "Importa recensioni collegate ad azienda_id con voto numerico (1–5).",

@@ -404,7 +404,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                 <SelectTrigger data-testid="annuncio-categoria-select" className={inputCls}>
                                     <SelectValue placeholder="Scegli categoria…" />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                     {availableCategories.map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
@@ -424,7 +424,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                     <SelectTrigger data-testid="annuncio-sottocategoria-select" className={inputCls}>
                                         <SelectValue placeholder="Scegli sottocategoria…" />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {cascade.levels[0].options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
                                         ))}
@@ -441,7 +441,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                     <SelectTrigger data-testid="annuncio-sottocategoria-select" className={inputCls}>
                                         <SelectValue placeholder={form.categoria ? "Scegli sottocategoria…" : "Scegli prima la categoria"} />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {presetSubs.map((s) => (
                                             <SelectItem key={s} value={s}>{s}</SelectItem>
                                         ))}
@@ -476,7 +476,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                     >
                                         <SelectValue placeholder={`Scegli in ${cascade.selectedNodes[lvl.levelIndex - 1]?.nome || ""}…`} />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {lvl.options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
                                         ))}
@@ -865,7 +865,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                 <SelectTrigger data-testid="bulk-csv-categoria-select" className={inputCls}>
                                     <SelectValue placeholder="Scegli categoria…" />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                     {availableBulkCategories.map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
@@ -885,7 +885,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                     <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
                                         <SelectValue placeholder="Opzionale…" />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {bulkCascade.levels[0].options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
                                         ))}
@@ -913,7 +913,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                     <SelectTrigger data-testid="bulk-csv-sottocategoria-select" className={inputCls}>
                                         <SelectValue placeholder={defaultCategoria ? "Opzionale…" : "Scegli prima la categoria"} />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {presetSubs.map((s) => (
                                             <SelectItem key={s} value={s}>{s}</SelectItem>
                                         ))}
@@ -951,7 +951,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                                     >
                                         <SelectValue placeholder={`Opzionale in ${bulkCascade.selectedNodes[lvl.levelIndex - 1]?.nome || ""}…`} />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                         {lvl.options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
                                         ))}

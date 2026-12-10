@@ -47,6 +47,7 @@ import {
   ensureNeonSchema,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
+  getAnnuncioCategoryFilterTermsCore,
   getNeonSchemaMeta,
   importRowsIntoNeon,
   isAllowedImportTable,
@@ -3669,22 +3670,25 @@ apiRouter.get("/annunci", async (req, res) => {
       if (categoriaSlug) {
         const slugNode = resolveProductCategoryNodeCore("", "", categoriaSlug);
         if (slugNode && slugNode.sub_path) {
+          const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE $${pIdx + 2} AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})))`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE ANY($${pIdx + 2}::text[]) AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4} OR categoria ILIKE $${pIdx + 5})))`
           );
           params.push(
             categoriaSlug,
             `${categoriaSlug}/%`,
-            slugNode.root_nome,
+            catTerms,
             slugNode.sub_path,
-            `${slugNode.sub_path} > %`
+            `${slugNode.sub_path} > %`,
+            `%${slugNode.nome}%`
           );
-          pIdx += 5;
+          pIdx += 6;
         } else if (slugNode) {
+          const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE $${pIdx + 2})`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE ANY($${pIdx + 2}::text[]))`
           );
-          params.push(categoriaSlug, `${categoriaSlug}/%`, `%${slugNode.root_nome}%`);
+          params.push(categoriaSlug, `${categoriaSlug}/%`, catTerms);
           pIdx += 3;
         } else {
           outerConditions.push(
@@ -3730,8 +3734,9 @@ apiRouter.get("/annunci", async (req, res) => {
         );
       }
       if (categoria && categoria !== "Tutti") {
-        outerConditions.push(`categoria ILIKE $${pIdx++}`);
-        params.push(`%${categoria}%`);
+        const catTerms = getAnnuncioCategoryFilterTermsCore(categoria).map((t) => `%${t}%`);
+        outerConditions.push(`categoria ILIKE ANY($${pIdx++}::text[])`);
+        params.push(catTerms);
       }
       if (zona) {
         outerConditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);
@@ -3901,11 +3906,23 @@ apiRouter.get("/annunci", async (req, res) => {
       if (effectiveCondizione && itemCond !== effectiveCondizione) return false;
       if (categoriaSlug) {
         const itemSlug = String(a.categoria_slug || "").toLowerCase();
-        if (itemSlug !== categoriaSlug && !itemSlug.startsWith(`${categoriaSlug}/`)) {
-          return false;
+        if (itemSlug) {
+          if (itemSlug !== categoriaSlug && !itemSlug.startsWith(`${categoriaSlug}/`)) {
+            return false;
+          }
+        } else {
+          const slugNode = resolveProductCategoryNodeCore("", "", categoriaSlug);
+          if (!slugNode) return false;
+          const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => t.toLowerCase());
+          const itemCatLow = String(a.categoria || "").toLowerCase();
+          if (!catTerms.some((t) => itemCatLow.includes(t))) return false;
         }
       }
-      if (categoria && categoria !== "Tutti" && !a.categoria.toLowerCase().includes(categoria.toLowerCase())) return false;
+      if (categoria && categoria !== "Tutti") {
+        const catTerms = getAnnuncioCategoryFilterTermsCore(categoria).map((t) => t.toLowerCase());
+        const itemCatLow = String(a.categoria || "").toLowerCase();
+        if (!catTerms.some((t) => itemCatLow.includes(t))) return false;
+      }
       if (subLow && subLow !== "tutti") {
         const itemSub = String(a.sottocategoria || "").toLowerCase();
         if (itemSub !== subLow && !itemSub.startsWith(`${subLow} > `) && !itemSub.endsWith(` > ${subLow}`)) {

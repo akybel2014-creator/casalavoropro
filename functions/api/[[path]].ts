@@ -45,6 +45,7 @@ import {
   executeWithTimeout,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
+  getAnnuncioCategoryFilterTermsCore,
   hasAllRequiredSchemaColumns,
   hashPasswordCore,
   haversineKmCore,
@@ -3827,26 +3828,29 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (categoriaSlug) {
         const slugNode = resolveProductCategoryNodeCore("", "", categoriaSlug);
         if (slugNode && slugNode.sub_path) {
+          const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE $${pIdx + 2} AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})))`
+            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE ANY(${pIdx + 2}::text[]) AND (COALESCE(sottocategoria, '') ILIKE ${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 4} OR categoria ILIKE ${pIdx + 5})))`
           );
           params.push(
             categoriaSlug,
             `${categoriaSlug}/%`,
-            slugNode.root_nome,
+            catTerms,
             slugNode.sub_path,
-            `${slugNode.sub_path} > %`
+            `${slugNode.sub_path} > %`,
+            `%${slugNode.nome}%`
           );
-          pIdx += 5;
+          pIdx += 6;
         } else if (slugNode) {
+          const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE $${pIdx + 2})`
+            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR categoria ILIKE ANY(${pIdx + 2}::text[]))`
           );
-          params.push(categoriaSlug, `${categoriaSlug}/%`, `%${slugNode.root_nome}%`);
+          params.push(categoriaSlug, `${categoriaSlug}/%`, catTerms);
           pIdx += 3;
         } else {
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1})`
+            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1})`
           );
           params.push(categoriaSlug, `${categoriaSlug}/%`);
           pIdx += 2;
@@ -3860,7 +3864,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : null;
         if (scopedSubNode && scopedSubNode.depth >= 2) {
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})`
+            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 4})`
           );
           params.push(
             scopedSubNode.slug,
@@ -3872,7 +3876,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pIdx += 5;
         } else {
           outerConditions.push(
-            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2})`
+            `(COALESCE(sottocategoria, '') ILIKE ${pIdx} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 2})`
           );
           params.push(sottocategoria, `${sottocategoria} > %`, `% > ${sottocategoria}`);
           pIdx += 3;
@@ -3888,8 +3892,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         );
       }
       if (categoria && categoria !== "Tutti") {
-        outerConditions.push(`categoria ILIKE $${pIdx++}`);
-        params.push(`%${categoria}%`);
+        const catTerms = getAnnuncioCategoryFilterTermsCore(categoria).map((t) => `%${t}%`);
+        outerConditions.push(`categoria ILIKE ANY(${pIdx++}::text[])`);
+        params.push(catTerms);
       }
       if (zona) {
         outerConditions.push(`(comune ILIKE $${pIdx} OR zona ILIKE $${pIdx})`);

@@ -746,7 +746,7 @@ export default function AdminNuovoProdottoPanel({
                                 >
                                     <SelectValue />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                     <SelectItem value={LEVEL_NONE_VALUE}>Nessuna (solo {form.categoria})</SelectItem>
                                     {cascade.levels[0].options.map((opt) => (
                                         <SelectItem key={opt.slug} value={opt.slug}>
@@ -777,7 +777,7 @@ export default function AdminNuovoProdottoPanel({
                                 >
                                     <SelectValue />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                     <SelectItem value={LEVEL_NONE_VALUE}>Nessuna</SelectItem>
                                     {subcatsForSelected.map((sc) => (
                                         <SelectItem key={sc} value={sc}>
@@ -807,7 +807,7 @@ export default function AdminNuovoProdottoPanel({
                                         >
                                             <SelectValue />
                                         </SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                             <SelectItem value={LEVEL_NONE_VALUE}>Tutto in {parentName}</SelectItem>
                                             {lvl.options.map((opt) => (
                                                 <SelectItem key={opt.slug} value={opt.slug}>

@@ -150,6 +150,7 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
         const categoria = node ? node.root_nome : (resolveAnnuncioCategory(effCatInput) || defaultCat);
         const sottocategoria = node ? (node.sub_path || effSubInput) : effSubInput;
         const categoria_slug = node ? node.slug : (effSlugInput || null);
+        const categoria_path = node ? node.path : (sottocategoria ? `${categoria} > ${sottocategoria}` : categoria);
 
         const condizione = normalizeCatalogCondizione(
             entries.condizione ?? entries.stato_prodotto ?? entries.stato ?? entries.modalita,
@@ -168,6 +169,7 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
             categoria,
             sottocategoria: sottocategoria || null,
             categoria_slug: categoria_slug || null,
+            categoria_path: categoria_path || null,
             condizione,
             descrizione,
             prezzo,
@@ -187,6 +189,6 @@ export function buildBulkCsvTemplate() {
     return [
         "titolo;categoria;sottocategoria;condizione;prezzo;descrizione;disponibilita;immagine_url",
         "Mobile lavabo sospeso 90cm rovere;Bagno;Arredo bagno > Mobili lavabo;nuovo;490.00;Mobile bagno sospeso con lavabo in ceramica incluso;true;",
-        "Maniglione ribaltabile inox per disabili;Contract;Arredo strutture pubbliche > Bagni disabili > Maniglioni bagno per disabili;nuovo;145.00;Maniglione di sicurezza ribaltabile in acciaio inox AISI 304;true;",
+        "Sci All-Mountain 172cm con attacchi;Sport e Tempo Libero;Sci e Sport Invernali > Sci;nuovo;390.00;Sci completi di attacchi regolabili;true;",
     ].join("\n");
 }

@@ -444,11 +444,14 @@ async function storeUploadedFilePersistent(
 }
 
 async function markFileDeletedPersistent(filePath: string) {
-  if (!filePath) return;
-  const stored = db.files.get(filePath);
+  const raw = String(filePath || "").trim();
+  if (!raw) return;
+  const cleanPath = raw.replace(/^\/?api\/files\//i, "").trim();
+  if (!cleanPath) return;
+  const stored = db.files.get(cleanPath);
   if (stored) stored.is_deleted = true;
   if (isNeonConfigured()) {
-    await neonQuery(`UPDATE file_blobs SET is_deleted = TRUE WHERE path = $1`, [filePath]).catch(() => {});
+    await neonQuery(`UPDATE file_blobs SET is_deleted = TRUE WHERE path = $1`, [cleanPath]).catch(() => {});
   }
 }
 
@@ -7439,6 +7442,7 @@ apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, r
 
 apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
   const q = String(req.query.q || "").trim();
+  const aziendaId = String(req.query.azienda_id || "").trim();
   const tipoRaw = String(req.query.tipo || "all").trim().toLowerCase();
   const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
   const statusRaw = String(req.query.status || "all").trim().toLowerCase();
@@ -7470,6 +7474,11 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
         conditions.push(`(COALESCE(attivo, TRUE) = FALSE OR COALESCE(disponibile, TRUE) = FALSE) AND COALESCE(venduto, FALSE) = FALSE`);
       } else if (statusFilter === "sold") {
         conditions.push(`COALESCE(venduto, FALSE) = TRUE`);
+      }
+
+      if (aziendaId) {
+        conditions.push(`azienda_id::text = $${pIdx++}`);
+        params.push(aziendaId);
       }
 
       if (q) {
@@ -7515,6 +7524,7 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
 
   const qLow = q.toLowerCase();
   const filtered = db.annunci.filter((a) => {
+    if (aziendaId && String(a.azienda_id || "") !== aziendaId) return false;
     const isSold = Boolean(a.venduto);
     const isActive = a.attivo !== false && !isSold;
     const isNuovo =
@@ -7552,6 +7562,50 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
     suspended_total: suspendedTotal,
     sold_total: soldTotal,
   });
+});
+
+apiRouter.post("/admin/mercatino/upload-foto", requireAdminAccess, handleAnyUpload, async (req, res) => {
+  const rawFiles = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
+  const files = rawFiles.filter((f) => ["files", "file", "foto"].includes(f.fieldname) || rawFiles.length > 0).slice(0, 10);
+  if (files.length === 0) {
+    res.status(400).json({ detail: "Seleziona almeno una foto da caricare." });
+    return;
+  }
+  const normalizedMimes: string[] = [];
+  for (const f of files) {
+    const resolvedMime = resolveUploadedImageMime(f.mimetype, f.originalname);
+    if (!resolvedMime) {
+      res.status(400).json({ detail: `Formato non supportato per ${f.originalname || "il file"}: usa JPG, PNG o WEBP.` });
+      return;
+    }
+    if (f.size > 5 * 1024 * 1024) {
+      res.status(400).json({ detail: `Il file ${f.originalname || ""} supera i 5 MB consentiti.` });
+      return;
+    }
+    normalizedMimes.push(resolvedMime);
+  }
+
+  const rawAz = String(req.query.azienda_id || (req.body as any)?.azienda_id || "general").trim();
+  const safeAz = rawAz.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+  const prefix = `noleggio/${safeAz}`;
+
+  try {
+    const uploaded: Array<{ id: string; path: string; storage_path: string; filename: string; created_at: string }> = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const entry = await storeUploadedFilePersistent("admin", prefix, f.buffer, normalizedMimes[i], f.originalname || `noleggio-${i + 1}.jpg`, true);
+      uploaded.push({
+        id: entry.id,
+        path: `/api/files/${entry.path}`,
+        storage_path: entry.path,
+        filename: entry.filename,
+        created_at: entry.created_at,
+      });
+    }
+    res.status(201).json({ ok: true, files: uploaded });
+  } catch (err: any) {
+    res.status(500).json({ detail: sanitizePgError(err, "Errore durante il caricamento delle foto su file_blobs.") });
+  }
 });
 
 apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {

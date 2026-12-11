@@ -813,8 +813,11 @@ async function storeFileBlobEdge(
 }
 
 async function markFileDeletedEdge(filePath: string) {
-  if (!filePath) return;
-  await edgeQuery(`UPDATE file_blobs SET is_deleted = TRUE WHERE path = $1`, [filePath]).catch(() => {});
+  const raw = String(filePath || "").trim();
+  if (!raw) return;
+  const cleanPath = raw.replace(/^\/?api\/files\//i, "").trim();
+  if (!cleanPath) return;
+  await edgeQuery(`UPDATE file_blobs SET is_deleted = TRUE WHERE path = $1`, [cleanPath]).catch(() => {});
 }
 
 async function storeFileBlobsBatchEdge(
@@ -1769,6 +1772,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ items: [], total: 0, all_total: 0, active_total: 0, suspended_total: 0, sold_total: 0 });
         }
         const q = String(url.searchParams.get("q") || "").trim();
+        const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
         const tipoRaw = String(url.searchParams.get("tipo") || "all").trim().toLowerCase();
         const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
         const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
@@ -1797,6 +1801,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           conditions.push(`(COALESCE(attivo, TRUE) = FALSE OR COALESCE(disponibile, TRUE) = FALSE) AND COALESCE(venduto, FALSE) = FALSE`);
         } else if (statusFilter === "sold") {
           conditions.push(`COALESCE(venduto, FALSE) = TRUE`);
+        }
+        if (aziendaId) {
+          conditions.push(`azienda_id::text = ${pIdx++}`);
+          params.push(aziendaId);
         }
         if (q) {
           conditions.push(
@@ -1831,6 +1839,55 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           suspended_total: Number(c.suspended_total ?? 0),
           sold_total: Number(c.sold_total ?? 0),
         });
+      }
+
+      if (method === "POST" && path === "/admin/mercatino/upload-foto") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+        }
+        const fd = await req.formData().catch(() => null);
+        if (!fd) return jsonRes({ detail: "Richiesta multipart non valida." }, 400);
+        const files = (await extractUploadedFilesEdge(fd, ["files", "file", "foto"])).slice(0, 10);
+        if (files.length === 0) {
+          return jsonRes({ detail: "Seleziona almeno una foto da caricare." }, 400);
+        }
+        const mimes: string[] = [];
+        for (const f of files) {
+          const mime = resolveImageMimeEdge(f.mime, f.name);
+          if (!mime) {
+            return jsonRes({ detail: `Formato non supportato per ${f.name || "il file"}: usa JPG, PNG o WEBP.` }, 400);
+          }
+          if (f.size > 5 * 1024 * 1024) {
+            return jsonRes({ detail: `Il file ${f.name || ""} supera i 5 MB consentiti.` }, 400);
+          }
+          mimes.push(mime);
+        }
+        const rawAz = String(url.searchParams.get("azienda_id") || fd.get("azienda_id") || "general").trim();
+        const safeAz = rawAz.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+        const prefix = `noleggio/${safeAz}`;
+        const entries = await storeFileBlobsBatchEdge(
+          "admin",
+          files.map((f, i) => ({
+            prefix,
+            bytes: f.bytes,
+            mimeType: mimes[i],
+            filename: f.name || `noleggio-${i + 1}.jpg`,
+            isPublic: true,
+          }))
+        );
+        return jsonRes(
+          {
+            ok: true,
+            files: entries.map((e) => ({
+              id: e.id,
+              path: `/api/files/${e.path}`,
+              storage_path: e.path,
+              filename: e.filename,
+              created_at: e.created_at,
+            })),
+          },
+          201
+        );
       }
 
       if (method === "POST" && path === "/admin/mercatino") {

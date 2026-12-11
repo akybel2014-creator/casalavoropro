@@ -2286,6 +2286,14 @@ export function filterAndSortAziendeCore(
 export function mapMercatinoRow(r: any, dropOwner = true) {
   if (!r) return null;
   const matchedNode = resolveProductCategoryNodeCore(r.categoria, r.sottocategoria, r.categoria_slug);
+  const parsedFoto = normalizeJsonb(r.foto, [], "foto");
+  const fotoList = Array.isArray(parsedFoto) ? parsedFoto : [];
+  const firstFotoPath =
+    fotoList[0] && typeof fotoList[0] === "object"
+      ? String(fotoList[0].path || fotoList[0].url || "").trim()
+      : typeof fotoList[0] === "string"
+        ? String(fotoList[0]).trim()
+        : "";
   const out: any = {
     id: String(r.id),
     tipo: String(r.tipo || "noleggio"),
@@ -2320,8 +2328,8 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     contatto_telefono: r.contatto_telefono || r.azienda_telefono || "",
     azienda_email: r.azienda_email || "",
     venditore_privato: Boolean(r.venditore_privato),
-    immagine_url: r.immagine_url || null,
-    foto: Array.isArray(r.foto) ? r.foto : [],
+    immagine_url: r.immagine_url || firstFotoPath || null,
+    foto: fotoList,
     rating: Number(r.rating) || 0,
     recensioni: Number(r.recensioni) || 0,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),

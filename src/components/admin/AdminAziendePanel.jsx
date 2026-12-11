@@ -33,12 +33,33 @@ import { compressImageWithMeta } from "@/lib/img";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
 import { Stars } from "@/components/StarRating";
-import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
+import {
+    DEFAULT_ANNUNCI_META,
+    SERVICE_CATEGORIES,
+    getSubcategoriesForList,
+    mergeAnnunciMeta,
+    resolveProductCategoryNode,
+} from "@/lib/serviceCategories";
+import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+function notifyNoleggioUpdated() {
+    if (typeof window === "undefined") return;
+    try {
+        window.dispatchEvent(new CustomEvent("clpro:noleggio-updated"));
+        if (typeof window.BroadcastChannel === "function") {
+            const ch = new window.BroadcastChannel("clpro_noleggio_updates");
+            ch.postMessage({ type: "noleggio-updated", at: Date.now() });
+            ch.close();
+        }
+    } catch {
+        // fallback silenzioso
+    }
+}
 
 function reviewInitials(name) {
     const parts = String(name || "")
@@ -216,6 +237,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [savedCredentials, setSavedCredentials] = useState(null);
     const [sendingWelcomeBusy, setSendingWelcomeBusy] = useState(false);
 
+    const [annunciMeta, setAnnunciMeta] = useState(DEFAULT_ANNUNCI_META);
+    const [noleggioExpanded, setNoleggioExpanded] = useState(false);
+    const [noleggioDrafts, setNoleggioDrafts] = useState([]);
+    const [existingNoleggio, setExistingNoleggio] = useState([]);
+    const [existingNoleggioLoading, setExistingNoleggioLoading] = useState(false);
+    const [existingNoleggioBusyId, setExistingNoleggioBusyId] = useState(null);
+
     const allCategories = useMemo(() => {
         const seen = new Set();
         const items = [];
@@ -316,6 +344,16 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             .catch(() => {
                 // Fallback silenzioso sulle categorie statiche del progetto
             });
+        api.get("/annunci/meta")
+            .then(({ data }) => {
+                if (cancelled) return;
+                if (data && typeof data === "object") {
+                    setAnnunciMeta(mergeAnnunciMeta(data));
+                }
+            })
+            .catch(() => {
+                // Fallback silenzioso ai default statici
+            });
         return () => {
             cancelled = true;
         };
@@ -328,9 +366,90 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setPastedReviewsActive(true);
     };
 
+    const closeFormModal = () => {
+        revokeNoleggioDraftPreviews(noleggioDrafts);
+        setNoleggioDrafts([]);
+        setExistingNoleggio([]);
+        setNoleggioExpanded(false);
+        setFormModal(null);
+    };
+
+    const loadNoleggioForCompany = useCallback(
+        async (aziendaId) => {
+            if (!aziendaId) return;
+            setExistingNoleggioLoading(true);
+            try {
+                const { data } = await api.get(
+                    `/admin/mercatino?tipo=noleggio&azienda_id=${encodeURIComponent(aziendaId)}&limit=100`,
+                    { headers: adminHeaders() }
+                );
+                const list = Array.isArray(data?.items) ? data.items : [];
+                setExistingNoleggio(list);
+                if (list.length > 0) {
+                    setNoleggioExpanded(true);
+                }
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    await onUnauthorized?.(err);
+                }
+            } finally {
+                setExistingNoleggioLoading(false);
+            }
+        },
+        [adminHeaders, onUnauthorized]
+    );
+
+    const handleToggleExistingNoleggio = async (item) => {
+        if (!item?.id) return;
+        const currentlyActive = item.attivo !== false && item.disponibile !== false;
+        const nextActive = !currentlyActive;
+        setExistingNoleggioBusyId(item.id);
+        try {
+            const { data } = await api.put(
+                `/admin/mercatino/${encodeURIComponent(item.id)}`,
+                { attivo: nextActive, disponibile: nextActive },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setExistingNoleggio((prev) => prev.map((x) => (x.id === item.id ? data.item : x)));
+            }
+            notifyNoleggioUpdated();
+            toast.success(nextActive ? "Mezzo a noleggio attivato." : "Mezzo a noleggio sospeso.");
+            await onCountsChanged?.();
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setExistingNoleggioBusyId(null);
+        }
+    };
+
+    const handleDeleteExistingNoleggio = async (item) => {
+        if (!item?.id) return;
+        setExistingNoleggioBusyId(item.id);
+        try {
+            await api.delete(`/admin/mercatino/${encodeURIComponent(item.id)}`, {
+                headers: adminHeaders(),
+            });
+            setExistingNoleggio((prev) => prev.filter((x) => x.id !== item.id));
+            notifyNoleggioUpdated();
+            toast.success("Mezzo a noleggio eliminato.");
+            await onCountsChanged?.();
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setExistingNoleggioBusyId(null);
+        }
+    };
+
     const openCreateModal = () => {
+        revokeNoleggioDraftPreviews(noleggioDrafts);
         setFormModal(emptyCompanyForm());
         setCompanyReviews([]);
+        setNoleggioDrafts([]);
+        setExistingNoleggio([]);
+        setNoleggioExpanded(false);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
         setModalTestEmailTo("");
@@ -363,6 +482,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     );
 
     const openEditModal = (company) => {
+        revokeNoleggioDraftPreviews(noleggioDrafts);
         setFormModal({
             mode: "edit",
             id: company.id,
@@ -390,12 +510,16 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             send_welcome_email: false,
         });
         setCompanyReviews([]);
+        setNoleggioDrafts([]);
+        setExistingNoleggio([]);
+        setNoleggioExpanded(false);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
         setModalTestEmailTo(company.email || "");
         setModalTestEmailResult(null);
         resetPasteBox();
         loadReviewsForCompany(company.id);
+        loadNoleggioForCompany(company.id);
     };
 
     const applyCompressedLogoFile = async (file, successMsg) => {
@@ -805,6 +929,30 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             return;
         }
 
+        if (noleggioDrafts.length > 0) {
+            let hasInvalidDraft = false;
+            const validatedDrafts = noleggioDrafts.map((draft) => {
+                const titoloOk = Boolean(String(draft.titolo || "").trim());
+                const prezzoNum = draft.prezzo === "" || draft.prezzo === null ? NaN : Number(draft.prezzo);
+                const prezzoOk = Number.isFinite(prezzoNum) && prezzoNum >= 0;
+                if (!titoloOk) {
+                    hasInvalidDraft = true;
+                    return { ...draft, error: "Inserisci il titolo del mezzo a noleggio oppure rimuovi il blocco." };
+                }
+                if (!prezzoOk) {
+                    hasInvalidDraft = true;
+                    return { ...draft, error: "Inserisci un prezzo di noleggio valido (0 o superiore)." };
+                }
+                return { ...draft, error: "" };
+            });
+            setNoleggioDrafts(validatedDrafts);
+            if (hasInvalidDraft) {
+                setNoleggioExpanded(true);
+                toast.error("Controlla i campi obbligatori nella sezione Noleggio mezzi.");
+                return;
+            }
+        }
+
         setSaving(true);
         try {
             const payload = {
@@ -838,8 +986,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 plan: formModal.plan,
             };
 
+            const wasCreate = formModal.mode === "create";
             let responseData = null;
-            if (formModal.mode === "create") {
+            let reviewsCountSaved = 0;
+            if (wasCreate) {
                 payload.is_public = Boolean(formModal.is_public);
                 payload.create_account = wantsAccount;
                 payload.send_welcome_email = wantsAccount && wantsWelcome;
@@ -850,13 +1000,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 if (reviewsToCreate.length > 0) {
                     payload.reviews = reviewsToCreate;
                 }
+                reviewsCountSaved = reviewsToCreate.length;
                 const { data } = await api.post("/admin/aziende", payload, { headers: adminHeaders() });
                 responseData = data;
-                toast.success(
-                    reviewsToCreate.length > 0
-                        ? `Nuova azienda e ${reviewsToCreate.length} ${reviewsToCreate.length === 1 ? "recensione" : "recensioni"} salvate su Neon.`
-                        : "Nuova azienda inserita nel database Neon."
-                );
             } else {
                 payload.generate_credentials = wantsAccount;
                 payload.send_welcome_email = wantsAccount && wantsWelcome;
@@ -875,11 +1021,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                         { headers: adminHeaders() }
                     );
                 }
-                toast.success(
-                    parsedPreviewReviews.length > 0
-                        ? `Profilo aggiornato e ${parsedPreviewReviews.length} ${parsedPreviewReviews.length === 1 ? "recensione salvata" : "recensioni salvate"} su Neon.`
-                        : "Profilo azienda aggiornato."
-                );
+                reviewsCountSaved = parsedPreviewReviews.length;
             }
 
             if (responseData?.credentials) {
@@ -898,7 +1040,148 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 }
             }
 
-            setFormModal(null);
+            const savedCompany = responseData?.item || {};
+            const savedAziendaId = savedCompany?.id || formModal.id;
+            const savedAziendaNome = savedCompany?.nome || payload.nome;
+            const savedAziendaTelefono = savedCompany?.telefono || payload.telefono || "";
+            const savedAziendaVerified =
+                savedCompany?.verified !== undefined ? Boolean(savedCompany.verified) : Boolean(payload.verified);
+            const fallbackZone = payload.zone[0] || "";
+
+            let createdRentalCount = 0;
+            const failedRentalDrafts = [];
+            const succeededDrafts = [];
+
+            if (noleggioDrafts.length > 0 && savedAziendaId) {
+                for (const draft of noleggioDrafts) {
+                    let uploadedFotoEntries = Array.isArray(draft.uploadedFotoCache) ? [...draft.uploadedFotoCache] : [];
+                    try {
+                        if (uploadedFotoEntries.length === 0 && Array.isArray(draft.pendingFiles) && draft.pendingFiles.length > 0) {
+                            const fd = new FormData();
+                            for (const pf of draft.pendingFiles) {
+                                fd.append("files", pf.file, pf.name || "foto.jpg");
+                            }
+                            const uploadRes = await api.post(
+                                `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(savedAziendaId)}`,
+                                fd,
+                                { headers: adminHeaders() }
+                            );
+                            const serverFiles = Array.isArray(uploadRes?.data?.files) ? uploadRes.data.files : [];
+                            uploadedFotoEntries = serverFiles.map((sf, idx) => ({
+                                id: sf.id || `nol-up-${Date.now()}-${idx}`,
+                                path: sf.path,
+                                filename: sf.filename || `foto-${idx + 1}.jpg`,
+                            }));
+                        }
+
+                        const urlFotoEntries = (draft.urlPhotos || []).map((u) => ({
+                            id: u.id,
+                            path: u.path,
+                            filename: u.filename,
+                        }));
+                        const allFoto = [...uploadedFotoEntries, ...urlFotoEntries];
+                        const immagineUrl = allFoto[0]?.path || null;
+                        const resolvedNode = resolveProductCategoryNode(
+                            annunciMeta,
+                            draft.categoria,
+                            draft.sottocategoria,
+                            draft.categoria_slug
+                        );
+                        const comuneVal = String(draft.comune || fallbackZone || "").trim();
+
+                        await api.post(
+                            "/admin/mercatino",
+                            {
+                                tipo: "noleggio",
+                                azienda_id: savedAziendaId,
+                                azienda_nome: savedAziendaNome,
+                                azienda_telefono: savedAziendaTelefono,
+                                azienda_verified: savedAziendaVerified,
+                                titolo: String(draft.titolo || "").trim(),
+                                descrizione: String(draft.descrizione || "").trim(),
+                                categoria: resolvedNode?.root_nome || draft.categoria || "Macchine, Utensili e Giardinaggio",
+                                sottocategoria: resolvedNode?.sub_path || draft.sottocategoria || null,
+                                categoria_slug: resolvedNode?.slug || draft.categoria_slug || null,
+                                comune: comuneVal,
+                                zona: comuneVal,
+                                prezzo: Number(draft.prezzo),
+                                unita_misura: draft.unita_misura || "giorno",
+                                cauzione: draft.cauzione !== "" && draft.cauzione !== null ? Number(draft.cauzione) : null,
+                                immagine_url: immagineUrl,
+                                foto: allFoto,
+                                disponibile: true,
+                                attivo: true,
+                            },
+                            { headers: adminHeaders() }
+                        );
+                        createdRentalCount += 1;
+                        succeededDrafts.push(draft);
+                    } catch (draftErr) {
+                        await onUnauthorized?.(draftErr);
+                        failedRentalDrafts.push({
+                            ...draft,
+                            uploadedFotoCache: uploadedFotoEntries,
+                            error: formatApiError(draftErr),
+                        });
+                    }
+                }
+            }
+
+            if (createdRentalCount > 0) {
+                notifyNoleggioUpdated();
+            }
+
+            if (failedRentalDrafts.length > 0) {
+                revokeNoleggioDraftPreviews(succeededDrafts);
+                setNoleggioDrafts(failedRentalDrafts);
+                setNoleggioExpanded(true);
+                setFormModal((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              mode: "edit",
+                              id: savedAziendaId,
+                              create_account: false,
+                              send_welcome_email: false,
+                          }
+                        : prev
+                );
+                await loadNoleggioForCompany(savedAziendaId);
+                await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
+                toast.error(
+                    `${wasCreate ? "Azienda salvata" : "Azienda aggiornata"}${
+                        createdRentalCount > 0 ? ` con ${createdRentalCount} mezzi` : ""
+                    }, ma ${failedRentalDrafts.length} ${
+                        failedRentalDrafts.length === 1 ? "mezzo non è stato salvato" : "mezzi non sono stati salvati"
+                    }. Correggi e salva di nuovo.`
+                );
+                return;
+            }
+
+            const rentalSuffix =
+                createdRentalCount > 0
+                    ? ` e ${createdRentalCount} ${createdRentalCount === 1 ? "mezzo a noleggio" : "mezzi a noleggio"}`
+                    : "";
+            const reviewsSuffix =
+                reviewsCountSaved > 0
+                    ? ` + ${reviewsCountSaved} ${reviewsCountSaved === 1 ? "recensione" : "recensioni"}`
+                    : "";
+
+            if (wasCreate) {
+                toast.success(
+                    createdRentalCount > 0 || reviewsCountSaved > 0
+                        ? `Nuova azienda${rentalSuffix}${reviewsSuffix} salvata su Neon.`
+                        : "Nuova azienda inserita nel database Neon."
+                );
+            } else {
+                toast.success(
+                    createdRentalCount > 0 || reviewsCountSaved > 0
+                        ? `Profilo azienda aggiornato${rentalSuffix}${reviewsSuffix} su Neon.`
+                        : "Profilo azienda aggiornato."
+                );
+            }
+
+            closeFormModal();
             setCompanyReviews([]);
             setWorkPhotoUrlInput("");
             setModalTestEmailResult(null);
@@ -1605,7 +1888,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                             </h2>
                             <button
                                 type="button"
-                                onClick={() => setFormModal(null)}
+                                onClick={closeFormModal}
                                 className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"
                                 aria-label="Chiudi"
                             >
@@ -2453,11 +2736,27 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 </div>
                             </div>
 
+                            {/* Noleggio mezzi (opzionale, collegato su mercatino con azienda_id) */}
+                            <AziendaNoleggioSection
+                                mode={formModal.mode}
+                                expanded={noleggioExpanded}
+                                onToggleExpanded={setNoleggioExpanded}
+                                drafts={noleggioDrafts}
+                                onDraftsChange={setNoleggioDrafts}
+                                existingItems={existingNoleggio}
+                                existingLoading={existingNoleggioLoading}
+                                onToggleExistingItem={handleToggleExistingNoleggio}
+                                onDeleteExistingItem={handleDeleteExistingNoleggio}
+                                existingBusyId={existingNoleggioBusyId}
+                                meta={annunciMeta}
+                                defaultZone={formModal.zoneText}
+                            />
+
                             <div className="flex justify-end gap-3 pt-3">
                                 <Button
                                     type="button"
                                     variant="ghost"
-                                    onClick={() => setFormModal(null)}
+                                    onClick={closeFormModal}
                                     className="rounded-xl text-slate-300 hover:text-white"
                                 >
                                     Annulla

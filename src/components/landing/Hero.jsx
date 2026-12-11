@@ -15,6 +15,9 @@ import { resolveCanonicalCategory } from "@/lib/serviceCategories";
 
 const LINE_EASE = [0.22, 1, 0.36, 1];
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
+const APP_GESTIONALE_STANDBY = true;
+const APP_GESTIONALE_STANDBY_MESSAGE =
+    "App Gestionale in standby: accesso momentaneamente sospeso perché la registrazione di nuovi utenti non è ancora attiva.";
 const HERO_IMG = "https://images.pexels.com/photos/6473978/pexels-photo-6473978.jpeg?auto=compress&cs=tinysrgb&w=1200";
 const CATS = [
     "Idraulica & Termoidraulica",
@@ -352,6 +355,10 @@ export default function Hero() {
         const nextParams = new URLSearchParams(searchParams);
         nextParams.delete("download-app");
         setSearchParams(nextParams, { replace: true });
+        if (APP_GESTIONALE_STANDBY) {
+            toast.info(APP_GESTIONALE_STANDBY_MESSAGE);
+            return;
+        }
         if (!isCompanyUser) {
             toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
             return;
@@ -360,6 +367,7 @@ export default function Hero() {
     }, [authLoading, user, isCompanyUser, searchParams, setSearchParams]);
 
     const handleAppInstallClick = () => {
+        if (APP_GESTIONALE_STANDBY) return;
         if (authLoading) return;
         if (!user) {
             toast.info("Registrati come azienda per accedere all'App Gestionale Mobile.");
@@ -374,23 +382,24 @@ export default function Hero() {
         window.location.assign(APP_GESTIONALE_URL);
     };
 
-    const appButtonClassName =
-        "group inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 px-6 py-2.5 text-white shadow-lg shadow-orange-500/25 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer";
+    const appButtonClassName = APP_GESTIONALE_STANDBY
+        ? "inline-flex items-center gap-3 rounded-full border border-white/15 bg-navy-700/70 px-6 py-2.5 text-slate-300 opacity-55 pointer-events-none select-none shadow-none"
+        : "group inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 px-6 py-2.5 text-white shadow-lg shadow-orange-500/25 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer";
 
     const appButtonContent = (
         <>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy/25 border border-white/20">
-                <Smartphone className="h-4 w-4 text-white" />
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${APP_GESTIONALE_STANDBY ? "bg-white/5 border-white/15" : "bg-navy/25 border-white/20"}`}>
+                <Smartphone className={`h-4 w-4 ${APP_GESTIONALE_STANDBY ? "text-slate-400" : "text-white"}`} />
             </span>
             <span className="flex flex-col text-left leading-tight">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-white/90">
-                    Scarica Subito
+                <span className={`text-[11px] font-medium uppercase tracking-wider ${APP_GESTIONALE_STANDBY ? "text-amber-300/90" : "text-white/90"}`}>
+                    {APP_GESTIONALE_STANDBY ? "In standby" : "Scarica Subito"}
                 </span>
-                <span className="font-display text-sm sm:text-base font-bold text-white">
+                <span className={`font-display text-sm sm:text-base font-bold ${APP_GESTIONALE_STANDBY ? "text-slate-200" : "text-white"}`}>
                     App Gestionale Mobile
                 </span>
             </span>
-            <Download className="h-4 w-4 ml-1 text-white transition-transform duration-300 group-hover:translate-y-0.5" />
+            <Download className={`h-4 w-4 ml-1 ${APP_GESTIONALE_STANDBY ? "text-slate-400" : "text-white transition-transform duration-300 group-hover:translate-y-0.5"}`} />
         </>
     );
 
@@ -406,10 +415,31 @@ export default function Hero() {
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.6 }}
-                    className="mb-8 sm:mb-10 flex flex-wrap items-center justify-center gap-3"
+                    className="mb-8 sm:mb-10 flex flex-col items-center justify-center gap-2"
                     data-testid="hero-app-download-wrapper"
                 >
-                    {isCompanyUser ? (
+                    {APP_GESTIONALE_STANDBY ? (
+                        <>
+                            <span title={APP_GESTIONALE_STANDBY_MESSAGE} className="inline-block cursor-not-allowed">
+                                <button
+                                    type="button"
+                                    disabled
+                                    aria-disabled="true"
+                                    title={APP_GESTIONALE_STANDBY_MESSAGE}
+                                    data-testid="hero-app-download-button"
+                                    className={appButtonClassName}
+                                >
+                                    {appButtonContent}
+                                </button>
+                            </span>
+                            <p
+                                className="text-xs text-slate-400 text-center max-w-md"
+                                data-testid="hero-app-standby-note"
+                            >
+                                Gestionale in standby: registrazione nuovi utenti non ancora attiva.
+                            </p>
+                        </>
+                    ) : isCompanyUser ? (
                         <a
                             href={APP_GESTIONALE_URL}
                             target="_blank"

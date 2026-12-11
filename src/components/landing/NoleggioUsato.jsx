@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Recycle, ShieldCheck, Clock, Tag, ArrowRight, BadgeCheck, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { api, extractApiList } from "@/lib/api";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
 
 const fade = {
@@ -54,30 +54,59 @@ export default function NoleggioUsato() {
     const [noleggio, setNoleggio] = useState(null);
     const [usato, setUsato] = useState(null);
 
-    useEffect(() => {
-        let alive = true;
+    const loadListings = useCallback((isAlive = () => true) => {
         api.get("/annunci?tipo=noleggio&limit=4")
             .then(({ data }) => {
-                if (alive) {
-                    setNoleggio(Array.isArray(data) ? data.slice(0, 4) : []);
+                if (isAlive()) {
+                    setNoleggio(extractApiList(data).slice(0, 4));
                 }
             })
             .catch(() => {
-                if (alive) setNoleggio([]);
+                if (isAlive()) setNoleggio([]);
             });
 
         api.get("/annunci?tipo=usato&limit=4")
             .then(({ data }) => {
-                if (alive) {
-                    setUsato(Array.isArray(data) ? data.slice(0, 4) : []);
+                if (isAlive()) {
+                    setUsato(extractApiList(data).slice(0, 4));
                 }
             })
             .catch(() => {
-                if (alive) setUsato([]);
+                if (isAlive()) setUsato([]);
             });
-
-        return () => { alive = false; };
     }, []);
+
+    useEffect(() => {
+        let alive = true;
+        loadListings(() => alive);
+
+        const handleRefresh = () => {
+            loadListings(() => alive);
+        };
+
+        window.addEventListener("clpro:noleggio-updated", handleRefresh);
+        let bc = null;
+        if (typeof window.BroadcastChannel === "function") {
+            try {
+                bc = new window.BroadcastChannel("clpro_noleggio_updates");
+                bc.onmessage = handleRefresh;
+            } catch {
+                bc = null;
+            }
+        }
+
+        return () => {
+            alive = false;
+            window.removeEventListener("clpro:noleggio-updated", handleRefresh);
+            if (bc) {
+                try {
+                    bc.close();
+                } catch {
+                    // ignora
+                }
+            }
+        };
+    }, [loadListings]);
 
     return (
         <>

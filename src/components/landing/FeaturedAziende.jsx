@@ -42,7 +42,7 @@ function normalizeHomeCompany(raw) {
         descrizione: String(raw.descrizione || "").trim(),
         logo: raw.logo_url || raw.logo || raw.avatar_url || null,
         foto: Array.isArray(raw.foto) ? raw.foto : [],
-        verified: Boolean(raw.is_verified ?? raw.verificata ?? raw.verified ?? true),
+        verified: Boolean(raw.is_verified ?? raw.verificato ?? raw.verificata ?? raw.verified ?? false),
         plan: raw.is_premium || raw.plan === "pro" || raw.piano === "pro" ? "pro" : "free",
         rating: Number(raw.rating) || 0,
         recensioni: Number(raw.recensioni_count ?? raw.recensioni ?? 0) || 0,
@@ -173,6 +173,11 @@ export default function FeaturedAziende() {
                                             </div>
                                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                                                 <VerifiedBadge verified={a.verified} />
+                                                {a.plan === "pro" && (
+                                                    <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand uppercase tracking-wide">
+                                                        PRO
+                                                    </span>
+                                                )}
                                                 {a.rating > 0 && (
                                                     <span className="inline-flex items-center gap-1 text-brand-amber font-semibold">
                                                         <Star className="h-3.5 w-3.5 fill-current" />

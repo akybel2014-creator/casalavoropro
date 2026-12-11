@@ -93,8 +93,8 @@ const JSON_SAMPLES = {
                 email: "info@idraulicamilano.example",
                 indirizzo: "Via Torino 45, Milano",
                 emergenze: true,
-                verificata: true,
-                piano: "pro",
+                verificata: false,
+                piano: "free",
                 foto: [
                     { id: "f1", path: "https://images.unsplash.com/photo-1581578731548-c64645cc6952?w=800", filename: "cantiere.jpg" },
                 ],
@@ -184,7 +184,7 @@ const JSON_SAMPLES = {
 
 const CSV_SAMPLES = {
     aziende: `id,nome,categorie,zone,telefono,indirizzo,emergenze,verificata,foto
-az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,true,"[]"`,
+az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,false,"[]"`,
     mercatino: `id,tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,comune,prezzo,unita_misura,disponibile,foto
 merc-csv-1,nuovo,nuovo,"Sedile doccia ribaltabile acciaio inox",Bagno,"Bagni per disabili > Sedili doccia",bagno/bagni-per-disabili/sedili-doccia,Vicenza,185,fisso,true,"[]"`,
     profili: `id,email,name,role,telefono

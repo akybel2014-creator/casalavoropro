@@ -6,11 +6,13 @@ import {
     Camera,
     CheckCircle2,
     ClipboardPaste,
+    Compass,
     Copy,
     Eye,
     EyeOff,
     ImagePlus,
     KeyRound,
+    Loader2,
     Mail,
     MapPin,
     PauseCircle,
@@ -43,6 +45,7 @@ import {
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
+import LocationPicker from "@/components/LocationPicker";
 import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -136,6 +139,35 @@ function formatImageBytes(bytes) {
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function extractLatLngFromLocation(loc) {
+    if (!loc) return null;
+    let obj = loc;
+    if (typeof obj === "string") {
+        try {
+            obj = JSON.parse(obj);
+        } catch {
+            return null;
+        }
+    }
+    let lat = NaN;
+    let lng = NaN;
+    if (Array.isArray(obj) && obj.length >= 2) {
+        lng = Number(obj[0]);
+        lat = Number(obj[1]);
+    } else if (obj && typeof obj === "object") {
+        if (Array.isArray(obj.coordinates) && obj.coordinates.length >= 2) {
+            lng = Number(obj.coordinates[0]);
+            lat = Number(obj.coordinates[1]);
+        } else {
+            lat = Number(obj.lat ?? obj.latitude);
+            lng = Number(obj.lng ?? obj.lon ?? obj.longitude);
+        }
+    }
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat, lng };
+}
+
 function emptyCompanyForm() {
     return {
         mode: "create",
@@ -151,11 +183,13 @@ function emptyCompanyForm() {
         indirizzo: "",
         indirizzo_2: "",
         indirizzo_3: "",
+        location: null,
+        locationManual: false,
         sito: "",
         logo_url: "",
         foto: [],
         descrizione: "",
-        verified: true,
+        verified: false,
         suspended: false,
         emergenze: false,
         plan: "free",
@@ -246,6 +280,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [existingNoleggio, setExistingNoleggio] = useState([]);
     const [existingNoleggioLoading, setExistingNoleggioLoading] = useState(false);
     const [existingNoleggioBusyId, setExistingNoleggioBusyId] = useState(null);
+    const [geocodingBatchBusy, setGeocodingBatchBusy] = useState(false);
+    const [geocodingModalBusy, setGeocodingModalBusy] = useState(false);
+    const [geocodeBusyId, setGeocodeBusyId] = useState(null);
 
     const allCategories = useMemo(() => {
         const seen = new Set();
@@ -520,14 +557,16 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             indirizzo: company.indirizzo || "",
             indirizzo_2: company.indirizzo_2 || "",
             indirizzo_3: company.indirizzo_3 || "",
+            location: company.location || null,
+            locationManual: false,
             sito: company.sito || "",
             logo_url: company.logo_url || company.logo || "",
             foto: normalizeWorkPhotos(company.foto),
             descrizione: company.descrizione || "",
-            verified: Boolean(company.verified),
-            suspended: Boolean(company.suspended),
+            verified: Boolean(company.is_verified ?? company.verificato ?? company.verificata ?? company.verified),
+            suspended: Boolean(company.suspended) || company.attivo === false,
             emergenze: Boolean(company.emergenze),
-            plan: company.plan === "pro" ? "pro" : "free",
+            plan: company.is_premium || company.plan === "pro" || company.piano === "pro" ? "pro" : "free",
             is_public: !company.created_by_admin,
             create_account: false,
             send_welcome_email: false,
@@ -1029,10 +1068,24 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 foto: mergedFoto,
                 descrizione: formModal.descrizione,
                 verified: Boolean(formModal.verified),
+                verificato: Boolean(formModal.verified),
+                verificata: Boolean(formModal.verified),
+                is_verified: Boolean(formModal.verified),
+                verification_status: formModal.verified ? "verificata" : "pending",
                 suspended: Boolean(formModal.suspended),
+                attivo: !Boolean(formModal.suspended),
                 emergenze: Boolean(formModal.emergenze),
-                plan: formModal.plan,
+                plan: formModal.plan === "pro" ? "pro" : "free",
+                piano: formModal.plan === "pro" ? "pro" : "free",
+                is_premium: formModal.plan === "pro",
+                subscription_status: formModal.plan === "pro" ? "active" : "none",
             };
+            const modalCoords = extractLatLngFromLocation(formModal.location);
+            if (modalCoords && (formModal.mode === "create" || formModal.locationManual)) {
+                payload.location = { type: "Point", coordinates: [modalCoords.lng, modalCoords.lat] };
+                payload.lat = modalCoords.lat;
+                payload.lng = modalCoords.lng;
+            }
 
             const wasCreate = formModal.mode === "create";
             let responseData = null;
@@ -1353,6 +1406,30 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     };
 
+    const handleGeocodeSingleCompany = async (company) => {
+        if (!company?.id || geocodeBusyId) return;
+        setGeocodeBusyId(company.id);
+        try {
+            const { data } = await api.post(
+                `/admin/aziende/${encodeURIComponent(company.id)}/geocode`,
+                {},
+                { headers: adminHeaders() }
+            );
+            const coords = data?.location?.coordinates;
+            toast.success(
+                Array.isArray(coords) && coords.length >= 2
+                    ? `"${company.nome}" geolocalizzata sulla mappa (${Number(coords[1]).toFixed(4)}, ${Number(coords[0]).toFixed(4)}).`
+                    : `"${company.nome}" aggiornata sulla mappa.`
+            );
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setGeocodeBusyId(null);
+        }
+    };
+
     const handleDeleteCompany = async (id) => {
         setDeletingId(id);
         try {
@@ -1367,6 +1444,102 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             await onUnauthorized?.(err);
         } finally {
             setDeletingId(null);
+        }
+    };
+
+    const handleGeocodeMissingBatch = async () => {
+        if (geocodingBatchBusy) return;
+        setGeocodingBatchBusy(true);
+        let totalUpdated = 0;
+        let totalFailed = 0;
+        let lastRemaining = 0;
+        try {
+            for (let pass = 0; pass < 30; pass++) {
+                const { data } = await api.post(
+                    "/admin/aziende/geocode-missing",
+                    { limit: 10 },
+                    { headers: adminHeaders() }
+                );
+                const updated = Number(data?.updated || 0);
+                const failed = Number(data?.failed || 0);
+                const processed = Number(data?.processed || 0);
+                lastRemaining = Number(data?.remaining || 0);
+                totalUpdated += updated;
+                totalFailed += failed;
+                if (processed === 0 || lastRemaining === 0 || updated === 0) break;
+            }
+            if (totalUpdated > 0) {
+                toast.success(
+                    `Geolocalizzate ${totalUpdated} aziend${totalUpdated === 1 ? "a" : "e"} sulla mappa${
+                        lastRemaining > 0 ? ` (${lastRemaining} ancora senza coordinate)` : ""
+                    }.`
+                );
+            } else if (totalFailed > 0) {
+                toast.info(
+                    `Nessuna nuova coordinata trovata (${totalFailed} indirizzi non riconosciuti: verifica città/indirizzo).`
+                );
+            } else {
+                toast.success("Tutte le aziende hanno già le coordinate mappa impostate.");
+            }
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            } else {
+                toast.error(formatApiError(err));
+            }
+        } finally {
+            setGeocodingBatchBusy(false);
+        }
+    };
+
+    const handlePreviewGeocodeModal = async () => {
+        if (!formModal || geocodingModalBusy) return;
+        const addr = String(formModal.indirizzo || "").trim();
+        const zoneFirst = String(formModal.zoneText || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)[0] || "";
+        const queries = [];
+        if (addr && zoneFirst && !addr.toLowerCase().includes(zoneFirst.toLowerCase())) {
+            queries.push(`${addr}, ${zoneFirst}, Italia`);
+        }
+        if (addr) queries.push(`${addr}, Italia`);
+        if (zoneFirst) queries.push(`${zoneFirst}, Italia`);
+        if (queries.length === 0) {
+            toast.error("Inserisci prima un indirizzo o una città/zona.");
+            return;
+        }
+        setGeocodingModalBusy(true);
+        try {
+            let found = null;
+            for (const q of queries) {
+                const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
+                    q
+                )}&countrycodes=it&limit=1&accept-language=it`;
+                const res = await fetch(url);
+                if (!res.ok) continue;
+                const data = await res.json();
+                const first = Array.isArray(data) ? data[0] : null;
+                const lat = Number(first?.lat);
+                const lng = Number(first?.lon);
+                if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+                    found = { type: "Point", coordinates: [lng, lat] };
+                    break;
+                }
+            }
+            if (found) {
+                setFormModal((p) => (p ? { ...p, location: found, locationManual: true } : p));
+                toast.success(
+                    `Coordinate trovate: ${found.coordinates[1].toFixed(5)}, ${found.coordinates[0].toFixed(5)}`
+                );
+            } else {
+                toast.error("Indirizzo non trovato su OpenStreetMap: usa il campo di ricerca posizione qui sotto.");
+            }
+        } catch {
+            toast.error("Impossibile contattare OpenStreetMap ora: al salvataggio proveremo comunque dal server.");
+        } finally {
+            setGeocodingModalBusy(false);
         }
     };
 
@@ -1419,6 +1592,22 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={geocodingBatchBusy}
+                            onClick={handleGeocodeMissingBatch}
+                            data-testid="admin-aziende-geocode-missing-button"
+                            className="rounded-xl border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15 hover:text-emerald-200 text-xs gap-1.5"
+                        >
+                            {geocodingBatchBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                                <Compass className="h-3.5 w-3.5" />
+                            )}
+                            {geocodingBatchBusy ? "Geolocalizzazione…" : "Geolocalizza mancanti"}
+                        </Button>
                         <Button
                             type="button"
                             variant="ghost"
@@ -1702,8 +1891,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                             <tbody className="divide-y divide-white/5">
                                 {aziendeList.map((az) => {
                                     const isBusy = actionBusyId === az.id;
-                                    const isSuspended = Boolean(az.suspended);
-                                    const isApproved = Boolean(az.verified) && !isSuspended;
+                                    const isGeocodeBusy = geocodeBusyId === az.id;
+                                    const isSuspended = Boolean(az.suspended) || az.attivo === false;
+                                    const isVerified = Boolean(az.is_verified ?? az.verificato ?? az.verificata ?? az.verified);
+                                    const isProPlan = Boolean(az.is_premium || az.plan === "pro" || az.piano === "pro");
+                                    const hasCoords = Boolean(extractLatLngFromLocation(az.location));
                                     return (
                                         <tr
                                             key={az.id}
@@ -1716,7 +1908,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                         nome={az.nome}
                                                         logo={az.logo_url || az.logo}
                                                         foto={az.foto}
-                                                        verified={isApproved}
+                                                        verified={isVerified && !isSuspended}
                                                         size="h-11 w-11 text-sm"
                                                     />
                                                     <div className="min-w-0">
@@ -1731,11 +1923,6 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                             ) : (
                                                                 <span className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
                                                                     Registrata
-                                                                </span>
-                                                            )}
-                                                            {az.plan === "pro" && (
-                                                                <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold text-brand uppercase">
-                                                                    PRO
                                                                 </span>
                                                             )}
                                                             {az.emergenze && (
@@ -1798,42 +1985,109 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                 )}
                                             </td>
 
-                                            <td className="py-4 px-4 whitespace-nowrap">
-                                                {isSuspended ? (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-400">
-                                                        <ShieldAlert className="h-3.5 w-3.5" /> Sospesa
-                                                    </span>
-                                                ) : isApproved ? (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-400">
-                                                        <ShieldCheck className="h-3.5 w-3.5" /> Approvata
-                                                    </span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-xs font-semibold text-amber-300">
-                                                        In attesa
-                                                    </span>
-                                                )}
+                                            <td className="py-4 px-4 min-w-[175px]">
+                                                <div className="flex flex-col items-start gap-1.5">
+                                                    {isVerified ? (
+                                                        <span
+                                                            data-testid={`admin-azienda-status-verified-${az.id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400"
+                                                        >
+                                                            <ShieldCheck className="h-3 w-3" /> Verificata
+                                                        </span>
+                                                    ) : (
+                                                        <span
+                                                            data-testid={`admin-azienda-status-pending-${az.id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300"
+                                                        >
+                                                            In attesa
+                                                        </span>
+                                                    )}
+
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {isProPlan ? (
+                                                            <span
+                                                                data-testid={`admin-azienda-status-pro-${az.id}`}
+                                                                className="rounded-full bg-brand/20 border border-brand/40 px-2.5 py-0.5 text-[11px] font-bold text-brand uppercase"
+                                                            >
+                                                                PRO
+                                                            </span>
+                                                        ) : (
+                                                            <span
+                                                                data-testid={`admin-azienda-status-free-${az.id}`}
+                                                                className="rounded-full bg-white/5 border border-white/15 px-2.5 py-0.5 text-[11px] font-medium text-slate-300"
+                                                            >
+                                                                Free
+                                                            </span>
+                                                        )}
+
+                                                        {isSuspended ? (
+                                                            <span
+                                                                data-testid={`admin-azienda-status-suspended-${az.id}`}
+                                                                className="inline-flex items-center gap-1 rounded-full bg-red-500/15 border border-red-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-red-400"
+                                                            >
+                                                                <ShieldAlert className="h-3 w-3" /> Sospesa
+                                                            </span>
+                                                        ) : (
+                                                            <span
+                                                                data-testid={`admin-azienda-status-active-${az.id}`}
+                                                                className="rounded-full bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300"
+                                                            >
+                                                                Attiva
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    {hasCoords ? (
+                                                        <span className="text-[11px] font-medium text-emerald-400" data-testid={`admin-azienda-pin-ok-${az.id}`}>
+                                                            ● Su mappa
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] font-medium text-amber-300" data-testid={`admin-azienda-pin-missing-${az.id}`}>
+                                                            ○ Senza coordinate
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </td>
 
-                                            <td className="py-4 px-4 text-right">
+                                            <td className="py-4 px-4 text-right min-w-[260px]">
                                                 <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                                    {(!az.verified || isSuspended) && (
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            disabled={isBusy}
-                                                            onClick={() =>
-                                                                handleQuickUpdate(
-                                                                    az,
-                                                                    { verified: true, suspended: false },
-                                                                    `"${az.nome}" approvata.`
-                                                                )
-                                                            }
-                                                            data-testid={`admin-azienda-approve-${az.id}`}
-                                                            className="rounded-xl bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-xs h-8 px-2.5 gap-1"
-                                                        >
-                                                            <CheckCircle2 className="h-3.5 w-3.5" /> Approva
-                                                        </Button>
-                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isBusy}
+                                                        onClick={() =>
+                                                            handleQuickUpdate(
+                                                                az,
+                                                                {
+                                                                    verified: !isVerified,
+                                                                    verificato: !isVerified,
+                                                                    verificata: !isVerified,
+                                                                    is_verified: !isVerified,
+                                                                    verification_status: !isVerified ? "verificata" : "pending",
+                                                                },
+                                                                !isVerified
+                                                                    ? `"${az.nome}" verificata.`
+                                                                    : `Verifica revocata per "${az.nome}".`
+                                                            )
+                                                        }
+                                                        data-testid={`admin-azienda-verify-${az.id}`}
+                                                        className={`rounded-xl text-xs h-8 px-2.5 gap-1 ${
+                                                            isVerified
+                                                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-amber-500/15 hover:text-amber-200 hover:border-amber-500/35"
+                                                                : "bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/30"
+                                                        }`}
+                                                    >
+                                                        {isVerified ? (
+                                                            <>
+                                                                <ShieldAlert className="h-3.5 w-3.5" /> Revoca verifica
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <CheckCircle2 className="h-3.5 w-3.5" /> Verifica
+                                                            </>
+                                                        )}
+                                                    </Button>
 
                                                     <Button
                                                         type="button"
@@ -1843,7 +2097,37 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                         onClick={() =>
                                                             handleQuickUpdate(
                                                                 az,
-                                                                { suspended: !isSuspended },
+                                                                {
+                                                                    plan: isProPlan ? "free" : "pro",
+                                                                    piano: isProPlan ? "free" : "pro",
+                                                                    is_premium: !isProPlan,
+                                                                    subscription_status: isProPlan ? "none" : "active",
+                                                                },
+                                                                isProPlan
+                                                                    ? `Piano PRO disattivato per "${az.nome}".`
+                                                                    : `Piano PRO attivato per "${az.nome}".`
+                                                            )
+                                                        }
+                                                        data-testid={`admin-azienda-pro-${az.id}`}
+                                                        className={`rounded-xl text-xs h-8 px-2.5 gap-1 ${
+                                                            isProPlan
+                                                                ? "border-brand/50 bg-brand/15 text-brand hover:bg-white/10 hover:text-slate-200"
+                                                                : "border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10"
+                                                        }`}
+                                                    >
+                                                        <Star className="h-3.5 w-3.5" />
+                                                        {isProPlan ? "Disattiva PRO" : "Attiva PRO"}
+                                                    </Button>
+
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isBusy}
+                                                        onClick={() =>
+                                                            handleQuickUpdate(
+                                                                az,
+                                                                { suspended: !isSuspended, attivo: isSuspended },
                                                                 isSuspended
                                                                     ? `"${az.nome}" riattivata.`
                                                                     : `"${az.nome}" sospesa.`
@@ -1865,6 +2149,23 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                                 <PauseCircle className="h-3.5 w-3.5" /> Sospendi
                                                             </>
                                                         )}
+                                                    </Button>
+
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={isBusy || isGeocodeBusy}
+                                                        onClick={() => handleGeocodeSingleCompany(az)}
+                                                        data-testid={`admin-azienda-geocode-${az.id}`}
+                                                        className="rounded-xl border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/15 text-xs h-8 px-2.5 gap-1"
+                                                    >
+                                                        {isGeocodeBusy ? (
+                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                        ) : (
+                                                            <Compass className="h-3.5 w-3.5" />
+                                                        )}
+                                                        {hasCoords ? "Aggiorna mappa" : "Geolocalizza"}
                                                     </Button>
 
                                                     <Button
@@ -2148,6 +2449,68 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         placeholder="Corso Italia 5, Bergamo"
                                         data-testid="admin-azienda-input-indirizzo-3"
                                         className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+                                <div className="space-y-2 sm:col-span-2 rounded-2xl border border-white/10 bg-navy/50 p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <Label className="text-slate-200 flex items-center gap-1.5">
+                                                <Compass className="h-3.5 w-3.5 text-brand" />
+                                                Posizione su mappa (Geocoding automatico)
+                                            </Label>
+                                            <p className="text-[11px] text-slate-400 mt-0.5">
+                                                Se lasci vuoto, le coordinate vengono calcolate automaticamente al salvataggio da indirizzo e città.
+                                            </p>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={geocodingModalBusy}
+                                            onClick={handlePreviewGeocodeModal}
+                                            data-testid="admin-azienda-geocode-preview-button"
+                                            className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 text-xs h-8 gap-1.5"
+                                        >
+                                            {geocodingModalBusy ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <MapPin className="h-3.5 w-3.5" />
+                                            )}
+                                            Calcola da indirizzo
+                                        </Button>
+                                    </div>
+                                    <LocationPicker
+                                        value={(() => {
+                                            const pt = extractLatLngFromLocation(formModal.location);
+                                            if (!pt) return null;
+                                            return {
+                                                lat: pt.lat,
+                                                lng: pt.lng,
+                                                label: `Pin attivo: ${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}`,
+                                            };
+                                        })()}
+                                        onChange={(nextGeo) => {
+                                            if (!nextGeo) {
+                                                setFormModal((p) =>
+                                                    p ? { ...p, location: null, locationManual: false } : p
+                                                );
+                                                return;
+                                            }
+                                            setFormModal((p) =>
+                                                p
+                                                    ? {
+                                                          ...p,
+                                                          location: {
+                                                              type: "Point",
+                                                              coordinates: [nextGeo.lng, nextGeo.lat],
+                                                          },
+                                                          locationManual: true,
+                                                      }
+                                                    : p
+                                            );
+                                        }}
+                                        testPrefix="admin-azienda-location"
+                                        placeholder="Cerca manualmente un indirizzo preciso per spostare il pin (opzionale)"
                                     />
                                 </div>
                                 <div className="space-y-1.5">

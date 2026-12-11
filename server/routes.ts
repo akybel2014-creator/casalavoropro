@@ -47,6 +47,7 @@ import {
   ensureNeonSchema,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
+  geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   getNeonSchemaMeta,
   importRowsIntoNeon,
@@ -70,6 +71,7 @@ import {
   mergeAziendeWithProfiliFallback,
   neonQuery,
   newUuidOrHex,
+  normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
@@ -81,6 +83,7 @@ import {
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  type GeoJsonPoint,
   type NormalizedMarketplaceProduct,
   withNeonTransaction,
 } from "./db.ts";
@@ -309,12 +312,14 @@ async function ensureRealAziendaRowForUserExpress(user: {
       const inserted = await neonQuery(
         `INSERT INTO aziende (
            id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
-           created_by_admin, is_claimed, verified, verificata, is_verified,
-           piano, plan, is_premium, suspended, created_at
+           created_by_admin, is_claimed, verified, verificato, verificata, is_verified,
+           verification_status, verified_at, piano, plan, is_premium, subscription_status,
+           founder50, attivo, suspended, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
-           FALSE, TRUE, TRUE, TRUE, TRUE,
-           'pro', 'pro', TRUE, FALSE, $10::timestamptz
+           FALSE, TRUE, FALSE, FALSE, FALSE, FALSE,
+           'pending', NULL, 'free', 'free', FALSE, 'none',
+           FALSE, TRUE, FALSE, $10::timestamptz
          ) RETURNING *`,
         [
           azId,
@@ -482,11 +487,11 @@ function matchesAziendaCategory(azCats: string[], reqCategoria: string): boolean
 
 async function fetchActiveAziendeAndProfiliExpress(dropOwner = true) {
   const [aziendeRows, profiliRows] = await Promise.all([
-    neonQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`)
+    neonQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`)
       .then((r) => r.rows || [])
       .catch(() =>
         neonQuery(`SELECT * FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
           .catch(() => [] as any[])
       ),
     neonQuery(
@@ -777,7 +782,19 @@ apiRouter.post("/auth/register", async (req, res) => {
   const azNome = String(azIn?.nome || req.body?.azienda_nome || cleanName).trim() || cleanName;
   const azPiva = String(azIn?.piva || req.body?.piva || "").trim();
   const azDesc = String(azIn?.descrizione || req.body?.descrizione || "").trim();
+  const azIndirizzo = String(azIn?.indirizzo || req.body?.indirizzo || "").trim();
   const telefono = String(azIn?.telefono || req.body?.telefono || "").trim();
+  let azLocation = normalizeGeoLocationPoint(
+    azIn?.location ?? req.body?.location,
+    azIn?.lat ?? req.body?.lat,
+    azIn?.lng ?? req.body?.lng
+  );
+  if (ruolo === "azienda" && !azLocation && (azIndirizzo || azZone.length > 0)) {
+    azLocation = await geocodeAddressNominatimCore({
+      indirizzo: azIndirizzo,
+      zone: azZone,
+    }).catch(() => null);
+  }
 
   if (isNeonConfigured()) {
     try {
@@ -807,12 +824,12 @@ apiRouter.post("/auth/register", async (req, res) => {
         const insertedAz = await client.query(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
-             verified, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
-             plan, piano, subscription_status, founder50, trial_used, trial_ends_at, created_at
+             indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+             plan, piano, subscription_status, founder50, trial_used, trial_ends_at, attivo, suspended, created_at
            ) VALUES (
              $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-             TRUE, TRUE, TRUE, TRUE, TRUE, 'verificata', $11::timestamptz,
-             'pro', 'pro', 'active', FALSE, FALSE, NULL, $11::timestamptz
+             $11, $12::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+             'free', 'free', 'none', FALSE, FALSE, NULL, TRUE, FALSE, $13::timestamptz
            ) RETURNING *`,
           [
             azId,
@@ -825,6 +842,8 @@ apiRouter.post("/auth/register", async (req, res) => {
             azDesc,
             telefono,
             email,
+            azIndirizzo,
+            azLocation ? JSON.stringify(azLocation) : null,
             createdAt,
           ]
         );
@@ -891,14 +910,17 @@ apiRouter.post("/auth/register", async (req, res) => {
       sito: "",
       foto: [],
       docs: [],
-      verified: true,
+      verified: false,
+      verificato: false,
+      verificata: false,
       is_claimed: true,
-      is_verified: true,
-      is_premium: true,
-      verification_status: "verificata" as const,
-      verified_at: createdAt,
-      plan: "pro" as const,
-      subscription_status: "active",
+      is_verified: false,
+      is_premium: false,
+      verification_status: "pending" as const,
+      verified_at: null,
+      plan: "free" as const,
+      piano: "free" as const,
+      subscription_status: "none",
       founder50: false,
       trial_used: false,
       trial_ends_at: null,
@@ -906,8 +928,11 @@ apiRouter.post("/auth/register", async (req, res) => {
       emergenze_weekend: false,
       emergenze_notturno: false,
       emergenze_telefono: "",
+      location: azLocation || undefined,
       rating: 0.0,
       recensioni: 0,
+      attivo: true,
+      suspended: false,
       created_at: createdAt,
     };
     db.aziende.push(azDoc);
@@ -1019,12 +1044,16 @@ apiRouter.get("/auth/me", async (req: AuthedRequest, res) => {
       az = mapProfiloToAziendaFallback(user, false);
     }
   }
-  const active = user.role === "azienda" && Boolean(az) && !Boolean(az.suspended);
+  const active = user.role === "azienda" && Boolean(az) && !Boolean(az.suspended) && az.attivo !== false;
+  const planStr =
+    user.role === "azienda" && az && (String(az.plan || az.piano || "free").trim().toLowerCase() === "pro" || Boolean(az.is_premium))
+      ? "pro"
+      : "free";
   const pro = user.role === "azienda" && az
     ? {
-        plan: active ? "pro" : az.plan || "free",
+        plan: planStr,
         pro_active: active,
-        subscription_status: active ? "active" : az.subscription_status || "none",
+        subscription_status: String(az.subscription_status || (planStr === "pro" ? "active" : "none")),
         trial: false,
         trial_days_left: 0,
         trial_ends_at: null,
@@ -1393,22 +1422,30 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
-        const nextLocation =
-          typeof b.lat === "number" && typeof b.lng === "number"
-            ? { type: "Point", coordinates: [b.lng, b.lat] }
-            : null;
+        const rawAddr1 = String(b.indirizzo || "").trim();
+        const rawAddr2 = String(b.indirizzo_2 || "").trim();
+        const rawAddr3 = String(b.indirizzo_3 || "").trim();
+        let nextLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+        if (!nextLocation && (rawAddr1 || rawAddr2 || rawAddr3 || nextZones.length > 0)) {
+          nextLocation = await geocodeAddressNominatimCore({
+            indirizzo: rawAddr1,
+            indirizzo_2: rawAddr2,
+            indirizzo_3: rawAddr3,
+            zone: nextZones,
+          }).catch(() => null);
+        }
         const createdAt = nowIso();
         const inserted = await neonQuery(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
              sito, indirizzo, indirizzo_2, indirizzo_3, emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
-             location, verified, verificata, is_claimed, is_verified, verification_status, verified_at,
-             plan, piano, subscription_status, created_at
+             location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+             plan, piano, subscription_status, founder50, attivo, suspended, created_at
            ) VALUES (
              $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
              $11, $12, $13, $14, $15, $16, $17, $18,
-             $19::jsonb, TRUE, TRUE, TRUE, TRUE, 'verificata', $20::timestamptz,
-             'pro', 'pro', 'active', $20::timestamptz
+             $19::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+             'free', 'free', 'none', FALSE, TRUE, FALSE, $20::timestamptz
            ) RETURNING *`,
           [
             azId,
@@ -1440,10 +1477,6 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
       }
 
       const cur = resolved.rawRow;
-      const nextLocation =
-        typeof b.lat === "number" && typeof b.lng === "number"
-          ? { type: "Point", coordinates: [b.lng, b.lat] }
-          : cur.location;
       const nextCats = Array.isArray(b.categorie)
         ? b.categorie.map((c: unknown) => String(c || "").trim()).filter(Boolean)
         : normalizeTextArray(cur.categorie);
@@ -1453,6 +1486,26 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
       const nextZones = Array.isArray(b.zone)
         ? b.zone.map((z: unknown) => String(z || "").trim()).filter(Boolean)
         : normalizeTextArray(cur.zone);
+      const nextIndirizzo = b.indirizzo !== undefined && b.indirizzo !== null ? String(b.indirizzo).trim() : cur.indirizzo || "";
+      const nextIndirizzo2 = b.indirizzo_2 !== undefined && b.indirizzo_2 !== null ? String(b.indirizzo_2).trim() : cur.indirizzo_2 || "";
+      const nextIndirizzo3 = b.indirizzo_3 !== undefined && b.indirizzo_3 !== null ? String(b.indirizzo_3).trim() : cur.indirizzo_3 || "";
+      const explicitLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+      const existingLoc = normalizeGeoLocationPoint(cur.location);
+      const addressChanged =
+        nextIndirizzo !== String(cur.indirizzo || "").trim() ||
+        nextIndirizzo2 !== String(cur.indirizzo_2 || "").trim() ||
+        nextIndirizzo3 !== String(cur.indirizzo_3 || "").trim() ||
+        nextZones.join("|") !== normalizeTextArray(cur.zone).join("|");
+      let nextLocation = explicitLoc || existingLoc;
+      if (!explicitLoc && (!existingLoc || addressChanged)) {
+        const geocoded = await geocodeAddressNominatimCore({
+          indirizzo: nextIndirizzo,
+          indirizzo_2: nextIndirizzo2,
+          indirizzo_3: nextIndirizzo3,
+          zone: nextZones,
+        }).catch(() => null);
+        if (geocoded) nextLocation = geocoded;
+      }
       const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
       const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
       const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
@@ -1957,7 +2010,7 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
     try {
       const { rows } = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [reqId]);
       if (rows[0]) {
-        if (Boolean(rows[0].suspended) && !adminAccess) {
+        if ((Boolean(rows[0].suspended) || rows[0].attivo === false) && !adminAccess) {
           res.status(404).json({ detail: "Azienda non trovata" });
           return;
         }
@@ -1983,7 +2036,7 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
   const az =
     db.aziende.find((a) => a.id === reqId) ||
     allStore.find((a) => a.id === reqId || a.id === `profilo-${profiloId}`);
-  if (!az || (az.suspended && !adminAccess)) {
+  if (!az || ((az.suspended || az.attivo === false) && !adminAccess)) {
     res.status(404).json({ detail: "Azienda non trovata" });
     return;
   }
@@ -1996,10 +2049,10 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const azRes = await neonQuery(
-        `SELECT id, nome, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, nome, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`,
         [aziendaId]
       );
-      if (azRes.rows[0] && Boolean(azRes.rows[0].suspended) && !adminAccess) {
+      if (azRes.rows[0] && (Boolean(azRes.rows[0].suspended) || azRes.rows[0].attivo === false) && !adminAccess) {
         res.status(404).json({ detail: "Azienda non trovata" });
         return;
       }
@@ -6389,11 +6442,11 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
       }
 
       if (statusFilter === "approved") {
-        conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE`);
+        conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = TRUE`);
       } else if (statusFilter === "pending") {
-        conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE`);
+        conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = FALSE`);
       } else if (statusFilter === "suspended") {
-        conditions.push(`COALESCE(suspended, FALSE) = TRUE`);
+        conditions.push(`(COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE)`);
       }
 
       if (categoria) {
@@ -6432,9 +6485,9 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
              COUNT(*)::int AS all_total,
              COUNT(*) FILTER (WHERE NOT ${REGISTERED_AZIENDA_SQL})::int AS imported_total,
              COUNT(*) FILTER (WHERE ${REGISTERED_AZIENDA_SQL})::int AS registered_total,
-             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE)::int AS approved_total,
-             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE)::int AS pending_total,
-             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE)::int AS suspended_total
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = TRUE)::int AS approved_total,
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = FALSE)::int AS pending_total,
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE)::int AS suspended_total
            FROM aziende`
         ),
       ]);
@@ -6459,12 +6512,14 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
 
   const qLow = q.toLowerCase();
   const zonaLow = zona.toLowerCase();
+  const isMemSuspended = (a: any) => Boolean(a.suspended) || a.attivo === false;
+  const isMemVerified = (a: any) => Boolean(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified);
   const filtered = db.aziende.filter((a) => {
     if (scope === "imported" && isRegisteredAziendaDoc(a)) return false;
     if (scope === "registered" && !isRegisteredAziendaDoc(a)) return false;
-    if (statusFilter === "approved" && (Boolean(a.suspended) || !Boolean(a.verified))) return false;
-    if (statusFilter === "pending" && (Boolean(a.suspended) || Boolean(a.verified))) return false;
-    if (statusFilter === "suspended" && !Boolean(a.suspended)) return false;
+    if (statusFilter === "approved" && (isMemSuspended(a) || !isMemVerified(a))) return false;
+    if (statusFilter === "pending" && (isMemSuspended(a) || isMemVerified(a))) return false;
+    if (statusFilter === "suspended" && !isMemSuspended(a)) return false;
     if (categoria) {
       const cats = CATEGORY_SYNONYMS_SERVER[categoria] || [categoria];
       if (!a.categorie.some((c) => cats.includes(c))) return false;
@@ -6486,9 +6541,9 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
   });
   const importedTotal = db.aziende.filter((a) => !isRegisteredAziendaDoc(a)).length;
   const registeredTotal = db.aziende.length - importedTotal;
-  const approvedTotal = db.aziende.filter((a) => !a.suspended && a.verified).length;
-  const pendingTotal = db.aziende.filter((a) => !a.suspended && !a.verified).length;
-  const suspendedTotal = db.aziende.filter((a) => Boolean(a.suspended)).length;
+  const approvedTotal = db.aziende.filter((a) => !isMemSuspended(a) && isMemVerified(a)).length;
+  const pendingTotal = db.aziende.filter((a) => !isMemSuspended(a) && !isMemVerified(a)).length;
+  const suspendedTotal = db.aziende.filter((a) => isMemSuspended(a)).length;
   res.json({
     items: filtered.slice(offset, offset + limit).map((a) => cleanAzienda(a, false)),
     total: filtered.length,
@@ -6628,6 +6683,111 @@ apiRouter.post("/admin/test-email", requireAdminAccess, async (req, res) => {
   });
 });
 
+apiRouter.post("/admin/aziende/geocode-missing", requireAdminAccess, async (req, res) => {
+  const b = req.body || {};
+  const rawLimit = Number(b.limit ?? req.query?.limit ?? 10);
+  const limit = Math.min(25, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 10));
+  const includeSuspended = Boolean(b.include_suspended);
+
+  if (isNeonConfigured()) {
+    try {
+      const missingWhere = `
+        (${includeSuspended ? "TRUE" : "(COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE)"})
+        AND (
+          location IS NULL
+          OR BTRIM(location::text) IN ('', 'null', '{}', '[]')
+          OR NOT (location::jsonb ? 'coordinates')
+        )
+      `;
+      const { rows } = await neonQuery(
+        `SELECT id, nome, indirizzo, indirizzo_2, indirizzo_3, zone
+         FROM aziende
+         WHERE ${missingWhere}
+         ORDER BY created_at DESC
+         LIMIT $1`,
+        [limit]
+      );
+
+      const cache = new Map<string, GeoJsonPoint | null>();
+      let updated = 0;
+      let failed = 0;
+      const details: Array<{ id: string; nome: string; status: "updated" | "not_found"; coordinates?: [number, number] }> = [];
+
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const pt = await geocodeAddressNominatimCore(
+          {
+            indirizzo: r.indirizzo,
+            indirizzo_2: r.indirizzo_2,
+            indirizzo_3: r.indirizzo_3,
+            zone: normalizeTextArray(r.zone),
+          },
+          cache,
+          3500
+        );
+        if (pt) {
+          await neonQuery(`UPDATE aziende SET location = $1::jsonb WHERE id::text = $2`, [
+            JSON.stringify(pt),
+            String(r.id),
+          ]);
+          updated++;
+          const memIdx = db.aziende.findIndex((a) => a.id === String(r.id));
+          if (memIdx >= 0) db.aziende[memIdx].location = pt;
+          details.push({ id: String(r.id), nome: String(r.nome || ""), status: "updated", coordinates: pt.coordinates });
+        } else {
+          failed++;
+          details.push({ id: String(r.id), nome: String(r.nome || ""), status: "not_found" });
+        }
+        if (i < rows.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+      }
+
+      const remRes = await neonQuery(
+        `SELECT COUNT(*)::int AS cnt FROM aziende WHERE ${missingWhere}`
+      );
+      const remaining = Number(remRes.rows[0]?.cnt ?? 0);
+
+      res.json({
+        ok: true,
+        processed: rows.length,
+        updated,
+        failed,
+        remaining,
+        items: details,
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il geocoding delle aziende.") });
+      return;
+    }
+  }
+
+  const missing = db.aziende.filter((a) => !normalizeGeoLocationPoint(a.location) && (includeSuspended || !a.suspended));
+  const batch = missing.slice(0, limit);
+  const cache = new Map<string, GeoJsonPoint | null>();
+  let updated = 0;
+  let failed = 0;
+  const details: Array<{ id: string; nome: string; status: "updated" | "not_found"; coordinates?: [number, number] }> = [];
+  for (const a of batch) {
+    const pt = await geocodeAddressNominatimCore(
+      { indirizzo: a.indirizzo, indirizzo_2: a.indirizzo_2, indirizzo_3: a.indirizzo_3, zone: a.zone },
+      cache,
+      3500
+    );
+    if (pt) {
+      a.location = pt;
+      updated++;
+      details.push({ id: a.id, nome: a.nome, status: "updated", coordinates: pt.coordinates });
+    } else {
+      failed++;
+      details.push({ id: a.id, nome: a.nome, status: "not_found" });
+    }
+  }
+  const remaining = db.aziende.filter((a) => !normalizeGeoLocationPoint(a.location) && (includeSuspended || !a.suspended)).length;
+  res.json({ ok: true, processed: batch.length, updated, failed, remaining, items: details });
+});
+
 apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const b = req.body || {};
   const nome = String(b.nome || "").trim();
@@ -6690,9 +6850,12 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const logoRaw = b.logo_url ?? b.logo;
   const logoUrl = logoRaw ? String(logoRaw).trim() : null;
   const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
-  const verified = b.verified !== undefined ? Boolean(b.verified) : b.verificata !== undefined ? Boolean(b.verificata) : true;
-  const suspended = Boolean(b.suspended);
-  const plan = String(b.plan ?? b.piano ?? "free").trim().toLowerCase() === "pro" ? "pro" : "free";
+  const rawVerifiedInput = b.verified ?? b.verificata ?? b.verificato ?? b.is_verified;
+  const verified = rawVerifiedInput !== undefined && rawVerifiedInput !== null ? Boolean(rawVerifiedInput) : false;
+  const attivo = b.attivo !== undefined ? Boolean(b.attivo) : !Boolean(b.suspended);
+  const suspended = !attivo;
+  const plan =
+    String(b.plan ?? b.piano ?? (b.is_premium ? "pro" : "free")).trim().toLowerCase() === "pro" ? "pro" : "free";
   const isPremium = plan === "pro";
   const emergenze = Boolean(b.emergenze);
   const emergenzeWeekend = Boolean(b.emergenze_weekend);
@@ -6733,20 +6896,29 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         generatedTempPassword = prov.temporaryPassword;
       }
       const isClaimed = isPublic || Boolean(ownerId);
+      let resolvedLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+      if (!resolvedLocation) {
+        resolvedLocation = await geocodeAddressNominatimCore({
+          indirizzo,
+          indirizzo_2: indirizzo2,
+          indirizzo_3: indirizzo3,
+          zone,
+        }).catch(() => null);
+      }
 
       const inserted = await neonQuery(
         `INSERT INTO aziende (
            id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
            email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
-           verified, verificata, is_claimed, is_verified, is_premium, verification_status,
-           plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
-           emergenze_telefono, suspended, created_by_admin, created_at
+           verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+           plan, piano, subscription_status, founder50, emergenze, emergenze_weekend, emergenze_notturno,
+           emergenze_telefono, location, attivo, suspended, created_by_admin, created_at
          ) VALUES (
            $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
            $11, $12, $13, $14, $15, $16, $17, $18::jsonb, '[]'::jsonb,
-           $19, $19, $20, $19, $21, $22,
-           $23, $23, $24, $25, $26, $27,
-           $28, $29, $30, $31::timestamptz
+           $19, $19, $19, $20, $19, $21, $22, $23::timestamptz,
+           $24, $24, $25, FALSE, $26, $27, $28,
+           $29, $30::jsonb, $31, $32, $33, $34::timestamptz
          )
          RETURNING *`,
         [
@@ -6771,13 +6943,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
           verified,
           isClaimed,
           isPremium,
-          verified ? "verificata" : "none",
+          verified ? "verificata" : "pending",
+          verified ? createdAt : null,
           plan,
           isPremium ? "active" : "none",
           emergenze,
           emergenzeWeekend,
           emergenzeNotturno,
           emergenzeTelefono,
+          resolvedLocation ? JSON.stringify(resolvedLocation) : null,
+          attivo,
           suspended,
           createdByAdmin,
           createdAt,
@@ -6907,19 +7082,24 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     foto,
     docs: [],
     verified,
+    verificato: verified,
     verificata: verified,
     is_claimed: isClaimed,
     is_verified: verified,
-    verification_status: verified ? "verificata" : "none",
+    is_premium: isPremium,
+    verification_status: verified ? "verificata" : "pending",
+    verified_at: verified ? createdAt : null,
     plan,
     piano: plan,
     subscription_status: isPremium ? "active" : "none",
+    founder50: false,
     emergenze,
     emergenze_weekend: emergenzeWeekend,
     emergenze_notturno: emergenzeNotturno,
     emergenze_telefono: emergenzeTelefono,
     rating: 0,
     recensioni: 0,
+    attivo,
     suspended,
     created_by_admin: createdByAdmin,
     created_at: createdAt,
@@ -7013,13 +7193,18 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
       const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
       const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
+      const rawVerifiedInput = b.verified ?? b.verificata ?? b.verificato ?? b.is_verified;
       const nextVerified =
-        b.verified !== undefined
-          ? Boolean(b.verified)
-          : b.verificata !== undefined
-            ? Boolean(b.verificata)
-            : Boolean(cur.is_verified ?? cur.verificata ?? cur.verified);
-      const nextSuspended = b.suspended !== undefined ? Boolean(b.suspended) : Boolean(cur.suspended);
+        rawVerifiedInput !== undefined && rawVerifiedInput !== null
+          ? Boolean(rawVerifiedInput)
+          : Boolean(cur.is_verified ?? cur.verificato ?? cur.verificata ?? cur.verified);
+      const nextSuspended =
+        b.suspended !== undefined
+          ? Boolean(b.suspended)
+          : b.attivo !== undefined
+            ? !Boolean(b.attivo)
+            : Boolean(cur.suspended) || cur.attivo === false;
+      const nextAttivo = !nextSuspended;
       const nextLogoUrl =
         b.logo_url !== undefined
           ? b.logo_url
@@ -7039,8 +7224,16 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
             ? "pro"
             : "free"
-          : String(cur.plan || cur.piano || "free");
+          : b.is_premium !== undefined
+            ? Boolean(b.is_premium)
+              ? "pro"
+              : "free"
+            : Boolean(cur.is_premium || cur.plan === "pro" || cur.piano === "pro")
+              ? "pro"
+              : "free";
       const nextPremium = nextPlan === "pro";
+      const nextVerificationStatus = nextVerified ? "verificata" : "pending";
+      const nextVerifiedAt = nextVerified ? cur.verified_at || nowIso() : null;
       const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
       const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
 
@@ -7070,6 +7263,24 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
         generatedTempPassword = prov.temporaryPassword;
       }
 
+      const explicitLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+      const existingLocation = normalizeGeoLocationPoint(cur.location);
+      const addressChanged =
+        nextIndirizzo !== String(cur.indirizzo || "").trim() ||
+        nextIndirizzo2 !== String(cur.indirizzo_2 || "").trim() ||
+        nextIndirizzo3 !== String(cur.indirizzo_3 || "").trim() ||
+        nextZones.join("|") !== normalizeTextArray(cur.zone).join("|");
+      let nextLocation = explicitLocation || existingLocation;
+      if (!explicitLocation && (!existingLocation || addressChanged)) {
+        const geocoded = await geocodeAddressNominatimCore({
+          indirizzo: nextIndirizzo,
+          indirizzo_2: nextIndirizzo2,
+          indirizzo_3: nextIndirizzo3,
+          zone: nextZones,
+        }).catch(() => null);
+        if (geocoded) nextLocation = geocoded;
+      }
+
       const updated = await neonQuery(
         `UPDATE aziende SET
            nome = $1,
@@ -7093,17 +7304,21 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
            emergenze_notturno = $19,
            emergenze_telefono = $20,
            verified = $21,
+           verificato = $21,
            verificata = $21,
            is_verified = $21,
            verification_status = $22,
-           plan = $23,
-           piano = $23,
-           is_premium = $24,
-           subscription_status = $25,
-           suspended = $26,
-           owner_id = $27,
-           is_claimed = $28
-         WHERE id::text = $29
+           verified_at = $23::timestamptz,
+           plan = $24,
+           piano = $24,
+           is_premium = $25,
+           subscription_status = $26,
+           attivo = $27,
+           suspended = $28,
+           owner_id = $29,
+           is_claimed = $30,
+           location = $31::jsonb
+         WHERE id::text = $32
          RETURNING *`,
         [
           nextNome,
@@ -7127,13 +7342,16 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
           b.emergenze_telefono !== undefined ? String(b.emergenze_telefono).trim() : cur.emergenze_telefono || "",
           nextVerified,
-          nextVerified ? "verificata" : "none",
+          nextVerificationStatus,
+          nextVerifiedAt,
           nextPlan,
           nextPremium,
           nextPremium ? "active" : "none",
+          nextAttivo,
           nextSuspended,
           nextOwnerId,
           nextIsClaimed,
+          nextLocation ? JSON.stringify(nextLocation) : null,
           aziendaId,
         ]
       );
@@ -7225,20 +7443,116 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
   if (b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined) {
     az.foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
   }
-  if (b.suspended !== undefined) az.suspended = Boolean(b.suspended);
+  if (b.suspended !== undefined || b.attivo !== undefined) {
+    const nextSuspended = b.suspended !== undefined ? Boolean(b.suspended) : !Boolean(b.attivo);
+    az.suspended = nextSuspended;
+    az.attivo = !nextSuspended;
+  }
   if (b.emergenze !== undefined) az.emergenze = Boolean(b.emergenze);
   if (b.emergenze_weekend !== undefined) az.emergenze_weekend = Boolean(b.emergenze_weekend);
   if (b.emergenze_notturno !== undefined) az.emergenze_notturno = Boolean(b.emergenze_notturno);
   if (b.emergenze_telefono !== undefined) az.emergenze_telefono = String(b.emergenze_telefono).trim();
-  if (b.verified !== undefined || b.verificata !== undefined) {
-    az.verified = Boolean(b.verified ?? b.verificata);
-    az.verification_status = az.verified ? "verificata" : "none";
+  const memVerIn = b.verified ?? b.verificata ?? b.verificato ?? b.is_verified;
+  if (memVerIn !== undefined && memVerIn !== null) {
+    const nextVer = Boolean(memVerIn);
+    az.verified = nextVer;
+    az.verificato = nextVer;
+    az.verificata = nextVer;
+    az.is_verified = nextVer;
+    az.verification_status = nextVer ? "verificata" : "pending";
+    az.verified_at = nextVer ? az.verified_at || nowIso() : null;
   }
-  if (b.plan !== undefined || b.piano !== undefined) {
-    az.plan = String(b.plan ?? b.piano).trim().toLowerCase() === "pro" ? "pro" : "free";
-    az.subscription_status = az.plan === "pro" ? "active" : "none";
+  if (b.plan !== undefined || b.piano !== undefined || b.is_premium !== undefined) {
+    const nextPlan =
+      b.plan !== undefined || b.piano !== undefined
+        ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
+          ? "pro"
+          : "free"
+        : Boolean(b.is_premium)
+          ? "pro"
+          : "free";
+    az.plan = nextPlan;
+    az.piano = nextPlan;
+    az.is_premium = nextPlan === "pro";
+    az.subscription_status = nextPlan === "pro" ? "active" : "none";
   }
+  const explicitMemLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+  if (explicitMemLoc) az.location = explicitMemLoc;
   res.json({ ok: true, item: cleanAzienda(az, false), credentials: null, welcome_email: null });
+});
+
+apiRouter.post("/admin/aziende/:azienda_id/geocode", requireAdminAccess, async (req, res) => {
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  const b = req.body || {};
+
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+      const cur = existing.rows[0];
+      if (!cur) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      const explicitLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+      const nextLoc =
+        explicitLoc ||
+        (await geocodeAddressNominatimCore(
+          {
+            indirizzo: b.indirizzo !== undefined ? String(b.indirizzo) : cur.indirizzo,
+            indirizzo_2: b.indirizzo_2 !== undefined ? String(b.indirizzo_2) : cur.indirizzo_2,
+            indirizzo_3: b.indirizzo_3 !== undefined ? String(b.indirizzo_3) : cur.indirizzo_3,
+            zone: b.zone !== undefined ? normalizeTextArray(b.zone) : normalizeTextArray(cur.zone),
+          },
+          undefined,
+          4500
+        ));
+      if (!nextLoc) {
+        res.status(422).json({
+          detail: "Impossibile trovare le coordinate da indirizzo/zona. Verifica o imposta manualmente la posizione in Modifica.",
+        });
+        return;
+      }
+      const updated = await neonQuery(
+        `UPDATE aziende SET location = $1::jsonb WHERE id::text = $2 RETURNING *`,
+        [JSON.stringify(nextLoc), aziendaId]
+      );
+      const mapped = mapAziendaRow(updated.rows[0], false);
+      const memIdx = db.aziende.findIndex((a) => a.id === aziendaId);
+      if (memIdx >= 0) db.aziende[memIdx] = mapped;
+      res.json({ ok: true, item: mapped, location: nextLoc });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante la geolocalizzazione dell'azienda.") });
+      return;
+    }
+  }
+
+  const az = db.aziende.find((a) => a.id === aziendaId);
+  if (!az) {
+    res.status(404).json({ detail: "Profilo azienda non trovato." });
+    return;
+  }
+  const explicitLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+  const nextLoc =
+    explicitLoc ||
+    (await geocodeAddressNominatimCore(
+      {
+        indirizzo: b.indirizzo !== undefined ? String(b.indirizzo) : az.indirizzo,
+        indirizzo_2: b.indirizzo_2 !== undefined ? String(b.indirizzo_2) : az.indirizzo_2,
+        indirizzo_3: b.indirizzo_3 !== undefined ? String(b.indirizzo_3) : az.indirizzo_3,
+        zone: b.zone !== undefined ? normalizeTextArray(b.zone) : az.zone,
+      },
+      undefined,
+      4500
+    ));
+  if (!nextLoc) {
+    res.status(422).json({
+      detail: "Impossibile trovare le coordinate da indirizzo/zona. Verifica o imposta manualmente la posizione in Modifica.",
+    });
+    return;
+  }
+  az.location = nextLoc;
+  res.json({ ok: true, item: cleanAzienda(az, false), location: nextLoc });
 });
 
 apiRouter.post("/admin/aziende/:azienda_id/send-welcome-email", requireAdminAccess, async (req, res) => {
@@ -8656,13 +8970,23 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         : [];
       const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
       const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
+      const rawIndirizzoOnboard = String(b.indirizzo || "").trim();
+      let onboardLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+      if (!onboardLocation && (rawIndirizzoOnboard || zonesArr.length > 0 || citta)) {
+        onboardLocation = await geocodeAddressNominatimCore({
+          indirizzo: rawIndirizzoOnboard,
+          zone: zonesArr,
+          citta,
+        }).catch(() => null);
+      }
 
       const existingAzRes = await client.query(
-        `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+        `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
         [profileId, email]
       );
       let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
       if (aziendaId) {
+        const mergedLoc = normalizeGeoLocationPoint(existingAzRes.rows[0]?.location) || onboardLocation;
         await client.query(
           `UPDATE aziende
            SET owner_id = $1,
@@ -8671,27 +8995,43 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
                zone = $4${zoneParam.cast},
                indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
                email = $6,
-               is_claimed = TRUE,
-               verified = TRUE,
-               verificata = TRUE,
-               is_verified = TRUE,
-               verification_status = 'verificata'
-           WHERE id::text = $7`,
-          [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
+               location = COALESCE(location, $7::jsonb),
+               is_claimed = TRUE
+           WHERE id::text = $8`,
+          [
+            profileId,
+            nomeDitta,
+            catParam.value,
+            zoneParam.value,
+            rawIndirizzoOnboard || citta || "Italia",
+            email,
+            mergedLoc ? JSON.stringify(mergedLoc) : null,
+            aziendaId,
+          ]
         );
       } else {
         aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
         await client.query(
           `INSERT INTO aziende (
-             id, owner_id, nome, categorie, zone, email, indirizzo,
-             verified, verificata, is_claimed, is_verified, verification_status,
-             plan, piano, suspended, created_by_admin, created_at
+             id, owner_id, nome, categorie, zone, email, indirizzo, location,
+             verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+             plan, piano, subscription_status, founder50, attivo, suspended, created_by_admin, created_at
            ) VALUES (
-             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
-             TRUE, TRUE, TRUE, TRUE, 'verificata',
-             'free', 'free', FALSE, FALSE, $8::timestamptz
+             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8::jsonb,
+             FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+             'free', 'free', 'none', FALSE, TRUE, FALSE, FALSE, $9::timestamptz
            )`,
-          [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
+          [
+            aziendaId,
+            profileId,
+            nomeDitta,
+            catParam.value,
+            zoneParam.value,
+            email,
+            rawIndirizzoOnboard || citta || "Italia",
+            onboardLocation ? JSON.stringify(onboardLocation) : null,
+            now,
+          ]
         );
       }
 

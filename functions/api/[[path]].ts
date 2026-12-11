@@ -21,6 +21,7 @@ import {
   ALLOWED_IMPORT_TABLES,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
+  type GeoJsonPoint,
   NEON_DDL_TIMEOUT_MS,
   NEON_EDGE_DDL_BLOCKS,
   NEON_QUERY_TIMEOUT_MS,
@@ -45,6 +46,7 @@ import {
   executeWithTimeout,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
+  geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   hasAllRequiredSchemaColumns,
   hashPasswordCore,
@@ -68,6 +70,7 @@ import {
   mapRispostaRow,
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
+  normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
@@ -564,11 +567,12 @@ function buildProPayload(userRole: string, az: any) {
       trial_ends_at: null,
     };
   }
-  const active = !Boolean(az.suspended);
+  const active = !Boolean(az.suspended) && az.attivo !== false;
+  const planStr = String(az.plan || az.piano || "free").trim().toLowerCase() === "pro" || Boolean(az.is_premium) ? "pro" : "free";
   return {
-    plan: active ? "pro" : az.plan || "free",
+    plan: planStr,
     pro_active: active,
-    subscription_status: active ? "active" : az.subscription_status || "none",
+    subscription_status: String(az.subscription_status || (planStr === "pro" ? "active" : "none")),
     trial: false,
     trial_days_left: 0,
     trial_ends_at: null,
@@ -614,11 +618,11 @@ function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boo
 
 async function fetchActiveAziendeAndProfiliEdge(dropOwner = true) {
   const [aziendeRows, profiliRows] = await Promise.all([
-    edgeQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE`)
+    edgeQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`)
       .then((r) => r.rows || [])
       .catch(() =>
         edgeQuery(`SELECT * FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
           .catch(() => [] as any[])
       ),
     edgeQuery(
@@ -725,12 +729,14 @@ async function ensureRealAziendaRowForUserEdge(
     const inserted = await edgeQuery(
       `INSERT INTO aziende (
          id, owner_id, nome, email, telefono, descrizione, categorie, sottocategorie, zone,
-         created_by_admin, is_claimed, verified, verificata, is_verified,
-         piano, plan, is_premium, suspended, created_at
+         created_by_admin, is_claimed, verified, verificato, verificata, is_verified,
+         verification_status, verified_at, piano, plan, is_premium, subscription_status,
+         founder50, attivo, suspended, created_at
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7${catParam.cast}, $8${subParam.cast}, $9${zoneParam.cast},
-         FALSE, TRUE, TRUE, TRUE, TRUE,
-         'pro', 'pro', TRUE, FALSE, $10::timestamptz
+         FALSE, TRUE, FALSE, FALSE, FALSE, FALSE,
+         'pending', NULL, 'free', 'free', FALSE, 'none',
+         FALSE, TRUE, FALSE, $10::timestamptz
        ) RETURNING *`,
       [
         azId,
@@ -1167,11 +1173,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         if (statusFilter === "approved") {
-          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE`);
+          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = TRUE`);
         } else if (statusFilter === "pending") {
-          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE`);
+          conditions.push(`COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = FALSE`);
         } else if (statusFilter === "suspended") {
-          conditions.push(`COALESCE(suspended, FALSE) = TRUE`);
+          conditions.push(`(COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE)`);
         }
 
         if (categoria) {
@@ -1210,9 +1216,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                COUNT(*)::int AS all_total,
                COUNT(*) FILTER (WHERE NOT ${REGISTERED_AZIENDA_SQL})::int AS imported_total,
                COUNT(*) FILTER (WHERE ${REGISTERED_AZIENDA_SQL})::int AS registered_total,
-               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = TRUE)::int AS approved_total,
-               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(is_verified, verificata, verified, FALSE) = FALSE)::int AS pending_total,
-               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE)::int AS suspended_total
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = TRUE)::int AS approved_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(is_verified, verificato, verificata, verified, FALSE) = FALSE)::int AS pending_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE)::int AS suspended_total
              FROM aziende`
           ),
         ]);
@@ -1256,6 +1262,106 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           to: result.to,
           message: `Email di prova inviata da info@mail.casalavoropro.com a ${result.to}.`,
         });
+      }
+
+      if (method === "POST" && path === "/admin/aziende/geocode-missing") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const b = await readJsonBody(req);
+        const rawLimit = Number(b.limit ?? url.searchParams.get("limit") ?? 10);
+        const limit = Math.min(12, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 10));
+        const includeSuspended = Boolean(b.include_suspended);
+        const missingWhere = `
+          (${includeSuspended ? "TRUE" : "(COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE)"})
+          AND (
+            location IS NULL
+            OR BTRIM(location::text) IN ('', 'null', '{}', '[]')
+            OR NOT (location::jsonb ? 'coordinates')
+          )
+        `;
+        const { rows } = await edgeQuery(
+          `SELECT id, nome, indirizzo, indirizzo_2, indirizzo_3, zone
+           FROM aziende
+           WHERE ${missingWhere}
+           ORDER BY created_at DESC
+           LIMIT $1`,
+          [limit]
+        );
+        const cache = new Map<string, GeoJsonPoint | null>();
+        let updated = 0;
+        let failed = 0;
+        const details: Array<{ id: string; nome: string; status: "updated" | "not_found"; coordinates?: [number, number] }> = [];
+        for (const r of rows) {
+          const pt = await geocodeAddressNominatimCore(
+            {
+              indirizzo: r.indirizzo,
+              indirizzo_2: r.indirizzo_2,
+              indirizzo_3: r.indirizzo_3,
+              zone: normalizeTextArray(r.zone),
+            },
+            cache,
+            3000
+          );
+          if (pt) {
+            await edgeQuery(`UPDATE aziende SET location = $1::jsonb WHERE id::text = $2`, [
+              JSON.stringify(pt),
+              String(r.id),
+            ]);
+            updated++;
+            details.push({ id: String(r.id), nome: String(r.nome || ""), status: "updated", coordinates: pt.coordinates });
+          } else {
+            failed++;
+            details.push({ id: String(r.id), nome: String(r.nome || ""), status: "not_found" });
+          }
+        }
+        const remRes = await edgeQuery(`SELECT COUNT(*)::int AS cnt FROM aziende WHERE ${missingWhere}`);
+        return jsonRes({
+          ok: true,
+          processed: rows.length,
+          updated,
+          failed,
+          remaining: Number(remRes.rows[0]?.cnt ?? 0),
+          items: details,
+        });
+      }
+
+      const adminGeocodeMatch = path.match(/^\/admin\/aziende\/([^/]+)\/geocode$/);
+      if (adminGeocodeMatch && method === "POST") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const aziendaId = decodeURIComponent(adminGeocodeMatch[1]).trim();
+        const b = await readJsonBody(req);
+        const existing = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+        const cur = existing.rows[0];
+        if (!cur) {
+          return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
+        }
+        const explicitLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+        const nextLoc =
+          explicitLoc ||
+          (await geocodeAddressNominatimCore(
+            {
+              indirizzo: b.indirizzo !== undefined ? String(b.indirizzo) : cur.indirizzo,
+              indirizzo_2: b.indirizzo_2 !== undefined ? String(b.indirizzo_2) : cur.indirizzo_2,
+              indirizzo_3: b.indirizzo_3 !== undefined ? String(b.indirizzo_3) : cur.indirizzo_3,
+              zone: b.zone !== undefined ? normalizeTextArray(b.zone) : normalizeTextArray(cur.zone),
+            },
+            undefined,
+            4500
+          ).catch(() => null));
+        if (!nextLoc) {
+          return jsonRes(
+            { detail: "Impossibile trovare le coordinate da indirizzo/zona. Verifica o imposta manualmente la posizione in Modifica." },
+            422
+          );
+        }
+        const updated = await edgeQuery(
+          `UPDATE aziende SET location = $1::jsonb WHERE id::text = $2 RETURNING *`,
+          [JSON.stringify(nextLoc), aziendaId]
+        );
+        return jsonRes({ ok: true, item: mapAziendaRow(updated.rows[0], false), location: nextLoc });
       }
 
       if (method === "POST" && path === "/admin/aziende") {
@@ -1320,10 +1426,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const logoRaw = b.logo_url ?? b.logo;
         const logoUrl = logoRaw ? String(logoRaw).trim() : null;
         const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
-        const verified = b.verified !== undefined ? Boolean(b.verified) : b.verificata !== undefined ? Boolean(b.verificata) : true;
-        const suspended = Boolean(b.suspended);
-        const plan = String(b.plan ?? b.piano ?? "free").trim().toLowerCase() === "pro" ? "pro" : "free";
-        const isPremium = plan === "pro";
+        const rawVerified = b.verified ?? b.verificato ?? b.verificata ?? b.is_verified;
+        const verified = rawVerified !== undefined ? Boolean(rawVerified) : false;
+        const suspended =
+          b.suspended !== undefined ? Boolean(b.suspended) : b.attivo !== undefined ? !Boolean(b.attivo) : false;
+        const attivo = !suspended;
+        const rawPlan = String(b.plan ?? b.piano ?? "").trim().toLowerCase();
+        const isPremium = b.is_premium !== undefined ? Boolean(b.is_premium) : rawPlan === "pro";
+        const plan = isPremium || rawPlan === "pro" ? "pro" : "free";
+        const subscriptionStatus = String(b.subscription_status || (isPremium ? "active" : "none")).trim() || (isPremium ? "active" : "none");
+        const verificationStatus = String(b.verification_status || (verified ? "verificata" : "pending")).trim() || (verified ? "verificata" : "pending");
+        const verifiedAt = verified ? nowIsoCore() : null;
         const emergenze = Boolean(b.emergenze);
         const emergenzeWeekend = Boolean(b.emergenze_weekend);
         const emergenzeNotturno = Boolean(b.emergenze_notturno);
@@ -1364,20 +1477,29 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           generatedTempPassword = prov.temporaryPassword;
         }
         const isClaimed = isPublic || Boolean(ownerId);
+        let resolvedLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+        if (!resolvedLocation) {
+          resolvedLocation = await geocodeAddressNominatimCore({
+            indirizzo,
+            indirizzo_2: indirizzo2,
+            indirizzo_3: indirizzo3,
+            zone,
+          }).catch(() => null);
+        }
 
         const inserted = await edgeQuery(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
              email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
-             verified, verificata, is_claimed, is_verified, is_premium, verification_status,
-             plan, piano, subscription_status, emergenze, emergenze_weekend, emergenze_notturno,
-             emergenze_telefono, suspended, created_by_admin, created_at
+             verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+             plan, piano, subscription_status, founder50, emergenze, emergenze_weekend, emergenze_notturno,
+             emergenze_telefono, location, attivo, suspended, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
              $11, $12, $13, $14, $15, $16, $17, $18::jsonb, '[]'::jsonb,
-             $19, $19, $20, $19, $21, $22,
-             $23, $23, $24, $25, $26, $27,
-             $28, $29, $30, $31::timestamptz
+             $19, $19, $19, $20, $19, $21, $22, $23::timestamptz,
+             $24, $24, $25, FALSE, $26, $27, $28,
+             $29, $30::jsonb, $31, $32, $33, $34::timestamptz
            )
            RETURNING *`,
           [
@@ -1402,13 +1524,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             verified,
             isClaimed,
             isPremium,
-            verified ? "verificata" : "none",
+            verificationStatus,
+            verifiedAt,
             plan,
-            isPremium ? "active" : "none",
+            subscriptionStatus,
             emergenze,
             emergenzeWeekend,
             emergenzeNotturno,
             emergenzeTelefono,
+            resolvedLocation ? JSON.stringify(resolvedLocation) : null,
+            attivo,
             suspended,
             createdByAdmin,
             createdAt,
@@ -1590,13 +1715,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
+        const rawNextVer = b.verified ?? b.verificato ?? b.verificata ?? b.is_verified;
         const nextVerified =
-          b.verified !== undefined
-            ? Boolean(b.verified)
-            : b.verificata !== undefined
-              ? Boolean(b.verificata)
-              : Boolean(cur.is_verified ?? cur.verificata ?? cur.verified);
-        const nextSuspended = b.suspended !== undefined ? Boolean(b.suspended) : Boolean(cur.suspended);
+          rawNextVer !== undefined
+            ? Boolean(rawNextVer)
+            : Boolean(cur.is_verified ?? cur.verificato ?? cur.verificata ?? cur.verified);
+        const nextSuspended =
+          b.suspended !== undefined
+            ? Boolean(b.suspended)
+            : b.attivo !== undefined
+              ? !Boolean(b.attivo)
+              : Boolean(cur.suspended);
+        const nextAttivo = !nextSuspended;
+        const nextVerificationStatus =
+          b.verification_status !== undefined
+            ? String(b.verification_status || (nextVerified ? "verificata" : "pending")).trim()
+            : nextVerified
+              ? "verificata"
+              : "pending";
+        const nextVerifiedAt = nextVerified ? cur.verified_at || nowIsoCore() : null;
         const nextLogoUrl =
           b.logo_url !== undefined
             ? b.logo_url
@@ -1611,13 +1748,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined
             ? normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto")
             : normalizeJsonb(cur.foto, [], "foto");
-        const nextPlan =
-          b.plan !== undefined || b.piano !== undefined
-            ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
-              ? "pro"
-              : "free"
-            : String(cur.plan || cur.piano || "free");
-        const nextPremium = nextPlan === "pro";
+        const rawNextPlan = b.plan ?? b.piano;
+        const nextPremium =
+          b.is_premium !== undefined
+            ? Boolean(b.is_premium)
+            : rawNextPlan !== undefined
+              ? String(rawNextPlan).trim().toLowerCase() === "pro"
+              : Boolean(cur.is_premium) || String(cur.plan || cur.piano || "").trim().toLowerCase() === "pro";
+        const nextPlan = nextPremium || String(rawNextPlan ?? "").trim().toLowerCase() === "pro" ? "pro" : "free";
+        const nextSubscriptionStatus =
+          b.subscription_status !== undefined
+            ? String(b.subscription_status || (nextPremium ? "active" : "none")).trim()
+            : nextPremium
+              ? "active"
+              : "none";
         const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
         const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
 
@@ -1648,6 +1792,24 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           generatedTempPassword = prov.temporaryPassword;
         }
 
+        const explicitLocation = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
+        const existingLocation = normalizeGeoLocationPoint(cur.location);
+        const addressChanged =
+          nextIndirizzo !== String(cur.indirizzo || "").trim() ||
+          nextIndirizzo2 !== String(cur.indirizzo_2 || "").trim() ||
+          nextIndirizzo3 !== String(cur.indirizzo_3 || "").trim() ||
+          nextZones.join("|") !== normalizeTextArray(cur.zone).join("|");
+        let nextLocation = explicitLocation || existingLocation;
+        if (!explicitLocation && (!existingLocation || addressChanged)) {
+          const geocoded = await geocodeAddressNominatimCore({
+            indirizzo: nextIndirizzo,
+            indirizzo_2: nextIndirizzo2,
+            indirizzo_3: nextIndirizzo3,
+            zone: nextZones,
+          }).catch(() => null);
+          if (geocoded) nextLocation = geocoded;
+        }
+
         const updated = await edgeQuery(
           `UPDATE aziende SET
              nome = $1,
@@ -1671,17 +1833,21 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              emergenze_notturno = $19,
              emergenze_telefono = $20,
              verified = $21,
+             verificato = $21,
              verificata = $21,
              is_verified = $21,
              verification_status = $22,
-             plan = $23,
-             piano = $23,
-             is_premium = $24,
-             subscription_status = $25,
-             suspended = $26,
-             owner_id = $27,
-             is_claimed = $28
-           WHERE id::text = $29
+             verified_at = $23::timestamptz,
+             plan = $24,
+             piano = $24,
+             is_premium = $25,
+             subscription_status = $26,
+             attivo = $27,
+             suspended = $28,
+             owner_id = $29,
+             is_claimed = $30,
+             location = $31::jsonb
+           WHERE id::text = $32
            RETURNING *`,
           [
             nextNome,
@@ -1705,13 +1871,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             b.emergenze_notturno !== undefined ? Boolean(b.emergenze_notturno) : Boolean(cur.emergenze_notturno),
             b.emergenze_telefono !== undefined ? String(b.emergenze_telefono).trim() : cur.emergenze_telefono || "",
             nextVerified,
-            nextVerified ? "verificata" : "none",
+            nextVerificationStatus,
+            nextVerifiedAt,
             nextPlan,
             nextPremium,
-            nextPremium ? "active" : "none",
+            nextSubscriptionStatus,
+            nextAttivo,
             nextSuspended,
             nextOwnerId,
             nextIsClaimed,
+            nextLocation ? JSON.stringify(nextLocation) : null,
             aziendaId,
           ]
         );
@@ -2510,6 +2679,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
             const sql = await ensureNeonSchemaEdge();
             const schemaMeta = await getEdgeSchemaMeta();
+            if (table === "aziende") {
+              const geoCache = new Map<string, GeoJsonPoint | null>();
+              let geoAttempts = 0;
+              for (const row of normalized) {
+                if (row.location) continue;
+                if (geoAttempts >= 12) break;
+                geoAttempts++;
+                const pt = await geocodeAddressNominatimCore(
+                  {
+                    indirizzo: row.indirizzo,
+                    indirizzo_2: row.indirizzo_2,
+                    indirizzo_3: row.indirizzo_3,
+                    zone: row.zone,
+                  },
+                  geoCache,
+                  3000
+                );
+                if (pt) row.location = pt;
+              }
+            }
             if (table === "mercatino") {
               const slugs = Array.from(
                 new Set(normalized.map((r) => String(r.categoria_slug || "").trim()).filter(Boolean))
@@ -2675,13 +2864,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             : [];
           const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", catsArr);
           const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zonesArr);
+          const rawIndirizzoOnboard = String(body.indirizzo || "").trim();
+          let onboardLocation = normalizeGeoLocationPoint(body.location, body.lat, body.lng);
+          if (!onboardLocation && (rawIndirizzoOnboard || zonesArr.length > 0 || citta)) {
+            onboardLocation = await geocodeAddressNominatimCore({
+              indirizzo: rawIndirizzoOnboard,
+              zone: zonesArr,
+              citta,
+            }).catch(() => null);
+          }
 
           const existingAzRes = await edgeQuery(
-            `SELECT id FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
+            `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
             [profileId, email]
           );
           let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
           if (aziendaId) {
+            const mergedLoc = normalizeGeoLocationPoint(existingAzRes.rows[0]?.location) || onboardLocation;
             await edgeQuery(
               `UPDATE aziende
                SET owner_id = $1,
@@ -2690,27 +2889,43 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                    zone = $4${zoneParam.cast},
                    indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
                    email = $6,
-                   is_claimed = TRUE,
-                   verified = TRUE,
-                   verificata = TRUE,
-                   is_verified = TRUE,
-                   verification_status = 'verificata'
-               WHERE id::text = $7`,
-              [profileId, nomeDitta, catParam.value, zoneParam.value, citta || "Italia", email, aziendaId]
+                   location = COALESCE(location, $7::jsonb),
+                   is_claimed = TRUE
+               WHERE id::text = $8`,
+              [
+                profileId,
+                nomeDitta,
+                catParam.value,
+                zoneParam.value,
+                rawIndirizzoOnboard || citta || "Italia",
+                email,
+                mergedLoc ? JSON.stringify(mergedLoc) : null,
+                aziendaId,
+              ]
             );
           } else {
             aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
             await edgeQuery(
               `INSERT INTO aziende (
-                 id, owner_id, nome, categorie, zone, email, indirizzo,
-                 verified, verificata, is_claimed, is_verified, verification_status,
-                 plan, piano, suspended, created_by_admin, created_at
+                 id, owner_id, nome, categorie, zone, email, indirizzo, location,
+                 verified, verificato, verificata, is_claimed, is_verified, verification_status, verified_at,
+                 plan, piano, is_premium, subscription_status, founder50, attivo, suspended, created_by_admin, created_at
                ) VALUES (
-                 $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7,
-                 TRUE, TRUE, TRUE, TRUE, 'verificata',
-                 'free', 'free', FALSE, FALSE, $8::timestamptz
+                 $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8::jsonb,
+                 FALSE, FALSE, FALSE, TRUE, FALSE, 'pending', NULL,
+                 'free', 'free', FALSE, 'none', FALSE, TRUE, FALSE, FALSE, $9::timestamptz
                )`,
-              [aziendaId, profileId, nomeDitta, catParam.value, zoneParam.value, email, citta || "Italia", now]
+              [
+                aziendaId,
+                profileId,
+                nomeDitta,
+                catParam.value,
+                zoneParam.value,
+                email,
+                rawIndirizzoOnboard || citta || "Italia",
+                onboardLocation ? JSON.stringify(onboardLocation) : null,
+                now,
+              ]
             );
           }
 
@@ -2996,6 +3211,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const zone = rawZone.map((z: unknown) => String(z || "").trim()).filter(Boolean);
       const piva = String(azIn.piva || body.piva || "").trim();
       const descrizione = String(azIn.descrizione || body.descrizione || "").trim();
+      const azIndirizzo = String(azIn.indirizzo || body.indirizzo || "").trim();
+      let azLocation = normalizeGeoLocationPoint(
+        azIn.location ?? body.location,
+        azIn.lat ?? body.lat,
+        azIn.lng ?? body.lng
+      );
+      if (role === "azienda" && !azLocation && (azIndirizzo || zone.length > 0)) {
+        azLocation = await geocodeAddressNominatimCore({
+          indirizzo: azIndirizzo,
+          zone,
+        }).catch(() => null);
+      }
 
       if (!email || !email.includes("@")) return jsonRes({ detail: "Email non valida" }, 400);
       if (password.length < 8) return jsonRes({ detail: "La password deve contenere almeno 8 caratteri" }, 400);
@@ -3038,14 +3265,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const azRes = await edgeQuery(
             `INSERT INTO aziende (
                id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
-               verified, verificata, is_claimed, is_verified, is_premium,
+               indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
                verification_status, verified_at, plan, piano, subscription_status,
-               founder50, trial_used, trial_ends_at, created_at
+               founder50, trial_used, trial_ends_at, attivo, suspended, created_at
              ) VALUES (
                $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-               TRUE, TRUE, TRUE, TRUE, TRUE,
-               'verificata', $11::timestamptz, 'pro', 'pro', 'active',
-               FALSE, FALSE, NULL, $11::timestamptz
+               $11, $12::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
+               'pending', NULL, 'free', 'free', 'none',
+               FALSE, FALSE, NULL, TRUE, FALSE, $13::timestamptz
              ) RETURNING *`,
             [
               azId,
@@ -3058,6 +3285,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               descrizione,
               telefono,
               email,
+              azIndirizzo,
+              azLocation ? JSON.stringify(azLocation) : null,
               createdAt,
             ]
           );
@@ -3377,10 +3606,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const body = await readJsonBody(req);
         const cur = await ensureRealAziendaRowForUserEdge(user, schemaMeta);
         if (!cur) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-        const nextLocation =
-          typeof body.lat === "number" && typeof body.lng === "number"
-            ? { type: "Point", coordinates: [body.lng, body.lat] }
-            : cur.location;
         const nextCats = Array.isArray(body.categorie)
           ? body.categorie.map((c: unknown) => String(c || "").trim()).filter(Boolean)
           : normalizeTextArray(cur.categorie);
@@ -3390,6 +3615,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const nextZones = Array.isArray(body.zone)
           ? body.zone.map((z: unknown) => String(z || "").trim()).filter(Boolean)
           : normalizeTextArray(cur.zone);
+        const nextIndirizzo = body.indirizzo !== undefined && body.indirizzo !== null ? String(body.indirizzo).trim() : cur.indirizzo || "";
+        const nextIndirizzo2 = body.indirizzo_2 !== undefined && body.indirizzo_2 !== null ? String(body.indirizzo_2).trim() : cur.indirizzo_2 || "";
+        const nextIndirizzo3 = body.indirizzo_3 !== undefined && body.indirizzo_3 !== null ? String(body.indirizzo_3).trim() : cur.indirizzo_3 || "";
+        const explicitLoc = normalizeGeoLocationPoint(body.location, body.lat, body.lng);
+        const existingLoc = normalizeGeoLocationPoint(cur.location);
+        const addressChanged =
+          nextIndirizzo !== String(cur.indirizzo || "").trim() ||
+          nextIndirizzo2 !== String(cur.indirizzo_2 || "").trim() ||
+          nextIndirizzo3 !== String(cur.indirizzo_3 || "").trim() ||
+          nextZones.join("|") !== normalizeTextArray(cur.zone).join("|");
+        let nextLocation = explicitLoc || existingLoc;
+        if (!explicitLoc && (!existingLoc || addressChanged)) {
+          const geocoded = await geocodeAddressNominatimCore({
+            indirizzo: nextIndirizzo,
+            indirizzo_2: nextIndirizzo2,
+            indirizzo_3: nextIndirizzo3,
+            zone: nextZones,
+          }).catch(() => null);
+          if (geocoded) nextLocation = geocoded;
+        }
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
@@ -3653,10 +3898,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url).catch(() => null);
       const adminAccess = isAdminAuthorizedEdge(req, user);
       const azRes = await edgeQuery(
-        `SELECT id, nome, suspended FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, nome, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`,
         [aziendaId]
       );
-      if (azRes.rows[0] && Boolean(azRes.rows[0].suspended) && !adminAccess) {
+      if (azRes.rows[0] && (Boolean(azRes.rows[0].suspended) || azRes.rows[0].attivo === false) && !adminAccess) {
         return jsonRes({ detail: "Azienda non trovata" }, 404);
       }
       if (sub === "recensioni") {
@@ -3728,7 +3973,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const adminAccess = isAdminAuthorizedEdge(req, user);
       const { rows } = await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
       if (rows[0]) {
-        if (Boolean(rows[0].suspended) && !adminAccess) {
+        if ((Boolean(rows[0].suspended) || rows[0].attivo === false) && !adminAccess) {
           return jsonRes({ detail: "Azienda non trovata" }, 404);
         }
         return jsonRes(mapAziendaRow(rows[0], !adminAccess));

@@ -365,13 +365,19 @@ export default function DashboardAzienda() {
 
     const VER_STYLES = {
         none: ["bg-white/5 text-slate-400", "Non richiesta"],
+        pending: ["bg-amber-500/15 text-amber-400", "In attesa di verifica"],
         in_attesa: ["bg-amber-500/15 text-amber-400", "In attesa di revisione"],
-        verificata: ["bg-emerald-500/15 text-emerald-400", "Verificata PRO"],
+        verificata: ["bg-emerald-500/15 text-emerald-400", "Verificata"],
         rifiutata: ["bg-red-500/15 text-red-400", "Non superata"],
     };
 
     const foto = mine?.foto || [];
     const isPro = !mine?.suspended;
+    const isVerified = Boolean(mine?.is_verified ?? mine?.verificato ?? mine?.verificata ?? mine?.verified);
+    const isProBadge = Boolean(mine?.is_premium || mine?.plan === "pro" || mine?.piano === "pro");
+    const verStyle =
+        VER_STYLES[mine?.verification_status] ||
+        (isVerified ? VER_STYLES.verificata : VER_STYLES.pending);
     const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
 
@@ -384,9 +390,9 @@ export default function DashboardAzienda() {
                         <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">{mine?.nome}</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {mine?.plan === "pro" && <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand uppercase tracking-wide">Abbonamento PRO</span>}
-                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${VER_STYLES[mine?.verification_status]?.[0]}`}>
-                            {VER_STYLES[mine?.verification_status]?.[1]}
+                        {isProBadge && <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand uppercase tracking-wide">Abbonamento PRO</span>}
+                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${verStyle[0]}`}>
+                            {verStyle[1]}
                         </span>
                     </div>
                 </div>
@@ -684,8 +690,8 @@ export default function DashboardAzienda() {
                                         className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold">
                                         Invia richiesta di verifica
                                     </Button>
-                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${VER_STYLES[mine.verification_status]?.[0]}`}>
-                                        {VER_STYLES[mine.verification_status]?.[1]}
+                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${verStyle[0]}`}>
+                                        {verStyle[1]}
                                     </span>
                                 </div>
                             </div>

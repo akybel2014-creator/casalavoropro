@@ -58,7 +58,7 @@ export default function Aziende() {
                     query.set("lng", String(geo.lng));
                     query.set("radius_km", String(radius));
                 }
-                query.set("limit", "100");
+                query.set("limit", "200");
                 const { data } = await api.get(`/aziende?${query.toString()}`);
                 setItems(Array.isArray(data) ? data : []);
             } catch (e) {
@@ -248,6 +248,8 @@ export default function Aziende() {
                     <div className={vista === "mappa" ? "hidden" : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"}>
                         {items && items.map((a) => {
                             const descClean = parseAziendaDescrizione(a.descrizione).descrizione || a.descrizione;
+                            const isVerified = Boolean(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified);
+                            const isProPlan = Boolean(a.is_premium || a.plan === "pro" || a.piano === "pro");
                             return (
                                 <div
                                     key={a.id}
@@ -255,12 +257,12 @@ export default function Aziende() {
                                     className="group flex flex-col h-full rounded-2xl border border-white/10 bg-navy-700/60 p-6 hover:-translate-y-1.5 hover:border-brand/40 hover:shadow-xl transition-all duration-300"
                                 >
                                     <div className="flex items-start gap-4">
-                                        <AziendaAvatar nome={a.nome} logo={a.logo} foto={a.foto} verified={a.verified} />
+                                        <AziendaAvatar nome={a.nome} logo={a.logo} foto={a.foto} verified={isVerified} />
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <h3 className="font-display font-bold text-white truncate">{a.nome}</h3>
-                                                <VerifiedBadge verified={a.verified} />
-                                                {a.plan === "pro" && (
+                                                <VerifiedBadge verified={isVerified} />
+                                                {isProPlan && (
                                                     <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand uppercase tracking-wide">PRO</span>
                                                 )}
                                                 {a.emergenze && (

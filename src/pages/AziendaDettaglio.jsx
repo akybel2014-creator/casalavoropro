@@ -88,6 +88,9 @@ export default function AziendaDettaglio() {
         ? a.sottocategorie.filter((sub) => !selectedCorsiSet.has(String(sub || "").toLowerCase()))
         : [];
 
+    const isVerified = Boolean(a?.is_verified ?? a?.verificato ?? a?.verificata ?? a?.verified);
+    const isProPlan = Boolean(a?.is_premium || a?.plan === "pro" || a?.piano === "pro");
+
     return (
         <div className="bg-navy min-h-screen pt-32 sm:pt-36 pb-20">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -103,12 +106,12 @@ export default function AziendaDettaglio() {
                         <div className="lg:col-span-8 space-y-6">
                             <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8">
                                 <div className="flex flex-col sm:flex-row sm:items-start gap-5">
-                                    <AziendaAvatar nome={a.nome} logo={a.logo} foto={a.foto} verified={a.verified} size="h-20 w-20 text-2xl" />
+                                    <AziendaAvatar nome={a.nome} logo={a.logo} foto={a.foto} verified={isVerified} size="h-20 w-20 text-2xl" />
                                     <div className="flex-1">
                                         <div className="flex flex-wrap items-center gap-2.5">
                                             <h1 className="font-display font-black text-2xl sm:text-3xl text-white tracking-tight">{a.nome}</h1>
-                                            <VerifiedBadge verified={a.verified} />
-                                            {a.plan === "pro" && <span className="rounded-full bg-brand/15 px-2.5 py-0.5 text-xs font-bold text-brand uppercase tracking-wide">PRO</span>}
+                                            <VerifiedBadge verified={isVerified} />
+                                            {isProPlan && <span className="rounded-full bg-brand/15 px-2.5 py-0.5 text-xs font-bold text-brand uppercase tracking-wide">PRO</span>}
                                             {a.emergenze && (
                                                 <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-xs font-bold text-white" data-testid="company-detail-emergenze-badge">
                                                     <Siren className="h-3.5 w-3.5" /> Emergenze 24/7
@@ -294,12 +297,12 @@ export default function AziendaDettaglio() {
                                 <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div className="rounded-xl border border-white/10 bg-navy/60 p-4">
                                         <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">Partita IVA</p>
-                                        <p className="mt-1 font-medium text-white" data-testid="company-detail-piva">{a.verified ? a.piva || "Verificata" : "— Visibile dopo verifica —"}</p>
+                                        <p className="mt-1 font-medium text-white" data-testid="company-detail-piva">{isVerified ? a.piva || "Verificata" : "— Visibile dopo verifica —"}</p>
                                     </div>
                                     <div className="rounded-xl border border-white/10 bg-navy/60 p-4">
                                         <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">Stato verifica</p>
-                                        <p className={`mt-1 font-medium ${a.verified ? "text-emerald-400" : "text-brand-amber"}`}>
-                                            {a.verified ? "Verificata dallo staff" : "Verifica in corso / richiesta inviata"}
+                                        <p className={`mt-1 font-medium ${isVerified ? "text-emerald-400" : "text-brand-amber"}`}>
+                                            {isVerified ? "Verificata dallo staff" : "Verifica in corso / in attesa"}
                                         </p>
                                     </div>
                                 </div>

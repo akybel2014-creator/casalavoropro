@@ -100,9 +100,14 @@ export interface AziendaDoc {
   docs: Array<{ tipo: string; valore: string }>;
   docs_uploaded_at?: string;
   verified: boolean;
-  verification_status: "none" | "in_attesa" | "verificata" | "rifiutata";
+  verificato?: boolean;
+  verificata?: boolean;
+  is_verified?: boolean;
+  is_premium?: boolean;
+  verification_status: "none" | "pending" | "in_attesa" | "verificata" | "rifiutata";
   verified_at?: string | null;
   plan: "free" | "pro";
+  piano?: "free" | "pro";
   subscription_status: string;
   founder50?: boolean;
   trial_used?: boolean;
@@ -114,6 +119,7 @@ export interface AziendaDoc {
   location?: { type: "Point"; coordinates: [number, number] };
   rating: number;
   recensioni: number;
+  attivo?: boolean;
   suspended?: boolean;
   created_by_admin?: boolean;
   created_at: string;
@@ -378,7 +384,7 @@ export function isRegisteredAziendaDoc(a: any): boolean {
 
 export function isPublicAziendaDoc(a: any): boolean {
   if (!isRegisteredAziendaDoc(a)) return false;
-  return !Boolean(a.suspended);
+  return !Boolean(a.suspended) && a.attivo !== false;
 }
 
 export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = false) {
@@ -394,9 +400,21 @@ export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = fa
     .map((s) => String(s || "").trim())
     .filter(Boolean);
   copy.foto = Array.isArray(copy.foto) ? copy.foto : [];
-  copy.verified = copy.verified !== undefined ? Boolean(copy.verified) : true;
-  copy.is_verified = copy.is_verified !== undefined ? Boolean(copy.is_verified) : copy.verified;
-  copy.verificata = copy.verificata !== undefined ? Boolean(copy.verificata) : copy.verified;
+  const rawVerified = copy.is_verified ?? copy.verificato ?? copy.verificata ?? copy.verified;
+  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : false;
+  copy.verified = isVerified;
+  copy.is_verified = isVerified;
+  copy.verificato = isVerified;
+  copy.verificata = isVerified;
+  const isPremium = Boolean(copy.is_premium || copy.plan === "pro" || copy.piano === "pro");
+  copy.is_premium = isPremium;
+  copy.plan = isPremium ? "pro" : copy.plan || copy.piano || "free";
+  copy.piano = copy.plan;
+  copy.verification_status = copy.verification_status || (isVerified ? "verificata" : "pending");
+  copy.subscription_status = copy.subscription_status || (isPremium ? "active" : "none");
+  const isSuspended = Boolean(copy.suspended) || copy.attivo === false;
+  copy.suspended = isSuspended;
+  copy.attivo = !isSuspended;
   copy.rating = Number(copy.rating) || 0;
   copy.recensioni = Number(copy.recensioni_count ?? copy.recensioni ?? 0) || 0;
   copy.recensioni_count = copy.recensioni;
@@ -408,7 +426,7 @@ export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = fa
 }
 
 export function getPublicAziendeStore(dropOwner = true) {
-  const activeAziende = db.aziende.filter((a) => !a.suspended);
+  const activeAziende = db.aziende.filter((a) => !a.suspended && a.attivo !== false);
   const linkedOwners = new Set(activeAziende.map((a) => String(a.owner_id || "").trim()).filter(Boolean));
   const linkedEmails = new Set(activeAziende.map((a) => String(a.email || "").trim().toLowerCase()).filter(Boolean));
 
@@ -437,10 +455,17 @@ export function getPublicAziendeStore(dropOwner = true) {
           logo_url: u.avatar_url || null,
           foto: [],
           docs: [],
-          verified: true,
-          verification_status: "verificata",
+          verified: false,
+          verificato: false,
+          verificata: false,
+          is_verified: false,
+          is_premium: false,
+          verification_status: "pending",
           plan: "free",
+          piano: "free",
           subscription_status: "none",
+          attivo: true,
+          suspended: false,
           rating: 0,
           recensioni: 0,
           created_at: u.created_at,
@@ -457,7 +482,7 @@ export function aziendaForUser(userId: string): AziendaDoc | undefined {
 }
 
 export function aziendaProActive(az?: AziendaDoc | null): boolean {
-  return Boolean(az && !az.suspended);
+  return Boolean(az && !az.suspended && az.attivo !== false);
 }
 
 export function proStatus(user: { id: string; role: string }) {
@@ -474,9 +499,9 @@ export function proStatus(user: { id: string; role: string }) {
   const az = aziendaForUser(user.id);
   const active = aziendaProActive(az);
   return {
-    plan: active ? "pro" : az?.plan || "free",
+    plan: az?.plan || "free",
     pro_active: active,
-    subscription_status: active ? "active" : az?.subscription_status || "none",
+    subscription_status: az?.subscription_status || "none",
     trial: false,
     trial_days_left: 0,
     trial_ends_at: null,

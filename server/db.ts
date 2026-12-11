@@ -11,6 +11,7 @@ import {
   NEON_DDL_TIMEOUT_MS,
   NEON_QUERY_TIMEOUT_MS,
   NEON_SCHEMA_STATEMENTS,
+  type GeoJsonPoint,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
@@ -25,6 +26,7 @@ import {
   adaptArrayForColumn,
   adaptIdForColumn,
   aggregateCategoryCounts,
+  buildGeocodeQueryCandidates,
   buildImportStatement,
   buildOrderedAnnunciMetaCore,
   buildProductTreeFromRowsCore,
@@ -33,6 +35,7 @@ import {
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
   flattenProductCategoryTreeCore,
+  geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   hasAllRequiredSchemaColumns,
   isAllowedImportTable,
@@ -58,6 +61,7 @@ import {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeBoolean,
+  normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
@@ -82,6 +86,7 @@ export {
   HOME_CATEGORY_CARD_LIST,
   HOME_CATEGORY_SYNONYM_MAP,
   LEGACY_CATEGORIE_ANNUNCI_KEYS,
+  type GeoJsonPoint,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
@@ -96,12 +101,14 @@ export {
   adaptArrayForColumn,
   adaptIdForColumn,
   aggregateCategoryCounts,
+  buildGeocodeQueryCandidates,
   buildOrderedAnnunciMetaCore,
   buildProductTreeFromRowsCore,
   buildSchemaMetaFromInfoRows,
   expandCategorySynonymsServer,
   filterAndSortAziendeCore,
   flattenProductCategoryTreeCore,
+  geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   getNeonConnectionString,
   hasAllRequiredSchemaColumns,
@@ -127,6 +134,7 @@ export {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeBoolean,
+  normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
@@ -312,6 +320,27 @@ export async function importRowsIntoNeon(
   });
 
   const schemaMeta = await getNeonSchemaMeta();
+
+  if (table === "aziende") {
+    const geoCache = new Map<string, GeoJsonPoint | null>();
+    let geoAttempts = 0;
+    for (const row of normalized) {
+      if (row.location) continue;
+      if (geoAttempts >= 25) break;
+      geoAttempts++;
+      const pt = await geocodeAddressNominatimCore(
+        {
+          indirizzo: row.indirizzo,
+          indirizzo_2: row.indirizzo_2,
+          indirizzo_3: row.indirizzo_3,
+          zone: row.zone,
+        },
+        geoCache,
+        3000
+      );
+      if (pt) row.location = pt;
+    }
+  }
 
   if (table === "mercatino") {
     const slugs = Array.from(

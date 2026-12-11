@@ -21,11 +21,11 @@ function normalizeAziendaRow(row) {
     const isVerified =
         row.is_verified !== undefined && row.is_verified !== null
             ? Boolean(row.is_verified)
-            : Boolean(row.verificata ?? row.verified);
+            : Boolean(row.verificato ?? row.verificata ?? row.verified);
     const isPremium =
         row.is_premium !== undefined && row.is_premium !== null
             ? Boolean(row.is_premium)
-            : (row.piano || row.plan) === "pro";
+            : String(row.piano || row.plan || "").toLowerCase() === "pro";
 
     return {
         ...row,
@@ -36,7 +36,7 @@ function normalizeAziendaRow(row) {
         is_claimed: isClaimed,
         is_verified: isVerified,
         is_premium: isPremium,
-        verified: row.owner_id ? Boolean(row.is_verified || row.verificata || row.verified) : isVerified,
+        verified: Boolean(row.is_verified || row.verificato || row.verificata || row.verified),
         plan: isPremium ? "pro" : row.piano || row.plan || "free",
         recensioni: Number(row.recensioni_count ?? row.recensioni ?? 0),
         rating: Number(row.rating) || 0,

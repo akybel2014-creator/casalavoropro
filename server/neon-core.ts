@@ -1246,6 +1246,218 @@ export function haversineKmCore(lat1: number, lon1: number, lat2: number, lon2: 
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export interface GeoJsonPoint {
+  type: "Point";
+  coordinates: [number, number];
+}
+
+function parseFiniteGeoNumber(val: unknown): number | null {
+  if (typeof val === "number") return Number.isFinite(val) ? val : null;
+  if (typeof val === "string") {
+    const trimmed = val.trim().replace(",", ".");
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function buildValidGeoPoint(latRaw: unknown, lngRaw: unknown): GeoJsonPoint | null {
+  const lat = parseFiniteGeoNumber(latRaw);
+  const lng = parseFiniteGeoNumber(lngRaw);
+  if (lat === null || lng === null) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  if (lat === 0 && lng === 0) return null;
+  return { type: "Point", coordinates: [lng, lat] };
+}
+
+export function normalizeGeoLocationPoint(
+  rawLoc: unknown,
+  rawLat?: unknown,
+  rawLng?: unknown
+): GeoJsonPoint | null {
+  let loc: any = rawLoc;
+  if (typeof loc === "string") {
+    const s = loc.trim();
+    if (s.startsWith("{") || s.startsWith("[")) {
+      try {
+        loc = JSON.parse(s);
+      } catch {
+        loc = null;
+      }
+    } else {
+      loc = null;
+    }
+  }
+
+  if (Array.isArray(loc) && loc.length >= 2) {
+    const pt = buildValidGeoPoint(loc[1], loc[0]);
+    if (pt) return pt;
+  }
+
+  if (loc && typeof loc === "object") {
+    if (Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+      const pt = buildValidGeoPoint(loc.coordinates[1], loc.coordinates[0]);
+      if (pt) return pt;
+    }
+    const objLat = loc.lat ?? loc.latitude;
+    const objLng = loc.lng ?? loc.lon ?? loc.longitude;
+    if (objLat !== undefined && objLng !== undefined) {
+      const pt = buildValidGeoPoint(objLat, objLng);
+      if (pt) return pt;
+    }
+  }
+
+  if (rawLat !== undefined || rawLng !== undefined) {
+    return buildValidGeoPoint(rawLat, rawLng);
+  }
+  return null;
+}
+
+const GENERIC_NON_GEO_TERMS = new Set([
+  "italia",
+  "italy",
+  "tutta italia",
+  "nazionale",
+  "online",
+  "ovunque",
+  "-",
+  "n/d",
+]);
+
+function isMeaningfulGeoTerm(val: string): boolean {
+  const clean = val.trim().replace(/\s+/g, " ");
+  if (clean.length < 2) return false;
+  return !GENERIC_NON_GEO_TERMS.has(clean.toLowerCase());
+}
+
+function stripItalianAddressNoise(raw: string): string {
+  return raw
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\bs\.?\s*n\.?\s*c\.?\b/gi, " ")
+    .replace(/\b\d{5}\b/g, " ")
+    .replace(/\s*[-–/]\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .replace(/^[,\s]+|[,\s]+$/g, "")
+    .trim();
+}
+
+export function buildGeocodeQueryCandidates(input: {
+  indirizzo?: unknown;
+  indirizzo_2?: unknown;
+  indirizzo_3?: unknown;
+  zone?: unknown;
+  citta?: unknown;
+  comune?: unknown;
+}): string[] {
+  const rawZones = Array.isArray(input.zone)
+    ? input.zone.map((z) => String(z || "").trim())
+    : typeof input.zone === "string"
+      ? input.zone.split(/[,|;]/).map((z) => z.trim())
+      : [];
+  const extraPlace = [input.citta, input.comune]
+    .map((x) => String(x || "").trim())
+    .filter(isMeaningfulGeoTerm);
+  const zones = [...rawZones, ...extraPlace].filter(isMeaningfulGeoTerm);
+  const firstZone = zones[0] || "";
+
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (q: string) => {
+    const clean = q.replace(/\s+/g, " ").replace(/,\s*,+/g, ",").trim();
+    if (!clean || clean.length < 3) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(clean);
+  };
+
+  const rawAddresses = [input.indirizzo, input.indirizzo_2, input.indirizzo_3]
+    .map((a) => String(a || "").trim())
+    .filter(isMeaningfulGeoTerm);
+
+  for (const addr of rawAddresses) {
+    if (firstZone && !addr.toLowerCase().includes(firstZone.toLowerCase())) {
+      push(`${addr}, ${firstZone}, Italia`);
+    }
+    push(`${addr}, Italia`);
+    const simplified = stripItalianAddressNoise(addr);
+    if (simplified && simplified.toLowerCase() !== addr.toLowerCase()) {
+      if (firstZone && !simplified.toLowerCase().includes(firstZone.toLowerCase())) {
+        push(`${simplified}, ${firstZone}, Italia`);
+      }
+      push(`${simplified}, Italia`);
+    }
+  }
+
+  for (const z of zones.slice(0, 3)) {
+    push(`${z}, Italia`);
+    const simplifiedZone = stripItalianAddressNoise(z);
+    if (simplifiedZone && simplifiedZone.toLowerCase() !== z.toLowerCase()) {
+      push(`${simplifiedZone}, Italia`);
+    }
+  }
+
+  return candidates.slice(0, 6);
+}
+
+export async function geocodeAddressNominatimCore(
+  input: {
+    indirizzo?: unknown;
+    indirizzo_2?: unknown;
+    indirizzo_3?: unknown;
+    zone?: unknown;
+    citta?: unknown;
+    comune?: unknown;
+  },
+  cache?: Map<string, GeoJsonPoint | null>,
+  timeoutMs = 3500
+): Promise<GeoJsonPoint | null> {
+  const candidates = buildGeocodeQueryCandidates(input);
+  if (candidates.length === 0) return null;
+
+  for (const query of candidates) {
+    const cacheKey = query.toLowerCase();
+    if (cache && cache.has(cacheKey)) {
+      const cached = cache.get(cacheKey) || null;
+      if (cached) return cached;
+      continue;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
+        query
+      )}&countrycodes=it&limit=1&accept-language=it`;
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "CasaLavoroPRO/1.0 (+https://casalavoropro.com)",
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        if (cache) cache.set(cacheKey, null);
+        if (res.status === 429) return null;
+        continue;
+      }
+      const data = await res.json();
+      const first = Array.isArray(data) ? data[0] : null;
+      const point = first ? buildValidGeoPoint(first.lat, first.lon) : null;
+      if (cache) cache.set(cacheKey, point);
+      if (point) return point;
+    } catch {
+      if (cache) cache.set(cacheKey, null);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
 const CATEGORIE_SERVIZI_SEED_SQL = (() => {
   const rows = SERVICE_CATEGORY_CATALOG_CORE.map((cat, catIdx) => {
     const safeSlug = cat.slug.replace(/'/g, "''");
@@ -1366,12 +1578,13 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     foto JSONB NOT NULL DEFAULT '[]'::jsonb,
     docs JSONB NOT NULL DEFAULT '[]'::jsonb,
     docs_uploaded_at TIMESTAMPTZ,
-    verified BOOLEAN NOT NULL DEFAULT TRUE,
-    verificata BOOLEAN NOT NULL DEFAULT TRUE,
+    verified BOOLEAN NOT NULL DEFAULT FALSE,
+    verificato BOOLEAN NOT NULL DEFAULT FALSE,
+    verificata BOOLEAN NOT NULL DEFAULT FALSE,
     is_claimed BOOLEAN NOT NULL DEFAULT FALSE,
-    is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+    is_verified BOOLEAN NOT NULL DEFAULT FALSE,
     is_premium BOOLEAN NOT NULL DEFAULT FALSE,
-    verification_status TEXT NOT NULL DEFAULT 'verificata',
+    verification_status TEXT NOT NULL DEFAULT 'pending',
     verified_at TIMESTAMPTZ,
     plan TEXT NOT NULL DEFAULT 'free',
     piano TEXT NOT NULL DEFAULT 'free',
@@ -1386,6 +1599,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     location JSONB,
     rating NUMERIC(3,2) NOT NULL DEFAULT 0,
     recensioni_count INTEGER NOT NULL DEFAULT 0,
+    attivo BOOLEAN NOT NULL DEFAULT TRUE,
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -1410,12 +1624,13 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS foto JSONB NOT NULL DEFAULT '[]'::jsonb,
     ADD COLUMN IF NOT EXISTS docs JSONB NOT NULL DEFAULT '[]'::jsonb,
     ADD COLUMN IF NOT EXISTS docs_uploaded_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN IF NOT EXISTS verificata BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS verificato BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS verificata BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS is_claimed BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'verificata',
+    ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'pending',
     ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free',
     ADD COLUMN IF NOT EXISTS piano TEXT NOT NULL DEFAULT 'free',
@@ -1430,6 +1645,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS location JSONB,
     ADD COLUMN IF NOT EXISTS rating NUMERIC(3,2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS recensioni_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
@@ -1998,7 +2214,7 @@ export const REGISTERED_AZIENDA_SQL =
   "(COALESCE(created_by_admin, FALSE) = FALSE AND ((owner_id IS NOT NULL AND NULLIF(BTRIM(owner_id::text), '') IS NOT NULL) OR COALESCE(is_claimed, FALSE) = TRUE))";
 
 export const PUBLIC_AZIENDA_SQL =
-  `(${REGISTERED_AZIENDA_SQL} AND COALESCE(suspended, FALSE) = FALSE)`;
+  `(${REGISTERED_AZIENDA_SQL} AND COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE)`;
 
 export function isImportedOrUnclaimedRow(r: any): boolean {
   if (!r) return true;
@@ -2013,10 +2229,12 @@ export function mapAziendaRow(r: any, dropOwner = false) {
   const hasOwner = Boolean(r.owner_id);
   const isClaimed =
     r.is_claimed !== undefined && r.is_claimed !== null ? Boolean(r.is_claimed) : hasOwner;
-  const rawVerified = r.is_verified ?? r.verificata ?? r.verified;
-  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : true;
+  const rawVerified = r.is_verified ?? r.verificato ?? r.verificata ?? r.verified;
+  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : false;
   const isPremium = Boolean(r.is_premium || r.piano === "pro" || r.plan === "pro");
   const plan = isPremium ? "pro" : r.plan || r.piano || "free";
+  const isSuspended = Boolean(r.suspended) || r.attivo === false;
+  const isActive = !isSuspended;
   const rawCats = r.categorie ?? r.categoria;
   const rawSubcats = r.sottocategorie ?? r.sottocategoria;
   const rawZones = r.zone ?? r.zona ?? r.citta;
@@ -2044,13 +2262,14 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     logo_url: r.logo_url || r.logo || r.avatar_url || null,
     foto: normalizeJsonb(r.foto, [], "foto"),
     docs: Array.isArray(r.docs) ? r.docs : [],
-    verified: hasOwner ? Boolean(r.verified ?? r.verificata ?? r.is_verified ?? true) : isVerified,
+    verified: isVerified,
+    verificato: isVerified,
     verificata: isVerified,
     is_claimed: isClaimed,
     is_verified: isVerified,
     is_premium: isPremium,
     unclaimed: hasOwner ? false : !isClaimed,
-    verification_status: r.verification_status || (isVerified ? "verificata" : "none"),
+    verification_status: r.verification_status || (isVerified ? "verificata" : "pending"),
     plan,
     piano: plan,
     subscription_status: r.subscription_status || (plan === "pro" ? "active" : "none"),
@@ -2062,11 +2281,12 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     emergenze_weekend: Boolean(r.emergenze_weekend),
     emergenze_notturno: Boolean(r.emergenze_notturno),
     emergenze_telefono: r.emergenze_telefono || "",
-    location: r.location || null,
+    location: normalizeGeoLocationPoint(r.location, r.lat, r.lng),
     rating: Number(r.rating) || 0,
     recensioni: Number(r.recensioni_count ?? r.recensioni ?? 0) || 0,
     recensioni_count: Number(r.recensioni_count ?? r.recensioni ?? 0) || 0,
-    suspended: Boolean(r.suspended),
+    attivo: isActive,
+    suspended: isSuspended,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
   if (!dropOwner) {
@@ -2096,10 +2316,11 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
   const rawCats = p.categorie ?? p.categoria ?? p.settore;
   const rawSubcats = p.sottocategorie ?? p.sottocategoria;
   const rawZones = p.zone ?? p.zona ?? p.citta ?? p.comune;
-  const rawVerified = p.is_verified ?? p.verificata ?? p.verified;
-  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : true;
+  const rawVerified = p.is_verified ?? p.verificato ?? p.verificata ?? p.verified;
+  const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : false;
   const isPremium = Boolean(p.is_premium || p.piano === "pro" || p.plan === "pro");
   const plan = isPremium ? "pro" : p.plan || p.piano || "free";
+  const isSuspended = Boolean(p.suspended) || p.attivo === false;
 
   const out: any = {
     id: `profilo-${profiloId}`,
@@ -2126,12 +2347,13 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
     foto: normalizeJsonb(p.foto, [], "foto"),
     docs: [],
     verified: isVerified,
+    verificato: isVerified,
     verificata: isVerified,
     is_claimed: true,
     is_verified: isVerified,
     is_premium: isPremium,
     unclaimed: false,
-    verification_status: p.verification_status || (isVerified ? "verificata" : "none"),
+    verification_status: p.verification_status || (isVerified ? "verificata" : "pending"),
     plan,
     piano: plan,
     subscription_status: p.subscription_status || (plan === "pro" ? "active" : "none"),
@@ -2143,11 +2365,12 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
     emergenze_weekend: Boolean(p.emergenze_weekend),
     emergenze_notturno: Boolean(p.emergenze_notturno),
     emergenze_telefono: String(p.emergenze_telefono || ""),
-    location: p.location || null,
+    location: normalizeGeoLocationPoint(p.location, p.lat, p.lng),
     rating: Number(p.rating) || 0,
     recensioni: Number(p.recensioni_count ?? p.recensioni ?? 0) || 0,
     recensioni_count: Number(p.recensioni_count ?? p.recensioni ?? 0) || 0,
-    suspended: Boolean(p.suspended),
+    attivo: !isSuspended,
+    suspended: isSuspended,
     created_at: p.created_at instanceof Date ? p.created_at.toISOString() : String(p.created_at || nowIsoCore()),
   };
   if (!dropOwner) {
@@ -2162,7 +2385,7 @@ export function mergeAziendeWithProfiliFallback(
   profiliRows: any[],
   dropOwner = true
 ): any[] {
-  const activeAziende = (aziendeRows || []).filter((r) => r && !Boolean(r.suspended));
+  const activeAziende = (aziendeRows || []).filter((r) => r && !Boolean(r.suspended) && r.attivo !== false);
   const linkedOwnerIds = new Set<string>();
   const linkedEmails = new Set<string>();
   const linkedIds = new Set<string>();
@@ -2220,7 +2443,7 @@ export function filterAndSortAziendeCore(
   const isAltriFilter = catFilterNorms?.has("altri servizi");
 
   const filtered = (items || []).filter((a) => {
-    if (!a || a.suspended) return false;
+    if (!a || a.suspended || a.attivo === false) return false;
     const cats = normalizeTextArray(a.categorie);
     const subcats = normalizeTextArray(a.sottocategorie);
     const zones = normalizeTextArray(a.zone);
@@ -2265,7 +2488,7 @@ export function filterAndSortAziendeCore(
       if (!hay.includes(qLow)) return false;
     }
 
-    if (opts.verificate && !(a.is_verified ?? a.verificata ?? a.verified)) return false;
+    if (opts.verificate && !(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified)) return false;
     if (opts.emergenze && !a.emergenze) return false;
     if (opts.weekend && !a.emergenze_weekend) return false;
     if (opts.notturno && !a.emergenze_notturno) return false;
@@ -2273,8 +2496,8 @@ export function filterAndSortAziendeCore(
   });
 
   filtered.sort((a, b) => {
-    const av = Boolean(a.is_verified ?? a.verificata ?? a.verified);
-    const bv = Boolean(b.is_verified ?? b.verificata ?? b.verified);
+    const av = Boolean(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified);
+    const bv = Boolean(b.is_verified ?? b.verificato ?? b.verificata ?? b.verified);
     if (av !== bv) return av ? -1 : 1;
     const ap = Boolean(a.is_premium || a.plan === "pro" || a.piano === "pro");
     const bp = Boolean(b.is_premium || b.plan === "pro" || b.piano === "pro");
@@ -2293,11 +2516,11 @@ export function filterAndSortAziendeCore(
 
   return filtered
     .map((item) => {
-      const coords = item.location?.coordinates;
-      if (!Array.isArray(coords) || coords.length !== 2) return null;
-      const dist = haversineKmCore(lat!, lng!, coords[1], coords[0]);
+      const pt = normalizeGeoLocationPoint(item.location, item.lat, item.lng);
+      if (!pt) return null;
+      const dist = haversineKmCore(lat!, lng!, pt.coordinates[1], pt.coordinates[0]);
       if (dist > radiusKm) return null;
-      return { ...item, distance_km: Math.round(dist * 10) / 10 };
+      return { ...item, location: pt, distance_km: Math.round(dist * 10) / 10 };
     })
     .filter(Boolean)
     .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
@@ -2718,6 +2941,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "logo_url",
     "foto",
     "verified",
+    "verificato",
     "verificata",
     "is_claimed",
     "is_verified",
@@ -2727,6 +2951,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "plan",
     "piano",
     "subscription_status",
+    "attivo",
     "suspended",
     "created_by_admin",
     "created_at",
@@ -3373,22 +3598,22 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
   const now = nowIsoCore();
   if (table === "aziende") {
     const id = String(raw.id || "").trim() || newUuidOrHex();
-    const isVerified = normalizeBoolean(raw.is_verified ?? raw.verificata ?? raw.verified, true);
+    const isVerified = normalizeBoolean(raw.is_verified ?? raw.verificato ?? raw.verificata ?? raw.verified, false);
     const isClaimed = normalizeBoolean(raw.is_claimed, Boolean(raw.owner_id));
     const planRaw = String(raw.plan || raw.piano || (normalizeBoolean(raw.is_premium, false) ? "pro" : "free"))
       .trim()
       .toLowerCase();
     const plan = planRaw === "pro" ? "pro" : "free";
-    const isPremium = normalizeBoolean(raw.is_premium, plan === "pro");
+    const isPremium = plan === "pro" && normalizeBoolean(raw.is_premium, true);
+    const rawSuspended = normalizeBoolean(raw.suspended, false);
+    const isActive = raw.attivo !== undefined ? normalizeBoolean(raw.attivo, !rawSuspended) : !rawSuspended;
+    const isSuspended = !isActive;
 
-    let location = normalizeJsonb(raw.location, null, "object");
-    if (!location && raw.lat != null && raw.lng != null && raw.lat !== "" && raw.lng !== "") {
-      const lat = Number(raw.lat);
-      const lng = Number(raw.lng);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        location = { type: "Point", coordinates: [lng, lat] };
-      }
-    }
+    const location = normalizeGeoLocationPoint(
+      raw.location,
+      raw.lat ?? raw.latitude,
+      raw.lng ?? raw.lon ?? raw.longitude
+    );
 
     const nome = String(raw.nome || raw.name || "").trim();
     if (!nome) throw new Error("Ogni riga della tabella 'aziende' deve avere il campo 'nome'.");
@@ -3398,6 +3623,7 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       owner_id: normalizeNullableId(raw.owner_id),
       nome,
       categorie: normalizeTextArray(raw.categorie ?? raw.categoria),
+      sottocategorie: normalizeTextArray(raw.sottocategorie ?? raw.sottocategoria),
       zone: normalizeTextArray(raw.zone ?? raw.zona),
       piva: String(raw.piva || "").trim(),
       descrizione: String(raw.descrizione || "").trim(),
@@ -3413,15 +3639,16 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       foto: normalizeJsonb(raw.foto ?? raw.work_photos ?? raw.portfolio, [], "foto"),
       docs: normalizeJsonb(raw.docs, [], "array"),
       verified: isVerified,
+      verificato: isVerified,
       verificata: isVerified,
       is_claimed: isClaimed,
       is_verified: isVerified,
       is_premium: isPremium,
-      verification_status: String(raw.verification_status || (isVerified ? "verificata" : "none")).trim(),
+      verification_status: String(raw.verification_status || (isVerified ? "verificata" : "pending")).trim(),
       plan,
       piano: plan,
-      subscription_status: String(raw.subscription_status || (plan === "pro" ? "active" : "none")).trim(),
-      founder50: normalizeBoolean(raw.founder50, false),
+      subscription_status: String(raw.subscription_status || (isPremium ? "active" : "none")).trim(),
+      founder50: false,
       trial_used: normalizeBoolean(raw.trial_used, false),
       emergenze: normalizeBoolean(raw.emergenze, false),
       emergenze_weekend: normalizeBoolean(raw.emergenze_weekend, false),
@@ -3430,6 +3657,8 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       location,
       rating: normalizeNumber(raw.rating, 0) ?? 0,
       recensioni_count: Math.max(0, Math.round(normalizeNumber(raw.recensioni_count ?? raw.recensioni, 0) ?? 0)),
+      attivo: isActive,
+      suspended: isSuspended,
       created_by_admin: true,
       created_at: raw.created_at ? String(raw.created_at).trim() : now,
     };
@@ -3604,6 +3833,7 @@ export function buildImportStatement(
 ): { text: string; params: any[] } {
   if (table === "aziende") {
     const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", row.categorie || []);
+    const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", row.sottocategorie || []);
     const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", row.zone || []);
     const azIdVal = adaptIdForColumn(schemaMeta, "aziende", "id", row.id, { allowNull: false, generateIfEmpty: true });
     const azOwnerVal = adaptIdForColumn(schemaMeta, "aziende", "owner_id", row.owner_id, { allowNull: true });
@@ -3613,6 +3843,7 @@ export function buildImportStatement(
              owner_id = COALESCE(EXCLUDED.owner_id, aziende.owner_id),
              nome = EXCLUDED.nome,
              categorie = EXCLUDED.categorie,
+             sottocategorie = EXCLUDED.sottocategorie,
              zone = EXCLUDED.zone,
              piva = EXCLUDED.piva,
              descrizione = EXCLUDED.descrizione,
@@ -3628,6 +3859,7 @@ export function buildImportStatement(
              foto = EXCLUDED.foto,
              docs = EXCLUDED.docs,
              verified = EXCLUDED.verified,
+             verificato = EXCLUDED.verificato,
              verificata = EXCLUDED.verificata,
              is_claimed = EXCLUDED.is_claimed,
              is_verified = EXCLUDED.is_verified,
@@ -3636,6 +3868,8 @@ export function buildImportStatement(
              plan = EXCLUDED.plan,
              piano = EXCLUDED.piano,
              subscription_status = EXCLUDED.subscription_status,
+             attivo = EXCLUDED.attivo,
+             suspended = EXCLUDED.suspended,
              emergenze = EXCLUDED.emergenze,
              emergenze_weekend = EXCLUDED.emergenze_weekend,
              emergenze_notturno = EXCLUDED.emergenze_notturno,
@@ -3647,25 +3881,26 @@ export function buildImportStatement(
 
     return {
       text: `INSERT INTO aziende (
-         id, owner_id, nome, categorie, zone, piva, descrizione, telefono, tipo_telefono,
+         id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
          email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
-         verified, verificata, is_claimed, is_verified, is_premium, verification_status,
+         verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status,
          plan, piano, subscription_status, founder50, trial_used,
          emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
-         location, rating, recensioni_count, created_by_admin, created_at
+         location, rating, recensioni_count, attivo, suspended, created_by_admin, created_at
        ) VALUES (
-         $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9,
-         $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb,
-         $19, $20, $21, $22, $23, $24,
-         $25, $26, $27, $28, $29,
-         $30, $31, $32, $33,
-         $34::jsonb, $35, $36, $37, $38::timestamptz
+         $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
+         $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19::jsonb,
+         $20, $21, $22, $23, $24, $25, $26,
+         $27, $28, $29, $30, $31,
+         $32, $33, $34, $35,
+         $36::jsonb, $37, $38, $39, $40, $41, $42::timestamptz
        ) ${conflictSql}`,
       params: [
         azIdVal,
         azOwnerVal,
         row.nome,
         catParam.value,
+        subcatParam.value,
         zoneParam.value,
         row.piva,
         row.descrizione,
@@ -3681,6 +3916,7 @@ export function buildImportStatement(
         JSON.stringify(row.foto),
         JSON.stringify(row.docs),
         row.verified,
+        row.verificato,
         row.verificata,
         row.is_claimed,
         row.is_verified,
@@ -3698,6 +3934,8 @@ export function buildImportStatement(
         row.location ? JSON.stringify(row.location) : null,
         row.rating,
         row.recensioni_count,
+        row.attivo,
+        row.suspended,
         row.created_by_admin,
         row.created_at,
       ],

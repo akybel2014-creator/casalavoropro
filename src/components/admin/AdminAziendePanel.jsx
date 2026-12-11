@@ -37,9 +37,12 @@ import {
     DEFAULT_ANNUNCI_META,
     SERVICE_CATEGORIES,
     getSubcategoriesForList,
+    hasCorsiCategorySelected,
+    isCorsiCategory,
     mergeAnnunciMeta,
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
+import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -273,13 +276,33 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         return items;
     }, [dbCategories, aziendeList]);
 
-    const availableModalSubcategories = useMemo(() => {
-        const selectedCats = (formModal?.categorieText || "")
-            .split(",")
-            .map((s) => normalizeCategoryLabel(s))
-            .filter(Boolean);
-        return getSubcategoriesForList(selectedCats);
-    }, [formModal?.categorieText]);
+    const selectedModalCategories = useMemo(
+        () =>
+            (formModal?.categorieText || "")
+                .split(",")
+                .map((s) => normalizeCategoryLabel(s))
+                .filter(Boolean),
+        [formModal?.categorieText]
+    );
+
+    const selectedModalSubcategories = useMemo(
+        () =>
+            (formModal?.sottocategorieText || "")
+                .split(",")
+                .map((s) => normalizeCategoryLabel(s))
+                .filter(Boolean),
+        [formModal?.sottocategorieText]
+    );
+
+    const modalHasCorsi = useMemo(
+        () => hasCorsiCategorySelected(selectedModalCategories),
+        [selectedModalCategories]
+    );
+
+    const availableModalSubcategories = useMemo(
+        () => getSubcategoriesForList(selectedModalCategories.filter((c) => !isCorsiCategory(c))),
+        [selectedModalCategories]
+    );
 
     const parsedPreviewReviews = useMemo(
         () =>
@@ -688,6 +711,31 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         const next = exists
             ? current.filter((c) => c.toLowerCase() !== cleanSub.toLowerCase())
             : [...current, cleanSub];
+        setFormModal((prev) => (prev ? { ...prev, sottocategorieText: next.join(", ") } : prev));
+    };
+
+    const addModalCourse = (courseName) => {
+        if (!formModal) return;
+        const cleanCourse = normalizeCategoryLabel(courseName);
+        if (!cleanCourse) return;
+        const rawParts = (formModal.sottocategorieText || "")
+            .split(",")
+            .map((s) => normalizeCategoryLabel(s))
+            .filter(Boolean);
+        if (rawParts.some((item) => item.toLowerCase() === cleanCourse.toLowerCase())) return;
+        setFormModal((prev) =>
+            prev ? { ...prev, sottocategorieText: [...rawParts, cleanCourse].join(", ") } : prev
+        );
+    };
+
+    const removeModalCourse = (courseName) => {
+        if (!formModal) return;
+        const cleanCourse = normalizeCategoryLabel(courseName);
+        const rawParts = (formModal.sottocategorieText || "")
+            .split(",")
+            .map((s) => normalizeCategoryLabel(s))
+            .filter(Boolean);
+        const next = rawParts.filter((item) => item.toLowerCase() !== cleanCourse.toLowerCase());
         setFormModal((prev) => (prev ? { ...prev, sottocategorieText: next.join(", ") } : prev));
     };
 
@@ -2020,7 +2068,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     <Input
                                         value={formModal.sottocategorieText || ""}
                                         onChange={(e) => setFormModal((p) => ({ ...p, sottocategorieText: e.target.value }))}
-                                        placeholder="Es. Opere murarie e tramezzature, Tetti e coperture"
+                                        placeholder="Es. Opere murarie e tramezzature, Sicurezza sul lavoro / D.Lgs. 81/08"
                                         data-testid="admin-azienda-input-sottocategorie"
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
@@ -2046,6 +2094,18 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                     </button>
                                                 );
                                             })}
+                                        </div>
+                                    )}
+                                    {modalHasCorsi && (
+                                        <div className="pt-2">
+                                            <CorsiFormazioneSelector
+                                                selectedSubcategories={selectedModalSubcategories}
+                                                onAddCourse={addModalCourse}
+                                                onRemoveCourse={removeModalCourse}
+                                                testIdPrefix="admin-azienda-corsi"
+                                                allowCustom
+                                                compact
+                                            />
                                         </div>
                                     )}
                                 </div>

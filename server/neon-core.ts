@@ -189,6 +189,19 @@ export const SERVICE_CATEGORY_CATALOG_CORE: ReadonlyArray<{
       "Pratiche Bonus e detrazioni fiscali",
     ],
   },
+  {
+    slug: "corsi-di-formazione",
+    name: "Corsi di formazione",
+    subcategories: [
+      "Sicurezza sul lavoro / D.Lgs. 81/08",
+      "Primo soccorso e antincendio",
+      "Abilitazione uso mezzi e macchine operatrici",
+      "Ponteggi e lavori in quota",
+      "Impiantistica e normative tecniche",
+      "Edilizia e posa / resine / cappotto",
+      "Aggiornamento professionale",
+    ],
+  },
 ] as const;
 
 export const SERVICE_CATEGORIES_CORE: readonly string[] = SERVICE_CATEGORY_CATALOG_CORE.map((c) => c.name);
@@ -248,6 +261,13 @@ export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
     "Architetto / Interior Designer",
     "Consulenti Luce e Gas",
     "Broker",
+  ],
+  "Corsi di formazione": [
+    "Corsi di formazione",
+    "Corsi",
+    "Formazione",
+    "Formazione professionale",
+    "Corsi di sicurezza",
   ],
   Idraulica: ["Idraulica", "Idraulico", "Idraulica & Termoidraulica", "Riparazione Elettrodomestici"],
   Idraulico: ["Idraulico", "Idraulica", "Idraulica & Termoidraulica"],
@@ -2956,6 +2976,7 @@ export const HOME_CATEGORY_CARD_LIST = [
   "Pulizie, Sanificazioni & Sgomberi",
   "Traslochi & Trasporti",
   "Tecnici & Pratiche Edilizie",
+  "Corsi di formazione",
   "Idraulica",
   "Termoidraulica",
   "Elettricità",
@@ -3024,6 +3045,11 @@ export const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
   "architetto / interior designer": "Tecnici & Pratiche Edilizie",
   "consulenti luce e gas": "Tecnici & Pratiche Edilizie",
   broker: "Tecnici & Pratiche Edilizie",
+  "corsi di formazione": "Corsi di formazione",
+  corsi: "Corsi di formazione",
+  formazione: "Corsi di formazione",
+  "formazione professionale": "Corsi di formazione",
+  "corsi di sicurezza": "Corsi di formazione",
   "altri servizi": "Altri Servizi",
   catering: "Altri Servizi",
   assicurazione: "Altri Servizi",

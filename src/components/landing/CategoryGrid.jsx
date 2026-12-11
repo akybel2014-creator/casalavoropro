@@ -12,6 +12,7 @@ import {
     Droplets,
     Truck,
     FileCheck2,
+    GraduationCap,
     ArrowUpRight,
 } from "lucide-react";
 import { api, extractApiList } from "@/lib/api";
@@ -34,6 +35,7 @@ const CATEGORY_ICONS = {
     "pulizie-sanificazioni-sgomberi": Droplets,
     "traslochi-trasporti": Truck,
     "tecnici-pratiche-edilizie": FileCheck2,
+    "corsi-di-formazione": GraduationCap,
 };
 
 export const CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => ({

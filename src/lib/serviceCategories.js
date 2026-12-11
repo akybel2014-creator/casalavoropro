@@ -1,3 +1,15 @@
+export const CORSI_FORMAZIONE_CATEGORY = "Corsi di formazione";
+
+export const CORSI_FORMAZIONE_OPTIONS = [
+    "Sicurezza sul lavoro / D.Lgs. 81/08",
+    "Primo soccorso e antincendio",
+    "Abilitazione uso mezzi e macchine operatrici",
+    "Ponteggi e lavori in quota",
+    "Impiantistica e normative tecniche",
+    "Edilizia e posa / resine / cappotto",
+    "Aggiornamento professionale",
+];
+
 export const SERVICE_CATEGORY_CATALOG = [
     {
         id: "edilizia-muratura",
@@ -110,6 +122,11 @@ export const SERVICE_CATEGORY_CATALOG = [
             "Pratiche Bonus e detrazioni fiscali",
         ],
     },
+    {
+        id: "corsi-di-formazione",
+        name: CORSI_FORMAZIONE_CATEGORY,
+        subcategories: [...CORSI_FORMAZIONE_OPTIONS],
+    },
 ];
 
 export const SERVICE_CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => c.name);
@@ -155,6 +172,11 @@ const LEGACY_CATEGORY_TO_CANONICAL = {
     geometra: "Tecnici & Pratiche Edilizie",
     "architetto / interior designer": "Tecnici & Pratiche Edilizie",
     "consulenti luce e gas": "Tecnici & Pratiche Edilizie",
+    "corsi di formazione": CORSI_FORMAZIONE_CATEGORY,
+    corsi: CORSI_FORMAZIONE_CATEGORY,
+    formazione: CORSI_FORMAZIONE_CATEGORY,
+    "formazione professionale": CORSI_FORMAZIONE_CATEGORY,
+    "corsi di sicurezza": CORSI_FORMAZIONE_CATEGORY,
 };
 
 const normStr = (s) =>
@@ -163,6 +185,15 @@ const normStr = (s) =>
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .trim();
+
+export function isCorsiCategory(catName) {
+    const canonical = resolveCanonicalCategory(catName);
+    return canonical === CORSI_FORMAZIONE_CATEGORY || normStr(catName) === normStr(CORSI_FORMAZIONE_CATEGORY);
+}
+
+export function hasCorsiCategorySelected(categoriesList) {
+    return Array.isArray(categoriesList) && categoriesList.some((c) => isCorsiCategory(c));
+}
 
 export function resolveCanonicalCategory(raw) {
     const clean = String(raw || "").trim();
@@ -198,6 +229,26 @@ export function getSubcategoriesForList(categoriesList) {
         }
     }
     return out;
+}
+
+export function filterSubcategoriesOnCategoryToggle(nextCategories, removedCategory, currentSubcategories) {
+    const subs = Array.isArray(currentSubcategories) ? currentSubcategories : [];
+    if (!removedCategory) return subs;
+    const removedSubs = new Set(getSubcategoriesFor(removedCategory).map((s) => normStr(s)));
+    const remainingAllowed = new Set(getSubcategoriesForList(nextCategories).map((s) => normStr(s)));
+    const corsiStillActive = hasCorsiCategorySelected(nextCategories);
+    const allKnownStandard = new Set(
+        SERVICE_CATEGORY_CATALOG.flatMap((cat) => cat.subcategories.map((s) => normStr(s)))
+    );
+
+    return subs.filter((s) => {
+        const key = normStr(s);
+        if (remainingAllowed.has(key)) return true;
+        if (removedSubs.has(key)) return false;
+        // Preserva i corsi personalizzati mentre "Corsi di formazione" è selezionata
+        if (corsiStillActive && !allKnownStandard.has(key)) return true;
+        return !isCorsiCategory(removedCategory) && corsiStillActive && !allKnownStandard.has(key);
+    });
 }
 
 const RAW_PRODUCT_CATEGORY_TREE = [

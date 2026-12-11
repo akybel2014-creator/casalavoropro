@@ -18,6 +18,7 @@ import {
     Megaphone,
     ChevronLeft,
     ChevronRight,
+    GraduationCap,
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
@@ -28,6 +29,8 @@ import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
 import { BlurImage } from "@/components/BlurImage";
+import { hasCorsiCategorySelected } from "@/lib/serviceCategories";
+import { extractCorsiFromSubcategories } from "@/components/CorsiFormazioneSelector";
 
 const FILES_BASE = "/api/files/";
 
@@ -78,6 +81,12 @@ export default function AziendaDettaglio() {
         a?.indirizzo_2 ? { label: "Seconda sede / operativa", value: a.indirizzo_2 } : null,
         a?.indirizzo_3 ? { label: "Terza sede", value: a.indirizzo_3 } : null,
     ].filter(Boolean);
+    const offersCorsi = hasCorsiCategorySelected(a?.categorie);
+    const selectedCorsi = offersCorsi ? extractCorsiFromSubcategories(a?.sottocategorie) : [];
+    const selectedCorsiSet = new Set(selectedCorsi.map((c) => c.toLowerCase()));
+    const nonCorsiSubs = Array.isArray(a?.sottocategorie)
+        ? a.sottocategorie.filter((sub) => !selectedCorsiSet.has(String(sub || "").toLowerCase()))
+        : [];
 
     return (
         <div className="bg-navy min-h-screen pt-32 sm:pt-36 pb-20">
@@ -119,9 +128,9 @@ export default function AziendaDettaglio() {
                                                 <span key={c} className="rounded-full bg-brand/10 border border-brand/30 px-3 py-1 text-xs font-medium text-brand">{c}</span>
                                             ))}
                                         </div>
-                                        {Array.isArray(a.sottocategorie) && a.sottocategorie.length > 0 && (
+                                        {nonCorsiSubs.length > 0 && (
                                             <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="company-detail-subcategories">
-                                                {a.sottocategorie.map((sub) => (
+                                                {nonCorsiSubs.map((sub) => (
                                                     <span key={sub} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs text-slate-300">{sub}</span>
                                                 ))}
                                             </div>
@@ -145,6 +154,32 @@ export default function AziendaDettaglio() {
                                     </div>
                                 )}
                             </div>
+
+                            {offersCorsi && (
+                                <div className="rounded-3xl border border-brand/35 bg-navy-700/60 p-6 sm:p-8" data-testid="company-courses-card">
+                                    <div className="flex items-center gap-2.5">
+                                        <GraduationCap className="h-5 w-5 text-brand" />
+                                        <h2 className="font-display font-bold text-white text-xl">Corsi di formazione</h2>
+                                    </div>
+                                    {selectedCorsi.length > 0 ? (
+                                        <div className="mt-4 flex flex-wrap gap-2">
+                                            {selectedCorsi.map((corso) => (
+                                                <span
+                                                    key={corso}
+                                                    className="inline-flex items-center gap-1.5 rounded-xl border border-brand/35 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-white"
+                                                >
+                                                    <GraduationCap className="h-3.5 w-3.5 text-brand shrink-0" />
+                                                    {corso}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="mt-2 text-sm text-slate-300">
+                                            Azienda abilitata all&apos;organizzazione di corsi di formazione professionale. Contattala per conoscere il calendario disponibile.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
                             {a.emergenze && (
                                 <div className="rounded-3xl border-2 border-brand/50 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8" data-testid="company-emergency-card">

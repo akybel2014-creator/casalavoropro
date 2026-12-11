@@ -10,7 +10,14 @@ import { Logo } from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { formatApiError } from "@/lib/api";
-import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
+import {
+    SERVICE_CATEGORIES,
+    filterSubcategoriesOnCategoryToggle,
+    getSubcategoriesForList,
+    hasCorsiCategorySelected,
+    isCorsiCategory,
+} from "@/lib/serviceCategories";
+import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 
 export default function Registrati() {
     const navigate = useNavigate();
@@ -35,17 +42,31 @@ export default function Registrati() {
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
-    const availableSubcategories = getSubcategoriesForList(categorie);
+    const hasCorsi = hasCorsiCategorySelected(categorie);
+    const availableSubcategories = getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
     const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
     const toggleCat = (c) => {
         setCategorie((cs) => {
-            const next = cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c];
-            const allowed = new Set(getSubcategoriesForList(next));
-            setSottocategorie((subs) => subs.filter((s) => allowed.has(s)));
+            const removing = cs.includes(c);
+            const next = removing ? cs.filter((x) => x !== c) : [...cs, c];
+            if (removing) {
+                setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
+            }
             return next;
         });
     };
     const toggleSub = (s) => setSottocategorie((subs) => (subs.includes(s) ? subs.filter((x) => x !== s) : [...subs, s]));
+    const addCourse = (course) => {
+        const clean = String(course || "").trim();
+        if (!clean) return;
+        setSottocategorie((subs) =>
+            subs.some((s) => s.toLowerCase() === clean.toLowerCase()) ? subs : [...subs, clean]
+        );
+    };
+    const removeCourse = (course) => {
+        const target = String(course || "").trim().toLowerCase();
+        setSottocategorie((subs) => subs.filter((s) => s.toLowerCase() !== target));
+    };
 
     const submit = async (e) => {
         e.preventDefault();
@@ -197,6 +218,15 @@ export default function Registrati() {
                                             ))}
                                         </div>
                                     </div>
+                                )}
+                                {hasCorsi && (
+                                    <CorsiFormazioneSelector
+                                        selectedSubcategories={sottocategorie}
+                                        onAddCourse={addCourse}
+                                        onRemoveCourse={removeCourse}
+                                        testIdPrefix="register-corsi"
+                                        allowCustom
+                                    />
                                 )}
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="space-y-2">

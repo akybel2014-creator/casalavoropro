@@ -10,7 +10,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { SERVICE_CATEGORIES, getSubcategoriesForList } from "@/lib/serviceCategories";
+import {
+    SERVICE_CATEGORIES,
+    filterSubcategoriesOnCategoryToggle,
+    getSubcategoriesForList,
+    hasCorsiCategorySelected,
+    isCorsiCategory,
+} from "@/lib/serviceCategories";
+import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import LocationPicker from "@/components/LocationPicker";
 import ChatDialog from "@/components/ChatDialog";
@@ -317,11 +324,13 @@ export default function DashboardAzienda() {
 
     const toggleCat = (c) =>
         setMine((m) => {
-            const nextCats = m.categorie?.includes(c)
+            const removing = Boolean(m.categorie?.includes(c));
+            const nextCats = removing
                 ? m.categorie.filter((x) => x !== c)
                 : [...(m.categorie || []), c];
-            const allowedSubs = new Set(getSubcategoriesForList(nextCats));
-            const nextSubs = (m.sottocategorie || []).filter((s) => allowedSubs.has(s));
+            const nextSubs = removing
+                ? filterSubcategoriesOnCategoryToggle(nextCats, c, m.sottocategorie || [])
+                : (m.sottocategorie || []);
             return { ...m, categorie: nextCats, sottocategorie: nextSubs };
         });
 
@@ -333,7 +342,26 @@ export default function DashboardAzienda() {
                 : [...(m.sottocategorie || []), s],
         }));
 
-    const availableSubcategories = getSubcategoriesForList(mine?.categorie || []);
+    const addCourse = (course) => {
+        const clean = String(course || "").trim();
+        if (!clean) return;
+        setMine((m) => {
+            const cur = m?.sottocategorie || [];
+            if (cur.some((s) => s.toLowerCase() === clean.toLowerCase())) return m;
+            return { ...m, sottocategorie: [...cur, clean] };
+        });
+    };
+
+    const removeCourse = (course) => {
+        const target = String(course || "").trim().toLowerCase();
+        setMine((m) => ({
+            ...m,
+            sottocategorie: (m?.sottocategorie || []).filter((s) => s.toLowerCase() !== target),
+        }));
+    };
+
+    const profileHasCorsi = hasCorsiCategorySelected(mine?.categorie || []);
+    const availableSubcategories = getSubcategoriesForList((mine?.categorie || []).filter((c) => !isCorsiCategory(c)));
 
     const VER_STYLES = {
         none: ["bg-white/5 text-slate-400", "Non richiesta"],
@@ -493,6 +521,15 @@ export default function DashboardAzienda() {
                                                 ))}
                                             </div>
                                         </div>
+                                    )}
+                                    {profileHasCorsi && (
+                                        <CorsiFormazioneSelector
+                                            selectedSubcategories={mine.sottocategorie || []}
+                                            onAddCourse={addCourse}
+                                            onRemoveCourse={removeCourse}
+                                            testIdPrefix="profile-corsi"
+                                            allowCustom
+                                        />
                                     )}
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">Descrizione</Label>

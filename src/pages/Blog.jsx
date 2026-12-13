@@ -23,8 +23,10 @@ import ArticleBonusEdilizi2027, { ARTICLE_METADATA } from "@/pages/ArticleBonusE
 import ArticleRistrutturazioniCasa, { ARTICLE_RISTRUTTURAZIONI_METADATA } from "@/pages/ArticleRistrutturazioniCasa";
 import ArticleImpiantiRiscaldamento, { ARTICLE_IMPIANTI_METADATA } from "@/pages/ArticleImpiantiRiscaldamento";
 import ArticleEfficienzaEnergetica, { ARTICLE_EFFICIENZA_METADATA } from "@/pages/ArticleEfficienzaEnergetica";
+import ArticleNoleggioAttrezzature, { ARTICLE_NOLEGGIO_METADATA } from "@/pages/ArticleNoleggioAttrezzature";
 
 const ALL_PUBLISHED_ARTICLES = [
+    ARTICLE_NOLEGGIO_METADATA,
     ARTICLE_EFFICIENZA_METADATA,
     ARTICLE_IMPIANTI_METADATA,
     ARTICLE_RISTRUTTURAZIONI_METADATA,
@@ -45,6 +47,11 @@ export default function Blog() {
     const [selectedCategory, setSelectedCategory] = useState("tutti");
     const [searchQuery, setSearchQuery] = useState("");
     const [showTemplate, setShowTemplate] = useState(false);
+
+    // Se l'utente visita l'articolo su noleggio o acquisto attrezzature edili
+    if (slug === ARTICLE_NOLEGGIO_METADATA.slug) {
+        return <ArticleNoleggioAttrezzature />;
+    }
 
     // Se l'utente visita l'articolo specifico sull'efficienza energetica
     if (slug === ARTICLE_EFFICIENZA_METADATA.slug) {
@@ -72,7 +79,8 @@ export default function Blog() {
             slug !== ARTICLE_METADATA.slug &&
             slug !== ARTICLE_RISTRUTTURAZIONI_METADATA.slug &&
             slug !== ARTICLE_IMPIANTI_METADATA.slug &&
-            slug !== ARTICLE_EFFICIENZA_METADATA.slug) ||
+            slug !== ARTICLE_EFFICIENZA_METADATA.slug &&
+            slug !== ARTICLE_NOLEGGIO_METADATA.slug) ||
         showTemplate;
 
     if (isSingleArticle) {

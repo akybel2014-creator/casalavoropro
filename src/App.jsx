@@ -30,6 +30,7 @@ const TerminiServizio = lazy(() => import("@/pages/TerminiServizio"));
 const CookiePolicy = lazy(() => import("@/pages/CookiePolicy"));
 const DirittiGdpr = lazy(() => import("@/pages/DirittiGdpr"));
 const Blog = lazy(() => import("@/pages/Blog"));
+const BlogNoleggioAttrezzature = lazy(() => import("@/pages/BlogNoleggioAttrezzature"));
 const Ristrutturazioni = lazy(() => import("@/pages/Ristrutturazioni"));
 const AdminImport = lazy(() => import("@/pages/AdminImport"));
 
@@ -203,6 +204,7 @@ function App() {
                             <Route path="/cookie" element={<Navigate to="/cookie-policy" replace />} />
                             <Route path="/gdpr" element={<DirittiGdpr />} />
                             <Route path="/blog" element={<Blog />} />
+                            <Route path="/blog/noleggio-e-attrezzature" element={<BlogNoleggioAttrezzature />} />
                             <Route path="/blog/:slug" element={<Blog />} />
                             <Route path="/ristrutturazioni" element={<Ristrutturazioni />} />
                             <Route path="*" element={<NotFound />} />

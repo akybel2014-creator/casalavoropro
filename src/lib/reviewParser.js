@@ -15,9 +15,17 @@ const SERVIZI_LINE_RE = /^(?:serviz[io]|categori[ae])\s*(?:[:\-–]\s*(.*))?$/i;
 const LOCATION_LINE_RE = /^(?:citt[àa]|zona|localit[àa]|comune)\s*[:\-–]\s*(.+)$/i;
 const AVATAR_LINE_RE = /^(?:avatar|foto(?:\s+profilo)?|immagine)\s*[:\-–]\s*(https?:\/\/\S+|data:image\/\S+)$/i;
 
-const STAR_GLYPH_RE = /[★⭐\ue838]/g;
-const EMPTY_STAR_GLYPH_RE = /[☆]/g;
-const NUMERIC_RATING_RE = /\b([1-5])(?:[.,]0)?\s*(?:\/\s*5|su\s*5|stelle?|stars?|★)\b/i;
+const STAR_GLYPH_RE = /[★⭐🌟\ue838]/g;
+const EMPTY_STAR_GLYPH_RE = /[☆\ue839]/g;
+const NUMERIC_RATING_RE =
+    /(?:^|[^\d.,])([1-5])(?:[.,]([0-9]))?\s*(?:\/\s*5|su\s*5|di\s*5|out\s+of\s+5|of\s+5|stell[ae](?:\s+su\s*5)?|stars?(?:\s+out\s+of\s*5)?|★)(?=$|\s|[.,;:!?)])/i;
+const NUMERIC_RATING_GLOBAL_RE =
+    /(?:^|[^\d.,])([1-5])(?:[.,]([0-9]))?\s*(?:\/\s*5|su\s*5|di\s*5|out\s+of\s+5|of\s+5|stell[ae](?:\s+su\s*5)?|stars?(?:\s+out\s+of\s*5)?|★)(?=$|\s|[.,;:!?)])/gi;
+const LABELED_RATING_RE =
+    /\b(?:valutazione|voto|stelle|rating|punteggio|score)\s*[:=\-–]?\s*([1-5])(?:[.,]([0-9]))?(?:\s*(?:\/\s*5|su\s*5|di\s*5))?\b/i;
+const LABELED_RATING_GLOBAL_RE =
+    /\b(?:valutazione|voto|stelle|rating|punteggio|score)\s*[:=\-–]?\s*([1-5])(?:[.,]([0-9]))?(?:\s*(?:\/\s*5|su\s*5|di\s*5))?\b/gi;
+const SCORE_PREFIX_RE = /^\s*(?:[★⭐🌟\ue838]\s*)?([1-5])(?:[.,]([0-9]))?\s*(?:[·•|,\-–]|$)/;
 
 const IT_MONTHS = {
     gen: 0,
@@ -99,29 +107,74 @@ export function computeApproxCreatedAtFromPeriod(periodText) {
     return now.toISOString();
 }
 
-function extractRatingFromLine(line) {
+export function extractRatingFromLine(rawLine) {
+    const line = String(rawLine || "").replace(/\uFE0F/g, "").trim();
+    if (!line) return null;
+
+    // 1. Prima controlla forme numeriche esplicite ("4 stelle su 5", "3/5", "2 su 5", "4 stars", "Valutazione: 3")
+    // per evitare che "⭐ 3/5" venga contato come 1 stella dal singolo simbolo emoji.
+    const numMatch = line.match(NUMERIC_RATING_RE) || line.match(LABELED_RATING_RE);
+    if (numMatch) {
+        const val = Number(`${numMatch[1]}.${numMatch[2] || "0"}`);
+        if (Number.isFinite(val) && val >= 1 && val <= 5) {
+            return Math.min(5, Math.max(1, Math.round(val)));
+        }
+    }
+
+    const withoutPeriods = line
+        .replace(new RegExp(PERIOD_RE.source, "gi"), " ")
+        .replace(new RegExp(EXPLICIT_DATE_RE.source, "gi"), " ")
+        .trim();
+
+    // 2. Punteggi tipo Google Maps "4,0 · 2 mesi fa" oppure "⭐ 3 · 1 mese fa" oppure "3,0"
     const filled = (line.match(STAR_GLYPH_RE) || []).length;
     const empty = (line.match(EMPTY_STAR_GLYPH_RE) || []).length;
-    if (filled >= 1 && filled <= 5 && (filled + empty >= 1 || line.replace(/[★⭐☆\ue838\s·•|/\\-]/g, "") === "")) {
-        return filled;
+
+    const prefixMatch = withoutPeriods.match(SCORE_PREFIX_RE);
+    if (prefixMatch && (filled <= 1 && empty === 0)) {
+        const val = Number(`${prefixMatch[1]}.${prefixMatch[2] || "0"}`);
+        if (Number.isFinite(val) && val >= 1 && val <= 5) {
+            return Math.min(5, Math.max(1, Math.round(val)));
+        }
     }
-    const numMatch = line.match(NUMERIC_RATING_RE);
-    if (numMatch) {
-        return Math.min(5, Math.max(1, Number(numMatch[1])));
+
+    // 3. Simboli stella ripetuti (★ / ⭐ / ☆ / material icon)
+    if (filled >= 1 && filled <= 5) {
+        if (filled === 1 && empty === 0) {
+            const bareAfterIcon = withoutPeriods.replace(/[★⭐🌟☆\ue838\ue839\s·•|/\\-]/g, "");
+            if (/^[1-5](?:[.,][0-9])?$/.test(bareAfterIcon)) {
+                return Math.min(5, Math.max(1, Math.round(Number(bareAfterIcon.replace(",", ".")))));
+            }
+        }
+        const remainder = withoutPeriods.replace(/[★⭐🌟☆\ue838\ue839\s·•|/\\-]/g, "");
+        if (filled >= 2 || empty >= 1 || remainder === "") {
+            return filled;
+        }
     }
-    if (/^[1-5](?:[.,]0)?$/.test(line.trim())) {
-        return Number(line.trim()[0]);
+
+    // 4. Numero isolato dopo la rimozione della data/periodo
+    const bareMatch = withoutPeriods.match(/^\s*([1-5])(?:[.,]([0-9]))?\s*$/);
+    if (bareMatch) {
+        const val = Number(`${bareMatch[1]}.${bareMatch[2] || "0"}`);
+        if (Number.isFinite(val) && val >= 1 && val <= 5) {
+            return Math.min(5, Math.max(1, Math.round(val)));
+        }
     }
+
     return null;
 }
 
 function stripRatingAndPeriodTokens(line) {
-    let cleaned = line
+    let cleaned = String(line || "")
+        .replace(/\uFE0F/g, "")
         .replace(STAR_GLYPH_RE, "")
         .replace(EMPTY_STAR_GLYPH_RE, "")
-        .replace(NUMERIC_RATING_RE, "")
-        .replace(PERIOD_RE, "")
-        .replace(EXPLICIT_DATE_RE, "");
+        .replace(NUMERIC_RATING_GLOBAL_RE, " ")
+        .replace(LABELED_RATING_GLOBAL_RE, " ")
+        .replace(new RegExp(PERIOD_RE.source, "gi"), " ")
+        .replace(new RegExp(EXPLICIT_DATE_RE.source, "gi"), " ");
+    cleaned = cleaned.replace(SCORE_PREFIX_RE, "");
+    cleaned = cleaned.replace(/^\s*[1-5](?:[.,][0-9])?\s*$/, "");
     cleaned = cleaned.replace(/^[\s·•|,\-–/]+|[\s·•|,\-–/]+$/g, "").replace(/\s{2,}/g, " ").trim();
     return cleaned;
 }
@@ -138,7 +191,7 @@ function looksLikeHeaderStart(lines, idx) {
     const next2 = lines[idx + 2] || "";
     if (AUTHOR_META_RE.test(next1)) return true;
     if (extractRatingFromLine(next1) !== null || PERIOD_RE.test(next1) || EXPLICIT_DATE_RE.test(next1)) return true;
-    if (next1.length <= 3 && (AUTHOR_META_RE.test(next2) || PERIOD_RE.test(next2))) return true;
+    if (next1.length <= 3 && (AUTHOR_META_RE.test(next2) || PERIOD_RE.test(next2) || extractRatingFromLine(next2) !== null)) return true;
     return false;
 }
 
@@ -207,7 +260,6 @@ function parseSingleReviewLines(rawLines, defaultAvatarUrl = null) {
 
         // Meta autore (es. "Local Guide · 40 recensioni · 17 foto")
         if (!authorMeta && AUTHOR_META_RE.test(line) && line.length <= 90) {
-            // Se c'è anche un nome sulla stessa riga prima di "Local Guide" o separatore
             const lgIdx = line.search(/\bLocal\s+Guide\b/i);
             if (!authorName && lgIdx > 2) {
                 authorName = line.slice(0, lgIdx).replace(/[·•|\-–]+$/, "").trim();
@@ -263,7 +315,8 @@ function parseSingleReviewLines(rawLines, defaultAvatarUrl = null) {
         author_name: authorName,
         author_meta: authorMeta,
         avatar_url: avatarUrl,
-        rating: rating ?? 5,
+        rating,
+        rating_detected: rating !== null,
         comment,
         positiva,
         location,
@@ -288,7 +341,7 @@ export function parseBulkReviewsText(rawText, defaultAvatarUrl = null) {
             .filter(Boolean);
     }
 
-    // 2. Raggruppa per righe vuote, tenendo uniti i blocchi Positiva/Servizi alla recensione corrente
+    // 2. Raggruppa per righe vuote o nuove intestazioni Google Maps
     const rawLines = normalized.split("\n");
     const groups = [];
     let current = [];
@@ -296,7 +349,6 @@ export function parseBulkReviewsText(rawText, defaultAvatarUrl = null) {
     for (let i = 0; i < rawLines.length; i++) {
         const line = rawLines[i].trim();
         if (!line) {
-            // Riga vuota: verifica se la prossima riga non vuota inizia una nuova recensione
             let nextIdx = i + 1;
             while (nextIdx < rawLines.length && !rawLines[nextIdx].trim()) nextIdx++;
             if (nextIdx >= rawLines.length) break;
@@ -308,10 +360,9 @@ export function parseBulkReviewsText(rawText, defaultAvatarUrl = null) {
                 !LOCATION_LINE_RE.test(nextNonEmpty) &&
                 !NOISE_LINE_RE.test(nextNonEmpty) &&
                 (looksLikeHeaderStart(
-                    rawLines.slice(nextIdx).map((x) => x.trim()).filter(Boolean),
+                    rawLines.slice(nextIdx).map((x) => x.trim()).filter((x) => x.length > 0 && !NOISE_LINE_RE.test(x)),
                     0
                 ) ||
-                    // Se il blocco corrente ha già almeno 2 righe (autore + testo) e il blocco dopo ha >= 2 righe
                     (current.filter((x) => !NOISE_LINE_RE.test(x)).length >= 2 &&
                         nextNonEmpty.length <= 60 &&
                         rawLines.slice(nextIdx + 1).some((x) => x.trim().length > 0)))
@@ -322,8 +373,7 @@ export function parseBulkReviewsText(rawText, defaultAvatarUrl = null) {
             continue;
         }
 
-        // Anche senza riga vuota: se incontriamo una nuova intestazione Autore + Meta/Stelle e abbiamo già un commento
-        if (current.length >= 3) {
+        if (current.filter((x) => !NOISE_LINE_RE.test(x)).length >= 3) {
             const remainingClean = rawLines
                 .slice(i)
                 .map((x) => x.trim())

@@ -26,7 +26,7 @@ const STEPS = [
         n: "04",
         title: "Sicurezza e Garanzia",
         desc: "Tutte le aziende del network superano un audit con verifica di Partita IVA, visura camerale e recensioni reali inviate solo da utenti con lavori completati.",
-        badge: "Certificato PRO",
+        badge: "Aziende Verificate",
         id: "come-funziona-step-4",
     },
 ];

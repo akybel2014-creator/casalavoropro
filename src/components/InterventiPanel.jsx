@@ -99,8 +99,8 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
         return (
             <ProUpsell
                 testid="interventi-upsell"
-                title="Gestione cantieri riservata al piano PRO"
-                desc="Con l'abbonamento PRO registri interventi e cantieri illimitati, segui lo stato dei lavori e ricevi un promemoria email il giorno prima di ogni intervento pianificato."
+                title="Gestione cantieri momentaneamente sospesa"
+                desc="Verifica lo stato del tuo profilo aziendale per tornare a registrare interventi e cantieri."
                 bullets={[
                     "Interventi e cantieri illimitati",
                     "Stati pianificato / in corso / completato",

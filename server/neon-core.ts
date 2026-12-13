@@ -1759,7 +1759,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     azienda_id TEXT NOT NULL,
     client_id TEXT,
     client_name TEXT NOT NULL,
-    voto INTEGER NOT NULL DEFAULT 5,
+    voto INTEGER NOT NULL CHECK (voto >= 1 AND voto <= 5),
     commento TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
@@ -1768,7 +1768,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS azienda_id TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS client_id TEXT,
     ADD COLUMN IF NOT EXISTS client_name TEXT NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS voto INTEGER NOT NULL DEFAULT 5,
+    ADD COLUMN IF NOT EXISTS voto INTEGER,
     ADD COLUMN IF NOT EXISTS commento TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_recensioni_azienda ON recensioni (azienda_id, created_at DESC)`,
@@ -1856,7 +1856,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS author_meta TEXT,
     ADD COLUMN IF NOT EXISTS avatar_url TEXT,
-    ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 5,
+    ADD COLUMN IF NOT EXISTS rating INTEGER,
     ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS positiva TEXT,
     ADD COLUMN IF NOT EXISTS location TEXT,
@@ -2796,10 +2796,90 @@ export function mapProdottoMarketplaceRow(r: any) {
   };
 }
 
+const SERVER_PERIOD_STRIP_RE =
+  /\b(oggi|ieri|today|yesterday|(?:un|una|a|an)\s+(?:giorn[oa]|settiman[ae]|mes[ei]|ann[oi]|or[ae]|day|week|month|year|hour)\s+(?:fa|ago)|\d+\s+(?:second[oi]|minut[oi]|or[ae]|giorn[oi]|settiman[ae]|mes[ei]|ann[oi]|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+(?:fa|ago))\b/gi;
+const SERVER_EXPLICIT_DATE_STRIP_RE =
+  /\b(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{1,2}\s+(?:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)[a-z]*\s+\d{2,4})\b/gi;
+const SERVER_NUMERIC_RATING_RE =
+  /(?:^|[^\d.,])([1-5])(?:[.,]([0-9]))?\s*(?:\/\s*5|su\s*5|di\s*5|out\s+of\s+5|of\s+5|stell[ae](?:\s+su\s*5)?|stars?(?:\s+out\s+of\s*5)?|★)(?=$|\s|[.,;:!?)])/i;
+const SERVER_LABELED_RATING_RE =
+  /\b(?:valutazione|voto|stelle|rating|punteggio|score)\s*[:=\-–]?\s*([1-5])(?:[.,]([0-9]))?(?:\s*(?:\/\s*5|su\s*5|di\s*5))?\b/i;
+
+export function extractStarRatingFromText(rawText: string): number | null {
+  const line = String(rawText || "").replace(/\uFE0F/g, "").trim();
+  if (!line) return null;
+
+  const numMatch = line.match(SERVER_NUMERIC_RATING_RE) || line.match(SERVER_LABELED_RATING_RE);
+  if (numMatch) {
+    const val = Number(`${numMatch[1]}.${numMatch[2] || "0"}`);
+    if (Number.isFinite(val) && val >= 1 && val <= 5) {
+      return Math.min(5, Math.max(1, Math.round(val)));
+    }
+  }
+
+  const withoutPeriods = line
+    .replace(SERVER_PERIOD_STRIP_RE, " ")
+    .replace(SERVER_EXPLICIT_DATE_STRIP_RE, " ")
+    .trim();
+
+  const scorePrefixMatch = withoutPeriods.match(/^\s*(?:[★⭐🌟\ue838]\s*)?([1-5])(?:[.,]([0-9]))?\s*(?:[·•|,\-–]|$)/);
+  if (scorePrefixMatch && (!/[★⭐🌟☆\ue838\ue839]/.test(withoutPeriods) || (withoutPeriods.match(/[★⭐🌟\ue838]/g) || []).length === 1)) {
+    const val = Number(`${scorePrefixMatch[1]}.${scorePrefixMatch[2] || "0"}`);
+    if (Number.isFinite(val) && val >= 1 && val <= 5) {
+      return Math.min(5, Math.max(1, Math.round(val)));
+    }
+  }
+
+  const filled = (line.match(/[★⭐🌟\ue838]/g) || []).length;
+  const empty = (line.match(/[☆\ue839]/g) || []).length;
+  if (filled >= 1 && filled <= 5) {
+    if (filled === 1 && empty === 0) {
+      const bareAfterIcon = withoutPeriods.replace(/[★⭐🌟☆\ue838\ue839\s·•|/\\-]/g, "");
+      if (/^[1-5](?:[.,]0)?$/.test(bareAfterIcon)) {
+        return Number(bareAfterIcon[0]);
+      }
+    }
+    const remainder = withoutPeriods.replace(/[★⭐🌟☆\ue838\ue839\s·•|/\\-]/g, "");
+    if (filled >= 2 || empty >= 1 || remainder === "") {
+      return filled;
+    }
+  }
+
+  const bareNum = withoutPeriods.match(/^\s*([1-5])(?:[.,]([0-9]))?\s*$/);
+  if (bareNum) {
+    const val = Number(`${bareNum[1]}.${bareNum[2] || "0"}`);
+    if (Number.isFinite(val) && val >= 1 && val <= 5) {
+      return Math.min(5, Math.max(1, Math.round(val)));
+    }
+  }
+  return null;
+}
+
+export function parseReviewRatingValue(rawVal: unknown): number | null {
+  if (rawVal === undefined || rawVal === null) return null;
+  if (typeof rawVal === "number") {
+    if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 5) return null;
+    return Math.round(rawVal);
+  }
+  const s = String(rawVal).trim();
+  if (!s) return null;
+  const pureMatch = s.match(/^([1-5])(?:[.,]([0-9]))?$/);
+  if (pureMatch) {
+    const num = Number(`${pureMatch[1]}.${pureMatch[2] || "0"}`);
+    if (Number.isFinite(num) && num >= 1 && num <= 5) {
+      return Math.min(5, Math.max(1, Math.round(num)));
+    }
+  }
+  return extractStarRatingFromText(s);
+}
+
 export function mapCompanyReviewRow(r: any) {
   if (!r) return null;
   const parsedRating = Number(r.rating);
-  const rating = Number.isFinite(parsedRating) ? Math.min(5, Math.max(1, Math.round(parsedRating))) : 5;
+  const rating =
+    Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
+      ? Math.round(parsedRating)
+      : null;
   return {
     id: String(r.id),
     azienda_id: r.azienda_id ? String(r.azienda_id).trim() : null,
@@ -3898,14 +3978,20 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const id = String(raw.id || "").trim() || newUuidOrHex();
     const aziendaId = String(raw.azienda_id || "").trim();
     if (!aziendaId) throw new Error("Ogni recensione deve indicare 'azienda_id'.");
+    const parsedVoto = parseReviewRatingValue(
+      raw.voto ?? raw.rating ?? raw.stelle ?? raw.punteggio ?? raw.stars
+    );
+    if (parsedVoto === null) {
+      throw new Error("Ogni recensione deve avere un voto valido da 1 a 5 stelle (campo 'voto' o 'rating').");
+    }
     return {
       id,
       richiesta_id: normalizeNullableId(raw.richiesta_id),
       azienda_id: aziendaId,
       client_id: normalizeNullableId(raw.client_id),
-      client_name: String(raw.client_name || raw.autore || "Cliente").trim(),
-      voto: Math.min(5, Math.max(1, Math.round(normalizeNumber(raw.voto, 5) ?? 5))),
-      commento: String(raw.commento || "").trim(),
+      client_name: String(raw.client_name || raw.author_name || raw.autore || "Cliente").trim(),
+      voto: parsedVoto,
+      commento: String(raw.commento || raw.comment || "").trim(),
       created_at: raw.created_at ? String(raw.created_at).trim() : now,
     };
   }

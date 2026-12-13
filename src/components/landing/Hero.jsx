@@ -129,7 +129,7 @@ export default function Hero() {
                 const avatarRows = Array.isArray(heroData.avatars) ? heroData.avatars.map(normalizeAzienda) : [];
                 setHeroStats({
                     verifiedCount: Number(heroData.total_count ?? heroData.verified_count ?? avatarRows.length),
-                    avgRating: Number(heroData.avg_rating || 4.8),
+                    avgRating: heroData.avg_rating !== null && heroData.avg_rating !== undefined ? Number(heroData.avg_rating) : null,
                     totalRecensioni: Number(heroData.total_recensioni || 0),
                 });
                 if (avatarRows.length > 0) {
@@ -199,9 +199,15 @@ export default function Hero() {
 
     const verifiedAziende = aziende.filter((a) => a.verified !== false);
     const verifiedCount = heroStats ? heroStats.verifiedCount : aziende.length;
-    const rated = aziende.filter((a) => (a.rating || 0) > 0);
-    const avgRating = heroStats ? heroStats.avgRating : (rated.length ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length : 4.8);
     const totalRecensioni = heroStats ? heroStats.totalRecensioni : aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
+    const rated = aziende.filter((a) => (a.rating || 0) > 0);
+    const avgRating = heroStats
+        ? heroStats.totalRecensioni > 0 && heroStats.avgRating && heroStats.avgRating > 0
+            ? heroStats.avgRating
+            : 4.8
+        : rated.length
+            ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length
+            : 4.8;
     const avatars = (aziende.length > 0 ? aziende : verifiedAziende).slice(0, 5);
 
     const handleFileChange = async (e) => {
@@ -653,9 +659,9 @@ export default function Hero() {
                             <div>
                                 <div className="flex items-center gap-0.5" data-testid="hero-social-rating">
                                     {[1, 2, 3, 4, 5].map((n) => (
-                                        <Star key={n} className={`h-4 w-4 ${n <= Math.round(avgRating || 5) ? "text-brand fill-current" : "text-slate-600"}`} />
+                                        <Star key={n} className={`h-4 w-4 ${n <= Math.round(avgRating) ? "text-brand fill-current" : "text-slate-600"}`} />
                                     ))}
-                                    <span className="ml-1.5 text-sm font-bold text-white">{(avgRating || 5.0).toFixed(1)}</span>
+                                    <span className="ml-1.5 text-sm font-bold text-white">{Number(avgRating).toFixed(1)}</span>
                                 </div>
                                 <p className="text-xs text-slate-400">
                                     {verifiedCount === 1 ? "1 artigiano verificato" : `${verifiedCount} artigiani verificati`}{totalRecensioni > 0 ? ` · ${totalRecensioni} ${totalRecensioni === 1 ? "recensione" : "recensioni"}` : " · 0 recensioni"}

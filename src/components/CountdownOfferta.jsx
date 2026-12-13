@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 
-// Fine Offerta Lancio Fondatori: 31 Dicembre 2026, 23:59:59 (ora italiana)
+// Contatore informativo temporizzato
 const DEADLINE = new Date("2026-12-31T23:59:59+01:00").getTime();
 
 function diff() {
@@ -54,7 +54,7 @@ export function CountdownOfferta({ tone = "onDark", className = "", compact = fa
     return (
         <div className={className} data-testid="countdown-offerta">
             <p className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-wide ${title}`}>
-                <Clock className="h-3.5 w-3.5" /> L'offerta Fondatori scade tra
+                <Clock className="h-3.5 w-3.5" /> Tempo rimanente
             </p>
             <div className="mt-2 flex items-stretch gap-2">
                 {units.map((u) => (

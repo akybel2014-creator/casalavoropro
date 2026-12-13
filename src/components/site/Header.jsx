@@ -14,7 +14,7 @@ export const NAV_ITEMS = [
     { label: "Noleggio Attrezzi", to: "/noleggio", id: "header-nav-noleggio" },
     { label: "Marketplace", to: "/marketplace", id: "header-nav-marketplace" },
     { label: "Per le aziende", to: "/#per-le-aziende", id: "header-nav-per-aziende" },
-    { label: "Prezzi", to: "/prezzi", id: "header-nav-prezzi" },
+    { label: "100% Gratuito", to: "/gratuito", id: "header-nav-gratuito" },
     { label: "Contatti", to: "/#contatti", id: "header-nav-contatti" },
 ];
 

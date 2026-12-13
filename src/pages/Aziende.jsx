@@ -249,7 +249,6 @@ export default function Aziende() {
                         {items && items.map((a) => {
                             const descClean = parseAziendaDescrizione(a.descrizione).descrizione || a.descrizione;
                             const isVerified = Boolean(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified);
-                            const isProPlan = Boolean(a.is_premium || a.plan === "pro" || a.piano === "pro");
                             return (
                                 <div
                                     key={a.id}
@@ -262,9 +261,6 @@ export default function Aziende() {
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <h3 className="font-display font-bold text-white truncate">{a.nome}</h3>
                                                 <VerifiedBadge verified={isVerified} />
-                                                {isProPlan && (
-                                                    <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand uppercase tracking-wide">PRO</span>
-                                                )}
                                                 {a.emergenze && (
                                                     <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white" data-testid="company-card-emergenze-badge">
                                                         <Siren className="h-3 w-3" /> Emergenze

@@ -34,7 +34,6 @@ import { api, formatApiError } from "@/lib/api";
 import { compressImageWithMeta } from "@/lib/img";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
-import { Stars } from "@/components/StarRating";
 import {
     DEFAULT_ANNUNCI_META,
     SERVICE_CATEGORIES,
@@ -244,6 +243,19 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [pastedReviewsText, setPastedReviewsText] = useState("");
     const [pastedAvatarUrl, setPastedAvatarUrl] = useState("");
     const [pastedReviewsActive, setPastedReviewsActive] = useState(true);
+    const [pastedPreviewReviews, setPastedPreviewReviews] = useState([]);
+    const [manualReviewOpen, setManualReviewOpen] = useState(false);
+    const [manualReviewForm, setManualReviewForm] = useState({
+        author_name: "",
+        rating: null,
+        comment: "",
+        period_label: "",
+        location: "",
+        service_category: "",
+        is_active: true,
+    });
+    const [editingReviewId, setEditingReviewId] = useState(null);
+    const [editingReviewDraft, setEditingReviewDraft] = useState(null);
     const [avatarBusy, setAvatarBusy] = useState(false);
     const [addingReviewBusy, setAddingReviewBusy] = useState(false);
     const [reviewBusyId, setReviewBusyId] = useState(null);
@@ -341,14 +353,28 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         [selectedModalCategories]
     );
 
-    const parsedPreviewReviews = useMemo(
-        () =>
-            parseBulkReviewsText(pastedReviewsText, pastedAvatarUrl.trim() || null).map((item) => ({
-                ...item,
-                is_active: Boolean(pastedReviewsActive),
-            })),
-        [pastedReviewsText, pastedAvatarUrl, pastedReviewsActive]
-    );
+    useEffect(() => {
+        const parsed = parseBulkReviewsText(pastedReviewsText, pastedAvatarUrl.trim() || null);
+        setPastedPreviewReviews((prev) =>
+            parsed.map((item, idx) => {
+                const existing = prev[idx];
+                const sameItem =
+                    existing &&
+                    existing.author_name === item.author_name &&
+                    existing.comment === item.comment;
+                const manualRating =
+                    sameItem && existing.rating_manual && existing.rating >= 1 && existing.rating <= 5
+                        ? existing.rating
+                        : item.rating;
+                return {
+                    ...item,
+                    rating: manualRating,
+                    rating_manual: Boolean(sameItem && existing.rating_manual),
+                    is_active: Boolean(pastedReviewsActive),
+                };
+            })
+        );
+    }, [pastedReviewsText, pastedAvatarUrl, pastedReviewsActive]);
 
     const loadAziende = useCallback(
         async (searchVal = search, scopeVal = scope, statusVal = statusFilter) => {
@@ -424,6 +450,19 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setPastedAvatarUrl("");
         setReviewAvatarMeta(null);
         setPastedReviewsActive(true);
+        setPastedPreviewReviews([]);
+        setManualReviewOpen(false);
+        setManualReviewForm({
+            author_name: "",
+            rating: null,
+            comment: "",
+            period_label: "",
+            location: "",
+            service_category: "",
+            is_active: true,
+        });
+        setEditingReviewId(null);
+        setEditingReviewDraft(null);
     };
 
     const closeFormModal = () => {
@@ -864,19 +903,123 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     };
 
+    const handleUpdatePreviewReviewRating = (index, nextRating) => {
+        setPastedPreviewReviews((prev) =>
+            prev.map((item, idx) =>
+                idx === index ? { ...item, rating: nextRating, rating_manual: true } : item
+            )
+        );
+    };
+
+    const handleRemovePreviewReview = (index) => {
+        setPastedPreviewReviews((prev) => prev.filter((_, idx) => idx !== index));
+    };
+
+    const handleAddManualReview = async () => {
+        if (!formModal) return;
+        const authorName = String(manualReviewForm.author_name || "").trim();
+        const comment = String(manualReviewForm.comment || "").trim();
+        const ratingNum = Number(manualReviewForm.rating);
+        if (authorName.length < 2) {
+            toast.error("Inserisci il nome dell'autore (minimo 2 caratteri).");
+            return;
+        }
+        if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+            toast.error("Seleziona la valutazione da 1 a 5 stelle prima di salvare.");
+            return;
+        }
+        if (comment.length < 3) {
+            toast.error("Inserisci il testo della recensione (minimo 3 caratteri).");
+            return;
+        }
+        const payloadItem = {
+            author_name: authorName,
+            rating: ratingNum,
+            comment,
+            period_label: String(manualReviewForm.period_label || "").trim() || null,
+            location: String(manualReviewForm.location || "").trim() || null,
+            service_category: String(manualReviewForm.service_category || "").trim() || null,
+            avatar_url: pastedAvatarUrl.trim() || null,
+            is_active: Boolean(manualReviewForm.is_active),
+        };
+
+        if (formModal.mode === "create") {
+            const stamped = {
+                id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                ...payloadItem,
+                created_at: new Date().toISOString(),
+            };
+            setCompanyReviews((prev) => [stamped, ...prev]);
+            setManualReviewForm({
+                author_name: "",
+                rating: null,
+                comment: "",
+                period_label: "",
+                location: "",
+                service_category: "",
+                is_active: true,
+            });
+            setManualReviewOpen(false);
+            toast.success(`Recensione (${ratingNum}/5) aggiunta alla bozza.`);
+            return;
+        }
+
+        setAddingReviewBusy(true);
+        try {
+            const { data } = await api.post(
+                "/admin/company-reviews",
+                {
+                    ...payloadItem,
+                    azienda_id: formModal.id,
+                    azienda_nome: formModal.nome.trim() || undefined,
+                },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setCompanyReviews((prev) => [data.item, ...prev]);
+            }
+            setManualReviewForm({
+                author_name: "",
+                rating: null,
+                comment: "",
+                period_label: "",
+                location: "",
+                service_category: "",
+                is_active: true,
+            });
+            setManualReviewOpen(false);
+            toast.success(`Recensione (${ratingNum}/5) salvata su Neon.`);
+            await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setAddingReviewBusy(false);
+        }
+    };
+
     const handleQuickImportPastedReviews = async () => {
         if (!formModal) return;
-        if (!pastedReviewsText.trim()) {
+        if (!pastedReviewsText.trim() && pastedPreviewReviews.length === 0) {
             toast.error("Incolla almeno una recensione nel box prima di procedere.");
             return;
         }
-        if (parsedPreviewReviews.length === 0) {
+        if (pastedPreviewReviews.length === 0) {
             toast.error("Non riesco a riconoscere autore e testo: controlla il testo incollato.");
+            return;
+        }
+        const missingRatingIdx = pastedPreviewReviews.findIndex(
+            (r) => !Number.isInteger(Number(r.rating)) || Number(r.rating) < 1 || Number(r.rating) > 5
+        );
+        if (missingRatingIdx !== -1) {
+            toast.error(
+                `Seleziona le stelle (1–5) per "${pastedPreviewReviews[missingRatingIdx].author_name}" prima di salvare.`
+            );
             return;
         }
 
         if (formModal.mode === "create") {
-            const stamped = parsedPreviewReviews.map((rev, idx) => ({
+            const stamped = pastedPreviewReviews.map(({ rating_manual: _rm, rating_detected: _rd, ...rev }, idx) => ({
                 id: `draft-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
                 ...rev,
             }));
@@ -891,7 +1034,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setAddingReviewBusy(true);
         try {
             const createdItems = [];
-            for (const rev of parsedPreviewReviews) {
+            for (const { rating_manual: _rm, rating_detected: _rd, ...rev } of pastedPreviewReviews) {
                 const { data } = await api.post(
                     "/admin/company-reviews",
                     {
@@ -916,6 +1059,108 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             await onUnauthorized?.(err);
         } finally {
             setAddingReviewBusy(false);
+        }
+    };
+
+    const handleUpdateCompanyReviewRating = async (rev, nextRating) => {
+        if (!formModal || !rev) return;
+        const cleanRating = Math.min(5, Math.max(1, Math.round(Number(nextRating))));
+        if (!Number.isInteger(cleanRating) || cleanRating < 1 || cleanRating > 5) return;
+        if (formModal.mode === "create") {
+            setCompanyReviews((prev) =>
+                prev.map((item) => (item.id === rev.id ? { ...item, rating: cleanRating } : item))
+            );
+            if (editingReviewId === rev.id && editingReviewDraft) {
+                setEditingReviewDraft((d) => (d ? { ...d, rating: cleanRating } : d));
+            }
+            return;
+        }
+        setReviewBusyId(rev.id);
+        try {
+            const { data } = await api.patch(
+                `/admin/company-reviews/${encodeURIComponent(rev.id)}`,
+                { rating: cleanRating },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setCompanyReviews((prev) => prev.map((item) => (item.id === rev.id ? data.item : item)));
+            }
+            if (editingReviewId === rev.id && editingReviewDraft) {
+                setEditingReviewDraft((d) => (d ? { ...d, rating: cleanRating } : d));
+            }
+            toast.success(`Valutazione aggiornata a ${cleanRating}/5 stelle.`);
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setReviewBusyId(null);
+        }
+    };
+
+    const handleStartEditCompanyReview = (rev) => {
+        setEditingReviewId(rev.id);
+        setEditingReviewDraft({
+            author_name: rev.author_name || "",
+            rating: rev.rating ?? null,
+            comment: rev.comment || "",
+            period_label: rev.period_label || "",
+            service_category: rev.service_category || "",
+        });
+    };
+
+    const handleSaveEditCompanyReview = async (rev) => {
+        if (!formModal || !editingReviewDraft) return;
+        const author_name = String(editingReviewDraft.author_name || "").trim();
+        const comment = String(editingReviewDraft.comment || "").trim();
+        const rating = Number(editingReviewDraft.rating);
+        if (author_name.length < 2) {
+            toast.error("Il nome dell'autore è obbligatorio.");
+            return;
+        }
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+            toast.error("Seleziona una valutazione valida da 1 a 5 stelle.");
+            return;
+        }
+        if (comment.length < 3) {
+            toast.error("Il testo della recensione è obbligatorio.");
+            return;
+        }
+        const updatePayload = {
+            author_name,
+            rating,
+            comment,
+            period_label: String(editingReviewDraft.period_label || "").trim() || null,
+            service_category: String(editingReviewDraft.service_category || "").trim() || null,
+        };
+        if (formModal.mode === "create") {
+            setCompanyReviews((prev) =>
+                prev.map((item) => (item.id === rev.id ? { ...item, ...updatePayload } : item))
+            );
+            setEditingReviewId(null);
+            setEditingReviewDraft(null);
+            toast.success("Recensione aggiornata nella bozza.");
+            return;
+        }
+        setReviewBusyId(rev.id);
+        try {
+            const { data } = await api.put(
+                `/admin/company-reviews/${encodeURIComponent(rev.id)}`,
+                updatePayload,
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setCompanyReviews((prev) => prev.map((item) => (item.id === rev.id ? data.item : item)));
+            }
+            setEditingReviewId(null);
+            setEditingReviewDraft(null);
+            toast.success(`Recensione aggiornata su Neon (${rating}/5 stelle).`);
+            await loadAziende(search, scope, statusFilter);
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setReviewBusyId(null);
         }
     };
 
@@ -982,9 +1227,18 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
 
         const hasPendingPaste = pastedReviewsText.trim().length > 0;
-        if (hasPendingPaste && parsedPreviewReviews.length === 0) {
+        if (hasPendingPaste && pastedPreviewReviews.length === 0) {
             toast.error(
                 "Testo recensioni incollato non valido: verifica che includa nome autore e testo recensione oppure svuota il box."
+            );
+            return;
+        }
+        const missingRatingItem = pastedPreviewReviews.find(
+            (r) => !Number.isInteger(Number(r.rating)) || Number(r.rating) < 1 || Number(r.rating) > 5
+        );
+        if (missingRatingItem) {
+            toast.error(
+                `Seleziona le stelle (1–5) per "${missingRatingItem.author_name}" nell'anteprima recensioni prima di salvare.`
             );
             return;
         }
@@ -1096,7 +1350,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 payload.send_welcome_email = wantsAccount && wantsWelcome;
                 const reviewsToCreate = [
                     ...companyReviews.map(({ id: _draftId, ...rest }) => rest),
-                    ...parsedPreviewReviews,
+                    ...pastedPreviewReviews.map(({ rating_manual: _rm, rating_detected: _rd, ...rest }) => rest),
                 ];
                 if (reviewsToCreate.length > 0) {
                     payload.reviews = reviewsToCreate;
@@ -1111,7 +1365,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                     headers: adminHeaders(),
                 });
                 responseData = data;
-                for (const rev of parsedPreviewReviews) {
+                for (const { rating_manual: _rm, rating_detected: _rd, ...rev } of pastedPreviewReviews) {
                     await api.post(
                         "/admin/company-reviews",
                         {
@@ -1122,7 +1376,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                         { headers: adminHeaders() }
                     );
                 }
-                reviewsCountSaved = parsedPreviewReviews.length;
+                reviewsCountSaved = pastedPreviewReviews.length;
             }
 
             if (responseData?.credentials) {
@@ -2853,7 +3107,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 )}
                             </div>
 
-                            {/* Gestione Recensioni Azienda su Neon (Copia e incolla rapido) */}
+                            {/* Gestione Recensioni Azienda su Neon (Singola + Copia e incolla rapido) */}
                             <div
                                 className="rounded-2xl border border-white/10 bg-navy/50 p-4 space-y-3"
                                 data-testid="admin-azienda-reviews-section"
@@ -2865,9 +3119,22 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             Recensioni dell&apos;azienda ({companyReviews.length})
                                         </h3>
                                     </div>
-                                    <span className="text-[11px] text-slate-400">
-                                        Salvate su Neon e visibili nella scheda azienda e sul sito
-                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-[11px] text-slate-400 hidden sm:inline">
+                                            Salvate su Neon e visibili sul sito
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setManualReviewOpen((v) => !v)}
+                                            data-testid="admin-azienda-manual-review-toggle"
+                                            className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 h-7 px-2.5 text-[11px] font-semibold gap-1"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                            {manualReviewOpen ? "Chiudi form singola" : "Aggiungi singola (1–5★)"}
+                                        </Button>
+                                    </div>
                                 </div>
 
                                 <input
@@ -2878,107 +3145,359 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     className="hidden"
                                 />
 
-                                {/* Lista recensioni collegate */}
+                                {/* Form inserimento recensione singola con scelta esplicita 1-5 stelle */}
+                                {manualReviewOpen && (
+                                    <div
+                                        className="rounded-xl border border-brand/30 bg-navy-800/80 p-3 space-y-2.5"
+                                        data-testid="admin-azienda-manual-review-form"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-xs font-bold text-white">
+                                                Nuova recensione singola
+                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-[11px] text-slate-300">Valutazione *:</span>
+                                                <div className="inline-flex items-center gap-1" data-testid="admin-manual-review-stars">
+                                                    {[1, 2, 3, 4, 5].map((starVal) => {
+                                                        const active = Number(manualReviewForm.rating || 0) >= starVal;
+                                                        return (
+                                                            <button
+                                                                key={starVal}
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setManualReviewForm((p) => ({ ...p, rating: starVal }))
+                                                                }
+                                                                data-testid={`admin-manual-review-star-${starVal}`}
+                                                                aria-label={`Seleziona ${starVal} stelle`}
+                                                                className={`text-lg leading-none transition-transform hover:scale-110 ${
+                                                                    active ? "text-amber-400" : "text-slate-600 hover:text-amber-400/70"
+                                                                }`}
+                                                            >
+                                                                ★
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                                <span
+                                                    className={`text-[11px] font-semibold ${
+                                                        manualReviewForm.rating ? "text-amber-300" : "text-amber-400"
+                                                    }`}
+                                                >
+                                                    {manualReviewForm.rating ? `${manualReviewForm.rating}/5` : "Scegli 1–5"}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <Input
+                                                value={manualReviewForm.author_name}
+                                                onChange={(e) =>
+                                                    setManualReviewForm((p) => ({ ...p, author_name: e.target.value }))
+                                                }
+                                                placeholder="Nome autore / cliente *"
+                                                data-testid="admin-manual-review-author"
+                                                className="bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                            />
+                                            <Input
+                                                value={manualReviewForm.period_label}
+                                                onChange={(e) =>
+                                                    setManualReviewForm((p) => ({ ...p, period_label: e.target.value }))
+                                                }
+                                                placeholder="Periodo (es. 2 settimane fa)"
+                                                data-testid="admin-manual-review-period"
+                                                className="bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                            />
+                                            <Input
+                                                value={manualReviewForm.location}
+                                                onChange={(e) =>
+                                                    setManualReviewForm((p) => ({ ...p, location: e.target.value }))
+                                                }
+                                                placeholder="Località (es. Milano)"
+                                                className="bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                            />
+                                            <Input
+                                                value={manualReviewForm.service_category}
+                                                onChange={(e) =>
+                                                    setManualReviewForm((p) => ({
+                                                        ...p,
+                                                        service_category: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder="Servizio / categoria (opzionale)"
+                                                className="bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                            />
+                                        </div>
+                                        <Textarea
+                                            rows={2}
+                                            value={manualReviewForm.comment}
+                                            onChange={(e) =>
+                                                setManualReviewForm((p) => ({ ...p, comment: e.target.value }))
+                                            }
+                                            placeholder="Testo della recensione *"
+                                            data-testid="admin-manual-review-comment"
+                                            className="bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(manualReviewForm.is_active)}
+                                                    onChange={(e) =>
+                                                        setManualReviewForm((p) => ({
+                                                            ...p,
+                                                            is_active: e.target.checked,
+                                                        }))
+                                                    }
+                                                    className="h-3.5 w-3.5 accent-[#FF5A1F]"
+                                                />
+                                                Visibile sul sito
+                                            </label>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={addingReviewBusy}
+                                                onClick={handleAddManualReview}
+                                                data-testid="admin-manual-review-submit"
+                                                className="rounded-xl bg-brand hover:bg-brand-dark text-white h-8 text-xs font-semibold px-3"
+                                            >
+                                                {addingReviewBusy
+                                                    ? "Salvataggio…"
+                                                    : formModal.mode === "create"
+                                                      ? "Aggiungi alla bozza"
+                                                      : "Salva recensione su Neon"}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Lista recensioni collegate con modifica stelle (1-5) e modifica testo */}
                                 {reviewsLoading ? (
                                     <p className="text-xs text-slate-400">Caricamento recensioni…</p>
                                 ) : companyReviews.length > 0 ? (
-                                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1" data-testid="admin-azienda-reviews-list">
+                                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1" data-testid="admin-azienda-reviews-list">
                                         {companyReviews.map((rev) => {
                                             const busy = reviewBusyId === rev.id;
+                                            const isEditingThis = editingReviewId === rev.id && editingReviewDraft;
                                             return (
                                                 <div
                                                     key={rev.id}
                                                     data-testid={`admin-azienda-review-item-${rev.id}`}
-                                                    className="rounded-xl border border-white/10 bg-navy-800/70 p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
+                                                    className="rounded-xl border border-white/10 bg-navy-800/70 p-3 flex flex-col gap-2"
                                                 >
-                                                    <div className="flex items-start gap-2.5 min-w-0">
-                                                        {rev.avatar_url ? (
-                                                            <img
-                                                                src={rev.avatar_url}
-                                                                alt={rev.author_name}
-                                                                className="h-8 w-8 shrink-0 rounded-full object-cover border border-brand/30"
-                                                            />
-                                                        ) : (
-                                                            <div className="h-8 w-8 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-[10px] text-brand">
-                                                                {reviewInitials(rev.author_name)}
-                                                            </div>
-                                                        )}
-                                                        <div className="min-w-0 space-y-1">
-                                                            <div className="flex flex-wrap items-center gap-2">
-                                                                <Stars value={rev.rating} className="h-3.5 w-3.5" />
-                                                                <span className="text-xs font-bold text-white">{rev.author_name}</span>
-                                                                {rev.period_label && (
-                                                                    <span className="text-[11px] text-slate-400">{rev.period_label}</span>
-                                                                )}
-                                                                <span
-                                                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                                                        rev.is_active
-                                                                            ? "bg-emerald-500/15 text-emerald-400"
-                                                                            : "bg-amber-500/15 text-amber-300"
-                                                                    }`}
-                                                                >
-                                                                    {rev.is_active ? "Attiva" : "Nascosta"}
-                                                                </span>
-                                                                {rev.service_category && (
-                                                                    <span className="text-[11px] text-brand">{rev.service_category}</span>
-                                                                )}
-                                                            </div>
-                                                            {rev.author_meta && (
-                                                                <p className="text-[11px] text-slate-400 truncate">{rev.author_meta}</p>
+                                                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                                                        <div className="flex items-start gap-2.5 min-w-0">
+                                                            {rev.avatar_url ? (
+                                                                <img
+                                                                    src={rev.avatar_url}
+                                                                    alt={rev.author_name}
+                                                                    className="h-8 w-8 shrink-0 rounded-full object-cover border border-brand/30"
+                                                                />
+                                                            ) : (
+                                                                <div className="h-8 w-8 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-[10px] text-brand">
+                                                                    {reviewInitials(rev.author_name)}
+                                                                </div>
                                                             )}
-                                                            <p className="text-xs text-slate-300 line-clamp-2">{rev.comment}</p>
-                                                            {rev.positiva && (
-                                                                <p className="text-[11px] text-emerald-300/90">
-                                                                    Positiva: {rev.positiva}
-                                                                </p>
-                                                            )}
+                                                            <div className="min-w-0 space-y-1">
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    {/* Selezione rapida 1-5 stelle salvata subito su Neon */}
+                                                                    <div
+                                                                        className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-navy/70 px-1.5 py-0.5"
+                                                                        data-testid={`admin-review-rating-picker-${rev.id}`}
+                                                                        title="Clicca una stella per aggiornare la valutazione (1–5)"
+                                                                    >
+                                                                        {[1, 2, 3, 4, 5].map((starVal) => (
+                                                                            <button
+                                                                                key={starVal}
+                                                                                type="button"
+                                                                                disabled={busy}
+                                                                                onClick={() => handleUpdateCompanyReviewRating(rev, starVal)}
+                                                                                data-testid={`admin-review-${rev.id}-star-${starVal}`}
+                                                                                aria-label={`Imposta ${starVal} stelle per ${rev.author_name}`}
+                                                                                className={`text-sm leading-none transition-transform hover:scale-110 ${
+                                                                                    Number(rev.rating || 0) >= starVal
+                                                                                        ? "text-amber-400"
+                                                                                        : "text-slate-600 hover:text-amber-400/70"
+                                                                                }`}
+                                                                            >
+                                                                                ★
+                                                                            </button>
+                                                                        ))}
+                                                                        <span className="ml-1 text-[10px] font-bold text-amber-300">
+                                                                            {rev.rating ?? "?"}/5
+                                                                        </span>
+                                                                    </div>
+                                                                    <span className="text-xs font-bold text-white">{rev.author_name}</span>
+                                                                    {rev.period_label && (
+                                                                        <span className="text-[11px] text-slate-400">{rev.period_label}</span>
+                                                                    )}
+                                                                    <span
+                                                                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                                            rev.is_active
+                                                                                ? "bg-emerald-500/15 text-emerald-400"
+                                                                                : "bg-amber-500/15 text-amber-300"
+                                                                        }`}
+                                                                    >
+                                                                        {rev.is_active ? "Attiva" : "Nascosta"}
+                                                                    </span>
+                                                                    {rev.service_category && (
+                                                                        <span className="text-[11px] text-brand">{rev.service_category}</span>
+                                                                    )}
+                                                                </div>
+                                                                {rev.author_meta && (
+                                                                    <p className="text-[11px] text-slate-400 truncate">{rev.author_meta}</p>
+                                                                )}
+                                                                <p className="text-xs text-slate-300 line-clamp-2">{rev.comment}</p>
+                                                                {rev.positiva && (
+                                                                    <p className="text-[11px] text-emerald-300/90">
+                                                                        Positiva: {rev.positiva}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                disabled={busy}
+                                                                onClick={() =>
+                                                                    isEditingThis
+                                                                        ? (setEditingReviewId(null), setEditingReviewDraft(null))
+                                                                        : handleStartEditCompanyReview(rev)
+                                                                }
+                                                                data-testid={`admin-review-edit-${rev.id}`}
+                                                                title="Modifica stelle e dettagli recensione"
+                                                                className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10"
+                                                            >
+                                                                <Pencil className="h-3.5 w-3.5 text-brand" />
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                disabled={busy}
+                                                                onClick={() => {
+                                                                    setItemAvatarTargetId(rev.id);
+                                                                    itemAvatarInputRef.current?.click();
+                                                                }}
+                                                                title="Carica/cambia foto profilo"
+                                                                className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10"
+                                                            >
+                                                                <ImagePlus className="h-3.5 w-3.5 text-brand" />
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                disabled={busy}
+                                                                onClick={() => handleToggleCompanyReview(rev)}
+                                                                className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10 gap-1"
+                                                            >
+                                                                {rev.is_active ? (
+                                                                    <>
+                                                                        <EyeOff className="h-3 w-3" /> Nascondi
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <Eye className="h-3 w-3 text-emerald-400" /> Mostra
+                                                                    </>
+                                                                )}
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                disabled={busy}
+                                                                onClick={() => handleDeleteCompanyReview(rev)}
+                                                                className="h-7 px-2 rounded-lg text-[11px] text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                                                aria-label="Elimina recensione"
+                                                            >
+                                                                <Trash2 className="h-3.5 w-3.5" />
+                                                            </Button>
                                                         </div>
                                                     </div>
-                                                    <div className="flex items-center gap-1 shrink-0">
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            disabled={busy}
-                                                            onClick={() => {
-                                                                setItemAvatarTargetId(rev.id);
-                                                                itemAvatarInputRef.current?.click();
-                                                            }}
-                                                            title="Carica/cambia foto profilo"
-                                                            className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10"
+
+                                                    {isEditingThis && (
+                                                        <div
+                                                            className="mt-1 pt-2.5 border-t border-white/10 space-y-2"
+                                                            data-testid={`admin-review-edit-form-${rev.id}`}
                                                         >
-                                                            <ImagePlus className="h-3.5 w-3.5 text-brand" />
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            disabled={busy}
-                                                            onClick={() => handleToggleCompanyReview(rev)}
-                                                            className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10 gap-1"
-                                                        >
-                                                            {rev.is_active ? (
-                                                                <>
-                                                                    <EyeOff className="h-3 w-3" /> Nascondi
-                                                                </>
-                                                            ) : (
-                                                                <>
-                                                                    <Eye className="h-3 w-3 text-emerald-400" /> Mostra
-                                                                </>
-                                                            )}
-                                                        </Button>
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            disabled={busy}
-                                                            onClick={() => handleDeleteCompanyReview(rev)}
-                                                            className="h-7 px-2 rounded-lg text-[11px] text-red-400 hover:text-red-300 hover:bg-red-500/10"
-                                                            aria-label="Elimina recensione"
-                                                        >
-                                                            <Trash2 className="h-3.5 w-3.5" />
-                                                        </Button>
-                                                    </div>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <Input
+                                                                    value={editingReviewDraft.author_name}
+                                                                    onChange={(e) =>
+                                                                        setEditingReviewDraft((d) => ({
+                                                                            ...d,
+                                                                            author_name: e.target.value,
+                                                                        }))
+                                                                    }
+                                                                    placeholder="Nome autore"
+                                                                    className="flex-1 min-w-[160px] bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                                                />
+                                                                <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-navy/80 px-2 h-8">
+                                                                    {[1, 2, 3, 4, 5].map((starVal) => (
+                                                                        <button
+                                                                            key={starVal}
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                setEditingReviewDraft((d) => ({
+                                                                                    ...d,
+                                                                                    rating: starVal,
+                                                                                }))
+                                                                            }
+                                                                            data-testid={`admin-review-edit-${rev.id}-star-${starVal}`}
+                                                                            className={`text-base leading-none ${
+                                                                                Number(editingReviewDraft.rating || 0) >= starVal
+                                                                                    ? "text-amber-400"
+                                                                                    : "text-slate-600"
+                                                                            }`}
+                                                                        >
+                                                                            ★
+                                                                        </button>
+                                                                    ))}
+                                                                    <span className="ml-1 text-[11px] font-bold text-amber-300">
+                                                                        {editingReviewDraft.rating ?? "?"}/5
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                            <Textarea
+                                                                rows={2}
+                                                                value={editingReviewDraft.comment}
+                                                                onChange={(e) =>
+                                                                    setEditingReviewDraft((d) => ({
+                                                                        ...d,
+                                                                        comment: e.target.value,
+                                                                    }))
+                                                                }
+                                                                placeholder="Testo recensione"
+                                                                className="bg-navy/80 border-white/10 text-white text-xs"
+                                                            />
+                                                            <div className="flex justify-end gap-2">
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="ghost"
+                                                                    onClick={() => {
+                                                                        setEditingReviewId(null);
+                                                                        setEditingReviewDraft(null);
+                                                                    }}
+                                                                    className="h-7 px-2.5 text-xs text-slate-400"
+                                                                >
+                                                                    Annulla
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    disabled={busy}
+                                                                    onClick={() => handleSaveEditCompanyReview(rev)}
+                                                                    data-testid={`admin-review-edit-save-${rev.id}`}
+                                                                    className="h-7 px-3 rounded-lg bg-brand hover:bg-brand-dark text-white text-xs font-semibold"
+                                                                >
+                                                                    Salva recensione
+                                                                </Button>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             );
                                         })}
@@ -2990,13 +3509,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     <div className="flex items-center justify-between gap-2">
                                         <Label className="text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5">
                                             <ClipboardPaste className="h-3.5 w-3.5 text-brand" />
-                                            Copia e incolla recensioni (una o più in blocco)
+                                            Copia e incolla recensioni da Google Maps (una o più in blocco)
                                         </Label>
-                                        {parsedPreviewReviews.length > 0 && (
+                                        {pastedPreviewReviews.length > 0 && (
                                             <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
                                                 <CheckCircle2 className="h-3 w-3" />
-                                                {parsedPreviewReviews.length}{" "}
-                                                {parsedPreviewReviews.length === 1 ? "recensione estratta" : "recensioni estratte"}
+                                                {pastedPreviewReviews.length}{" "}
+                                                {pastedPreviewReviews.length === 1 ? "recensione estratta" : "recensioni estratte"}
                                             </span>
                                         )}
                                     </div>
@@ -3006,7 +3525,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         value={pastedReviewsText}
                                         onChange={(e) => setPastedReviewsText(e.target.value)}
                                         onPaste={handleClipboardImagePaste}
-                                        placeholder={`Incolla qui direttamente una o più recensioni copiate (es. da Google):\n\nMario Rossi\nLocal Guide · 40 recensioni · 17 foto\n★★★★★ 6 anni fa\nPersonale qualificato e preciso.\nPositiva: Puntualità, Qualità\nServizi: Ponteggi\n\n---\n\nAnna Bianchi\n★★★★★ 2 mesi fa\nOttimo servizio!`}
+                                        placeholder={`Incolla qui direttamente una o più recensioni copiate (es. da Google Maps):\n\nMario Rossi\nLocal Guide · 40 recensioni\n★★★★☆ 6 mesi fa\nPersonale qualificato e preciso.\n\n---\n\nAnna Bianchi\n3 stelle su 5 · 2 mesi fa\nBuon lavoro ma leggero ritardo.`}
                                         data-testid="admin-azienda-reviews-paste"
                                         className="bg-navy/80 border-white/10 text-white text-xs leading-relaxed"
                                     />
@@ -3080,50 +3599,101 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         )}
                                     </div>
 
-                                    {/* Anteprima estrazione automatica */}
-                                    {parsedPreviewReviews.length > 0 && (
+                                    {/* Anteprima estrazione automatica con stelle modificabili 1-5 e avviso se non rilevate */}
+                                    {pastedPreviewReviews.length > 0 && (
                                         <div
-                                            className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-2.5 space-y-2 max-h-40 overflow-y-auto"
+                                            className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-2.5 space-y-2 max-h-64 overflow-y-auto"
                                             data-testid="admin-azienda-reviews-preview"
                                         >
-                                            {parsedPreviewReviews.map((item, idx) => (
-                                                <div
-                                                    key={`${item.author_name}-${idx}`}
-                                                    className="flex items-start gap-2.5 text-xs border-b border-white/5 last:border-b-0 pb-2 last:pb-0"
-                                                >
-                                                    {item.avatar_url ? (
-                                                        <img
-                                                            src={item.avatar_url}
-                                                            alt={item.author_name}
-                                                            className="h-7 w-7 shrink-0 rounded-full object-cover border border-brand/30"
-                                                        />
-                                                    ) : (
-                                                        <div className="h-7 w-7 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-[10px] text-brand">
-                                                            {reviewInitials(item.author_name)}
-                                                        </div>
-                                                    )}
-                                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <span className="font-bold text-white">{item.author_name}</span>
-                                                            <Stars value={item.rating} className="h-3 w-3" />
-                                                            {item.period_label && (
-                                                                <span className="text-[11px] text-slate-400">{item.period_label}</span>
+                                            {pastedPreviewReviews.map((item, idx) => {
+                                                const hasValidRating =
+                                                    Number.isInteger(Number(item.rating)) &&
+                                                    Number(item.rating) >= 1 &&
+                                                    Number(item.rating) <= 5;
+                                                return (
+                                                    <div
+                                                        key={`${item.author_name}-${idx}`}
+                                                        data-testid={`admin-azienda-preview-review-${idx}`}
+                                                        className={`flex items-start gap-2.5 text-xs border-b border-white/5 last:border-b-0 pb-2 last:pb-0 ${
+                                                            !hasValidRating ? "rounded-lg bg-amber-500/10 p-2 border border-amber-500/30" : ""
+                                                        }`}
+                                                    >
+                                                        {item.avatar_url ? (
+                                                            <img
+                                                                src={item.avatar_url}
+                                                                alt={item.author_name}
+                                                                className="h-7 w-7 shrink-0 rounded-full object-cover border border-brand/30"
+                                                            />
+                                                        ) : (
+                                                            <div className="h-7 w-7 shrink-0 rounded-full bg-brand/15 border border-brand/30 flex items-center justify-center font-display font-bold text-[10px] text-brand">
+                                                                {reviewInitials(item.author_name)}
+                                                            </div>
+                                                        )}
+                                                        <div className="min-w-0 flex-1 space-y-1">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <span className="font-bold text-white">{item.author_name}</span>
+                                                                    <div
+                                                                        className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-navy/80 px-1.5 py-0.5"
+                                                                        data-testid={`admin-preview-rating-picker-${idx}`}
+                                                                    >
+                                                                        {[1, 2, 3, 4, 5].map((starVal) => (
+                                                                            <button
+                                                                                key={starVal}
+                                                                                type="button"
+                                                                                onClick={() => handleUpdatePreviewReviewRating(idx, starVal)}
+                                                                                data-testid={`admin-preview-${idx}-star-${starVal}`}
+                                                                                aria-label={`Imposta ${starVal} stelle`}
+                                                                                className={`text-sm leading-none transition-transform hover:scale-110 ${
+                                                                                    Number(item.rating || 0) >= starVal
+                                                                                        ? "text-amber-400"
+                                                                                        : "text-slate-600 hover:text-amber-400/70"
+                                                                                }`}
+                                                                            >
+                                                                                ★
+                                                                            </button>
+                                                                        ))}
+                                                                        <span className="ml-1 text-[10px] font-bold text-amber-300">
+                                                                            {hasValidRating ? `${item.rating}/5` : "—/5"}
+                                                                        </span>
+                                                                    </div>
+                                                                    {item.period_label && (
+                                                                        <span className="text-[11px] text-slate-400">{item.period_label}</span>
+                                                                    )}
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleRemovePreviewReview(idx)}
+                                                                    title="Rimuovi dall'anteprima"
+                                                                    className="text-slate-400 hover:text-red-400 p-0.5"
+                                                                >
+                                                                    <X className="h-3.5 w-3.5" />
+                                                                </button>
+                                                            </div>
+                                                            {!hasValidRating && (
+                                                                <p
+                                                                    className="text-[11px] text-amber-300 font-semibold flex items-center gap-1"
+                                                                    data-testid={`admin-preview-missing-rating-warning-${idx}`}
+                                                                >
+                                                                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                                    Stelle non rilevate nel testo: seleziona da 1 a 5 stelle prima di salvare.
+                                                                </p>
+                                                            )}
+                                                            {item.author_meta && (
+                                                                <p className="text-[11px] text-slate-400 truncate">{item.author_meta}</p>
+                                                            )}
+                                                            <p className="text-slate-300 line-clamp-2">{item.comment}</p>
+                                                            {(item.positiva || item.service_category) && (
+                                                                <p className="text-[11px] text-emerald-300/90">
+                                                                    {item.positiva ? `Positiva: ${item.positiva}` : ""}
+                                                                    {item.positiva && item.service_category ? " · " : ""}
+                                                                    {item.service_category ? `Servizi: ${item.service_category}` : ""}
+                                                                </p>
                                                             )}
                                                         </div>
-                                                        {item.author_meta && (
-                                                            <p className="text-[11px] text-slate-400 truncate">{item.author_meta}</p>
-                                                        )}
-                                                        <p className="text-slate-300 line-clamp-2">{item.comment}</p>
-                                                        {(item.positiva || item.service_category) && (
-                                                            <p className="text-[11px] text-emerald-300/90">
-                                                                {item.positiva ? `Positiva: ${item.positiva}` : ""}
-                                                                {item.positiva && item.service_category ? " · " : ""}
-                                                                {item.service_category ? `Servizi: ${item.service_category}` : ""}
-                                                            </p>
-                                                        )}
                                                     </div>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     )}
 
@@ -3143,7 +3713,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             type="button"
                                             size="sm"
                                             variant="outline"
-                                            disabled={addingReviewBusy || parsedPreviewReviews.length === 0}
+                                            disabled={addingReviewBusy || pastedPreviewReviews.length === 0}
                                             onClick={handleQuickImportPastedReviews}
                                             data-testid="admin-azienda-review-add-button"
                                             className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 h-8 text-xs font-semibold gap-1.5"
@@ -3152,8 +3722,8 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             {addingReviewBusy
                                                 ? "Salvataggio su Neon…"
                                                 : formModal.mode === "create"
-                                                  ? `Estrai e aggiungi${parsedPreviewReviews.length ? ` (${parsedPreviewReviews.length})` : ""}`
-                                                  : `Salva subito su Neon${parsedPreviewReviews.length ? ` (${parsedPreviewReviews.length})` : ""}`}
+                                                  ? `Estrai e aggiungi${pastedPreviewReviews.length ? ` (${pastedPreviewReviews.length})` : ""}`
+                                                  : `Salva subito su Neon${pastedPreviewReviews.length ? ` (${pastedPreviewReviews.length})` : ""}`}
                                         </Button>
                                     </div>
                                 </div>

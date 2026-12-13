@@ -265,8 +265,8 @@ export default function Registrati() {
                         </Button>
                         {ruolo === "azienda" && (
                             <p className="text-xs text-slate-400 text-center" data-testid="register-plan-note">
-                                L'iscrizione è completamente gratuita: profilo in directory, preventivi, cantieri, annunci e offerte di lavoro inclusi.
-                                Nessun abbonamento e nessuna carta di credito. Il Profilo PRO verrà introdotto in futuro.
+                                L&apos;iscrizione è completamente gratuita: profilo in directory, preventivi, cantieri, annunci e offerte di lavoro inclusi.
+                                Nessun abbonamento e nessuna carta di credito.
                             </p>
                         )}
                     </form>

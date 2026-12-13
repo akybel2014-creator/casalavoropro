@@ -1349,12 +1349,12 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
         return (
             <div className="rounded-3xl border-2 border-brand/40 bg-gradient-to-b from-brand/10 to-navy-700/70 p-8 text-center" data-testid="annunci-locked">
                 <Lock className="h-10 w-10 text-brand mx-auto" />
-                <h3 className="mt-4 font-display font-bold text-white text-xl">Annunci riservati alle aziende PRO</h3>
+                <h3 className="mt-4 font-display font-bold text-white text-xl">Gestione annunci momentaneamente sospesa</h3>
                 <p className="mt-2 text-sm text-slate-300 max-w-xl mx-auto">
-                    Con l'abbonamento PRO pubblichi annunci illimitati per noleggiare macchinari e vendere prodotti nuovi o usati sul Marketplace.
+                    Verifica lo stato del tuo profilo aziendale per pubblicare annunci di noleggio, usato e nuovo sul Marketplace.
                 </p>
                 <Button onClick={onGoToAbbonamento} data-testid="annunci-upgrade-button" className="mt-6 rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
-                    Passa a PRO
+                    Vai al profilo azienda
                 </Button>
             </div>
         );

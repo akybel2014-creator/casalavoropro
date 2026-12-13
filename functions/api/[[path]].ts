@@ -45,6 +45,7 @@ import {
   buildSchemaMetaFromInfoRows,
   executeWithTimeout,
   expandCategorySynonymsServer,
+  extractStarRatingFromText,
   filterAndSortAziendeCore,
   geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
@@ -81,6 +82,7 @@ import {
   normalizeTextArray,
   nowIsoCore,
   parseImportPayload,
+  parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
@@ -281,14 +283,15 @@ function buildResolvedAnnuncioCategoryFieldsEdge(
 
 function parseIncomingReviewInputEdge(raw: any, index?: number) {
   const prefix = index !== undefined ? `Recensione #${index + 1}: ` : "";
-  const authorName = String(raw?.author_name || "").trim();
-  const comment = String(raw?.comment || "").trim();
-  const ratingNum = Number(raw?.rating);
-  const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
+  const authorName = String(raw?.author_name ?? raw?.client_name ?? raw?.autore ?? "").trim();
+  const comment = String(raw?.comment ?? raw?.commento ?? raw?.testo ?? "").trim();
+  const rating = parseReviewRatingValue(
+    raw?.rating ?? raw?.voto ?? raw?.stelle ?? raw?.punteggio ?? raw?.stars
+  );
   if (authorName.length < 2) {
     return { error: `${prefix}Inserisci il nome dell'autore o cliente (minimo 2 caratteri).` };
   }
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+  if (rating === null || !Number.isInteger(rating) || rating < 1 || rating > 5) {
     return { error: `${prefix}La valutazione deve essere compresa tra 1 e 5 stelle.` };
   }
   if (comment.length < 3) {
@@ -2917,9 +2920,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (nextComment.length < 3) {
           return jsonRes({ detail: "Il testo della recensione è obbligatorio." }, 400);
         }
-        const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : Number(cur.rating);
-        const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
-        if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+        const rawRatingInput = b.rating ?? b.voto ?? b.stelle ?? b.punteggio ?? b.stars;
+        const nextRating =
+          rawRatingInput !== undefined
+            ? parseReviewRatingValue(rawRatingInput)
+            : parseReviewRatingValue(cur.rating);
+        if (nextRating === null || !Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
           return jsonRes({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." }, 400);
         }
         const nextAziendaId = b.azienda_id !== undefined ? normalizeNullableId(b.azienda_id) : normalizeNullableId(cur.azienda_id);
@@ -3161,6 +3167,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               else skipped++;
             }
 
+            if (table === "recensioni") {
+              const affectedAziendaIds = Array.from(
+                new Set(normalized.map((r: any) => String(r?.azienda_id || "").trim()).filter(Boolean))
+              );
+              for (const azId of affectedAziendaIds) {
+                await recomputeAziendaRatingEdge(azId).catch(() => {});
+              }
+            }
+
             return jsonRes({
               ok: true,
               table,
@@ -3186,7 +3201,52 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const email = String(body.email || "").trim().toLowerCase();
         const categoria = String(body.categoria || "").trim();
         const citta = String(body.citta || "").trim();
-        const recensioni = normalizeJsonb(body.recensioni, [], "array");
+        const recensioniRaw = normalizeJsonb(body.recensioni, [], "array");
+        const catsForReviews = categoria
+          ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+          : ["Altri Servizi"];
+        const parsedArtReviews: Array<{
+          author_name: string;
+          author_meta: string | null;
+          avatar_url: string | null;
+          rating: number;
+          comment: string;
+          positiva: string | null;
+          location: string | null;
+          service_category: string | null;
+          period_label: string | null;
+          is_active: boolean;
+          created_at: string;
+        }> = [];
+        for (let i = 0; i < recensioniRaw.length; i++) {
+          const rawRev = recensioniRaw[i];
+          const normalizedRev = parseIncomingReviewInputEdge(
+            typeof rawRev === "string"
+              ? {
+                  author_name: "Cliente verificato",
+                  rating: extractStarRatingFromText(rawRev),
+                  comment: rawRev,
+                }
+              : {
+                  author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
+                  author_meta: rawRev?.author_meta,
+                  avatar_url: rawRev?.avatar_url,
+                  rating: rawRev?.rating ?? rawRev?.voto ?? rawRev?.stelle ?? rawRev?.punteggio ?? rawRev?.stars,
+                  comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
+                  positiva: rawRev?.positiva,
+                  location: rawRev?.location || citta || null,
+                  service_category: rawRev?.service_category || catsForReviews[0] || null,
+                  period_label: rawRev?.period_label,
+                  is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
+                  created_at: rawRev?.created_at,
+                },
+            i
+          );
+          if ("error" in normalizedRev && normalizedRev.error) {
+            return jsonRes({ detail: normalizedRev.error }, 400);
+          }
+          if (normalizedRev.data) parsedArtReviews.push(normalizedRev.data);
+        }
 
         let rawProdotti: any[] = [];
         if (Array.isArray(body.prodotti)) {
@@ -3253,7 +3313,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                reset_token = EXCLUDED.reset_token,
                reset_token_scadenza = EXCLUDED.reset_token_scadenza
              RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
-            [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
+            [nomeDitta, email, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
           );
           const artigianoId = Number(artigianoRes.rows[0].id);
 
@@ -3393,28 +3453,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             prodottiImportati += batch.length;
           }
 
-          const parsedArtReviews = (Array.isArray(recensioni) ? recensioni : [])
-            .map((rawRev) =>
-              parseIncomingReviewInputEdge(
-                typeof rawRev === "string"
-                  ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
-                  : {
-                      author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
-                      author_meta: rawRev?.author_meta,
-                      avatar_url: rawRev?.avatar_url,
-                      rating: rawRev?.rating ?? rawRev?.voto ?? 5,
-                      comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
-                      positiva: rawRev?.positiva,
-                      location: rawRev?.location || citta || null,
-                      service_category: rawRev?.service_category || catsArr[0] || null,
-                      period_label: rawRev?.period_label,
-                      is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
-                      created_at: rawRev?.created_at,
-                    }
-              )
-            )
-            .filter((n): n is { data: any } => "data" in n && Boolean(n.data))
-            .map((n) => n.data);
           let syncedReviews = 0;
           if (parsedArtReviews.length > 0) {
             const insRevs = await insertCompanyReviewsBatchEdge(schemaMeta, aziendaId, nomeDitta, parsedArtReviews).catch(() => []);
@@ -3469,8 +3507,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         fetchActiveAziendeAndProfiliEdge(true),
         edgeQuery(
           `SELECT
-             COUNT(*)::int AS rev_count,
-             COALESCE(ROUND(AVG(NULLIF(r.voto, 0))::numeric, 1), 0)::float AS rev_avg
+             (COUNT(r.*) + COALESCE((SELECT COUNT(*)::int FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0))::int AS rev_count,
+             COALESCE(ROUND((
+               NULLIF((COALESCE(SUM(NULLIF(r.voto, 0)), 0) + COALESCE((SELECT SUM(cr.rating) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
+               / NULLIF((COUNT(NULLIF(r.voto, 0)) + COALESCE((SELECT COUNT(*) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
+             ), 1), 0)::float AS rev_avg
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
            WHERE COALESCE(a.suspended, FALSE) = FALSE`
@@ -3498,7 +3539,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         ? Math.round((rated.reduce((s, a) => s + Number(a.rating), 0) / rated.length) * 10) / 10
         : 0;
       const revAvg = Number(revAgg.rev_avg ?? 0);
-      const avgRating = azAvg > 0 ? azAvg : revAvg > 0 ? revAvg : 4.8;
+      const avgRating = revAvg > 0 ? revAvg : azAvg > 0 ? azAvg : 4.8;
 
       return jsonRes({
         avatars: sortedForAvatars.slice(0, 5),
@@ -4378,6 +4419,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         ]);
         const normalizedJob = jobRes.rows.map((r: any) => {
           const clientVerified = Boolean(r.client_verified);
+          const parsedVoto = parseReviewRatingValue(r.voto);
           return {
             id: String(r.id),
             richiesta_id: r.richiesta_id || null,
@@ -4390,8 +4432,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             author_badge: clientVerified ? "Cliente verificato" : "Cliente",
             author_meta: null,
             avatar_url: r.client_avatar_url ? String(r.client_avatar_url) : null,
-            voto: Number(r.voto) || 5,
-            rating: Number(r.voto) || 5,
+            voto: parsedVoto,
+            rating: parsedVoto,
             commento: String(r.commento || "").trim(),
             comment: String(r.commento || "").trim(),
             positiva: null,
@@ -6087,8 +6129,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const body = await readJsonBody(req);
-      const voto = Math.max(1, Math.min(5, Number(body.voto || 5)));
-      const commento = String(body.commento || "").trim();
+      const voto = parseReviewRatingValue(
+        body.voto ?? body.rating ?? body.stelle ?? body.punteggio ?? body.stars
+      );
+      if (voto === null) return jsonRes({ detail: "Seleziona una valutazione valida da 1 a 5 stelle" }, 400);
+      const commento = String(body.commento || body.comment || "").trim();
       if (commento.length < 5) return jsonRes({ detail: "Scrivi un commento di almeno 5 caratteri" }, 400);
       const rispostaId = decodeURIComponent(rispRecMatch[1]);
       const rispRes = await edgeQuery(`SELECT * FROM risposte WHERE id::text = $1 LIMIT 1`, [rispostaId]);

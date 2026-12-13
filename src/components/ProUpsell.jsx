@@ -1,7 +1,7 @@
 import { Lock, Check, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-// Blocco "upgrade a PRO" riutilizzabile per le funzioni gestionali avanzate.
+// Blocco riutilizzabile per lo stato delle funzioni gestionali del profilo aziendale.
 export function ProUpsell({ title, desc, bullets = [], onGoToAbbonamento, testid = "pro-upsell" }) {
     return (
         <div

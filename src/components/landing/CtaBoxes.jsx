@@ -24,7 +24,7 @@ const AZIENDA = {
         "Preventivi illimitati su tutte le categorie della tua zona",
         "Gestione cantieri con promemoria automatici",
         "Annunci noleggio, usato e offerte di lavoro",
-        "Badge PRO e massima visibilità nelle ricerche locali",
+        "Profilo aziendale visibile nelle ricerche locali",
     ],
     cta: "Registrati gratis",
     to: "/registrati?ruolo=azienda",

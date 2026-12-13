@@ -42,14 +42,14 @@ export function PaymentSuccess() {
                 {paid === null ? (
                     <>
                         <Loader2 className="h-12 w-12 text-brand mx-auto animate-spin" />
-                        <h1 className="mt-5 font-display font-black text-2xl text-white">Verifica del pagamento…</h1>
-                        <p className="mt-2 text-sm text-slate-400">{caparra ? "Stiamo registrando la caparra con Stripe. Non chiudere la pagina." : "Stiamo confermando l'abbonamento con Stripe. Non chiudere la pagina."}</p>
+                        <h1 className="mt-5 font-display font-black text-2xl text-white">Verifica dell&apos;operazione…</h1>
+                        <p className="mt-2 text-sm text-slate-400">Stiamo completando la verifica. Non chiudere la pagina.</p>
                     </>
                 ) : paid ? (
                     <>
-                        <CheckCircle2 className="h-12 w-12 text-emerald-400 mx-auto" />
-                        <h1 className="mt-5 font-display font-black text-2xl text-white">{caparra ? "Caparra pagata: noleggio bloccato!" : "Abbonamento PRO attivo!"}</h1>
-                        <p className="mt-2 text-sm text-slate-400">{caparra ? "Le date sono riservate per te. L'azienda è stata avvisata e ti contatterà per la consegna." : "Il tuo profilo e ora in evidenza nella directory. Grazie per aver scelto CasaLavoroPRO."}</p>
+                        <CheckCircle2 className="h-12 w-12 text-brand mx-auto" />
+                        <h1 className="mt-5 font-display font-black text-2xl text-white">{caparra ? "Prenotazione confermata!" : "Operazione completata!"}</h1>
+                        <p className="mt-2 text-sm text-slate-400">{caparra ? "Le date sono riservate per te. L'azienda è stata avvisata e ti contatterà per la consegna." : "Il tuo profilo è aggiornato e attivo sulla piattaforma CasaLavoroPRO."}</p>
                         <Button asChild className="mt-6 w-full rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold">
                             <Link to={dashHref} data-testid="payment-success-dashboard-link">{caparra ? "Vai alle mie prenotazioni" : "Vai al pannello azienda"}</Link>
                         </Button>

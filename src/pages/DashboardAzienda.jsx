@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, CreditCard, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart, Lock } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -374,12 +374,12 @@ export default function DashboardAzienda() {
     const foto = mine?.foto || [];
     const isPro = !mine?.suspended;
     const isVerified = Boolean(mine?.is_verified ?? mine?.verificato ?? mine?.verificata ?? mine?.verified);
-    const isProBadge = Boolean(mine?.is_premium || mine?.plan === "pro" || mine?.piano === "pro");
     const verStyle =
         VER_STYLES[mine?.verification_status] ||
         (isVerified ? VER_STYLES.verificata : VER_STYLES.pending);
     const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
+    if (section === "abbonamento") return <Navigate to="/dashboard" replace />;
 
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24" data-testid="dashboard-azienda">
@@ -390,7 +390,6 @@ export default function DashboardAzienda() {
                         <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">{mine?.nome}</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {isProBadge && <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand uppercase tracking-wide">Abbonamento PRO</span>}
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${verStyle[0]}`}>
                             {verStyle[1]}
                         </span>
@@ -401,7 +400,6 @@ export default function DashboardAzienda() {
                     <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="azienda-quick-actions">
                         <HubBox to="/dashboard/nuovo-intervento" testid="box-nuovo-intervento" Icon={Plus} title="Nuovo Intervento" desc="Registra un nuovo lavoro o cantiere" />
                         <HubBox to="/dashboard/cerca-operai" testid="box-cerca-operai" Icon={Megaphone} title="Cerca Operai" desc="Trova personale qualificato per la tua ditta" />
-                        <HubBox to="/dashboard/abbonamento" testid="box-abbonamento" Icon={CreditCard} title="Abbonamento PRO" desc="Gestisci il tuo piano e la fatturazione (in arrivo)" />
                         <HubBox to="/dashboard/profilo" testid="box-profilo" Icon={Building2} title="Profilo Aziendale" desc="Dati ditta, galleria foto, verifica ed emergenze" />
                         <HubBox to="/dashboard/annunci" testid="box-annunci" Icon={Truck} title="I Miei Annunci" desc="Gestisci le tue inserzioni di lavoro, usato e noleggio" />
                         <HubBox to="/dashboard/preferiti" testid="box-preferiti" Icon={Heart} title="Preferiti" desc="Gli annunci di noleggio e usato che hai salvato" />
@@ -681,7 +679,7 @@ export default function DashboardAzienda() {
                         {mine && (
                             <div className="rounded-3xl border border-white/10 bg-navy-700/70 p-6 sm:p-8" data-testid="verification-panel">
                                 <h3 className="font-display font-bold text-white text-xl flex items-center gap-2">
-                                    <ShieldCheck className="h-5 w-5 text-brand" /> Verifica Azienda PRO
+                                    <ShieldCheck className="h-5 w-5 text-brand" /> Verifica Azienda
                                 </h3>
                                 <p className="mt-2 text-sm text-slate-400">
                                     Inserisci Partita IVA: il nostro staff controlla i documenti societari e attiva il badge "Azienda Verificata".
@@ -759,31 +757,6 @@ export default function DashboardAzienda() {
                                 </div>
                             </div>
                         )}
-                    </div>)}
-
-                    {section === "abbonamento" && (<div className="mt-6" data-testid="subscription-panel">
-                        <div data-testid="subscription-locked" className="rounded-3xl border-2 border-brand/40 bg-gradient-to-b from-brand/10 to-navy-700/70 p-7 sm:p-10 text-center">
-                            <div className="mx-auto h-14 w-14 rounded-2xl bg-brand/15 flex items-center justify-center">
-                                <Lock className="h-7 w-7 text-brand" />
-                            </div>
-                            <div className="mt-5 flex items-center justify-center gap-2 flex-wrap">
-                                <h3 className="font-display font-bold text-white text-2xl">Gestione Abbonamento PRO</h3>
-                                <span className="rounded-full bg-brand px-3 py-1 text-xs font-bold text-white uppercase tracking-wide" data-testid="subscription-coming-soon-badge">In arrivo</span>
-                            </div>
-                            <p className="mt-3 text-sm text-slate-300 max-w-xl mx-auto">
-                                Al momento CasaLavoroPRO è <strong className="text-white">gratuito al 100%</strong>: hai accesso a tutte le funzioni PRO senza alcun costo.
-                                La gestione dell'abbonamento e delle fatture sarà disponibile prossimamente.
-                            </p>
-                            <ul className="mt-6 max-w-sm mx-auto space-y-2.5 text-sm text-slate-300 text-left">
-                                {["Badge PRO e posizionamento in evidenza", "Preventivi illimitati", "Annunci noleggio/usato e offerte di lavoro", "Priorità nelle ricerche dei privati"].map((f) => (
-                                    <li key={f} className="flex items-center gap-2"><Check className="h-4 w-4 text-brand" /> {f}</li>
-                                ))}
-                            </ul>
-                            <Button type="button" disabled data-testid="manage-subscription-locked-button"
-                                className="mt-7 rounded-xl bg-white/5 border border-white/10 text-slate-400 font-semibold cursor-not-allowed">
-                                <Lock className="h-4 w-4 mr-2" /> Gestisci abbonamento (presto)
-                            </Button>
-                        </div>
                     </div>)}
 
                     {section === "preferiti" && (<div className="mt-6" data-testid="azienda-preferiti">

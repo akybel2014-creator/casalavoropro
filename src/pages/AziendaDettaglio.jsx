@@ -89,7 +89,6 @@ export default function AziendaDettaglio() {
         : [];
 
     const isVerified = Boolean(a?.is_verified ?? a?.verificato ?? a?.verificata ?? a?.verified);
-    const isProPlan = Boolean(a?.is_premium || a?.plan === "pro" || a?.piano === "pro");
 
     return (
         <div className="bg-navy min-h-screen pt-32 sm:pt-36 pb-20">
@@ -111,7 +110,6 @@ export default function AziendaDettaglio() {
                                         <div className="flex flex-wrap items-center gap-2.5">
                                             <h1 className="font-display font-black text-2xl sm:text-3xl text-white tracking-tight">{a.nome}</h1>
                                             <VerifiedBadge verified={isVerified} />
-                                            {isProPlan && <span className="rounded-full bg-brand/15 px-2.5 py-0.5 text-xs font-bold text-brand uppercase tracking-wide">PRO</span>}
                                             {a.emergenze && (
                                                 <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-xs font-bold text-white" data-testid="company-detail-emergenze-badge">
                                                     <Siren className="h-3.5 w-3.5" /> Emergenze 24/7

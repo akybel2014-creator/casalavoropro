@@ -46,6 +46,7 @@ import {
   buildOrderedAnnunciMetaCore,
   ensureNeonSchema,
   expandCategorySynonymsServer,
+  extractStarRatingFromText,
   filterAndSortAziendeCore,
   geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
@@ -80,6 +81,7 @@ import {
   normalizeReviewCreatedAt,
   normalizeTextArray,
   parseImportPayload,
+  parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
@@ -518,14 +520,18 @@ apiRouter.get("/", (_req, res) => {
 });
 
 apiRouter.get("/stats/hero", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (isNeonConfigured()) {
     try {
       const [allItems, revRes] = await Promise.all([
         fetchActiveAziendeAndProfiliExpress(true),
         neonQuery(
           `SELECT
-             COUNT(*)::int AS rev_count,
-             COALESCE(ROUND(AVG(NULLIF(r.voto, 0))::numeric, 1), 0)::float AS rev_avg
+             (COUNT(r.*) + COALESCE((SELECT COUNT(*)::int FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0))::int AS rev_count,
+             COALESCE(ROUND((
+               NULLIF((COALESCE(SUM(NULLIF(r.voto, 0)), 0) + COALESCE((SELECT SUM(cr.rating) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
+               / NULLIF((COUNT(NULLIF(r.voto, 0)) + COALESCE((SELECT COUNT(*) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
+             ), 1), 0)::float AS rev_avg
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
            WHERE COALESCE(a.suspended, FALSE) = FALSE`
@@ -553,7 +559,7 @@ apiRouter.get("/stats/hero", async (_req, res) => {
         ? Math.round((rated.reduce((s, a) => s + Number(a.rating), 0) / rated.length) * 10) / 10
         : 0;
       const revAvg = Number(revAgg.rev_avg || 0);
-      const avgRating = azAvg > 0 ? azAvg : revAvg > 0 ? revAvg : 4.8;
+      const avgRating = revAvg > 0 ? revAvg : azAvg > 0 ? azAvg : 4.8;
       res.json({
         avatars: sortedForAvatars.slice(0, 5),
         verified_count: verifiedCount,
@@ -642,6 +648,7 @@ apiRouter.get("/categorie/meta", (_req, res) => {
 });
 
 apiRouter.get("/company-reviews", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
   const offset = Math.max(0, Number(req.query.offset || 0));
   const category = String(req.query.category || "").trim();
@@ -2104,6 +2111,7 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
 });
 
 apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const adminAccess = isAdminAuthorized(req);
   const aziendaId = req.params.azienda_id;
   if (isNeonConfigured()) {
@@ -2140,6 +2148,7 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
       ]);
       const normalizedJob = jobRes.rows.map((r: any) => {
         const clientVerified = Boolean(r.client_verified);
+        const parsedVoto = parseReviewRatingValue(r.voto);
         return {
           id: String(r.id),
           richiesta_id: r.richiesta_id || null,
@@ -2152,8 +2161,8 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
           author_badge: clientVerified ? "Cliente verificato" : "Cliente",
           author_meta: null,
           avatar_url: r.client_avatar_url ? String(r.client_avatar_url) : null,
-          voto: Number(r.voto) || 5,
-          rating: Number(r.voto) || 5,
+          voto: parsedVoto,
+          rating: parsedVoto,
           commento: String(r.commento || "").trim(),
           comment: String(r.commento || "").trim(),
           positiva: null,
@@ -2997,8 +3006,14 @@ async function recomputeAziendaRatingNeon(aziendaId: string | null | undefined) 
 }
 
 apiRouter.post("/risposte/:risposta_id/recensione", requireRoles("privato"), async (req: AuthedRequest, res) => {
-  const voto = Math.max(1, Math.min(5, Number(req.body?.voto || 5)));
-  const commento = String(req.body?.commento || "").trim();
+  const voto = parseReviewRatingValue(
+    req.body?.voto ?? req.body?.rating ?? req.body?.stelle ?? req.body?.punteggio ?? req.body?.stars
+  );
+  if (voto === null) {
+    res.status(400).json({ detail: "Seleziona una valutazione valida da 1 a 5 stelle" });
+    return;
+  }
+  const commento = String(req.body?.commento || req.body?.comment || "").trim();
   if (commento.length < 5) {
     res.status(400).json({ detail: "Scrivi un commento di almeno 5 caratteri" });
     return;
@@ -6818,14 +6833,15 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
 
 function parseIncomingReviewInput(raw: any, index?: number) {
   const prefix = index !== undefined ? `Recensione #${index + 1}: ` : "";
-  const authorName = String(raw?.author_name || "").trim();
-  const comment = String(raw?.comment || "").trim();
-  const ratingNum = Number(raw?.rating);
-  const rating = Number.isFinite(ratingNum) ? Math.round(ratingNum) : NaN;
+  const authorName = String(raw?.author_name ?? raw?.client_name ?? raw?.autore ?? "").trim();
+  const comment = String(raw?.comment ?? raw?.commento ?? raw?.testo ?? "").trim();
+  const rating = parseReviewRatingValue(
+    raw?.rating ?? raw?.voto ?? raw?.stelle ?? raw?.punteggio ?? raw?.stars
+  );
   if (authorName.length < 2) {
     return { error: `${prefix}Inserisci il nome dell'autore o cliente (minimo 2 caratteri).` };
   }
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+  if (rating === null || !Number.isInteger(rating) || rating < 1 || rating > 5) {
     return { error: `${prefix}La valutazione deve essere compresa tra 1 e 5 stelle.` };
   }
   if (comment.length < 3) {
@@ -9374,6 +9390,7 @@ apiRouter.delete("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req
 // ---------- ADMIN COMPANY REVIEWS (NEON / MEMORY) ----------
 
 apiRouter.get("/admin/company-reviews", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const q = String(req.query.q || "").trim();
   const aziendaId = String(req.query.azienda_id || "").trim();
   const statusRaw = String(req.query.status || "all").trim().toLowerCase();
@@ -9476,6 +9493,7 @@ apiRouter.get("/admin/company-reviews", requireAdminAccess, async (req, res) => 
 });
 
 apiRouter.post("/admin/company-reviews", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const b = req.body || {};
   const check = parseIncomingReviewInput(b);
   if ("error" in check && check.error) {
@@ -9536,8 +9554,10 @@ apiRouter.post("/admin/company-reviews", requireAdminAccess, async (req, res) =>
 });
 
 async function updateCompanyReviewHandler(req: express.Request, res: express.Response) {
+  res.setHeader("Cache-Control", "no-store");
   const reviewId = String(req.params.review_id || "").trim();
   const b = req.body || {};
+  const rawRatingInput = b.rating ?? b.voto ?? b.stelle ?? b.punteggio ?? b.stars;
 
   if (isNeonConfigured()) {
     try {
@@ -9557,9 +9577,11 @@ async function updateCompanyReviewHandler(req: express.Request, res: express.Res
         res.status(400).json({ detail: "Il testo della recensione è obbligatorio." });
         return;
       }
-      const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : Number(cur.rating);
-      const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
-      if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+      const nextRating =
+        rawRatingInput !== undefined
+          ? parseReviewRatingValue(rawRatingInput)
+          : parseReviewRatingValue(cur.rating);
+      if (nextRating === null || !Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
         res.status(400).json({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." });
         return;
       }
@@ -9654,8 +9676,10 @@ async function updateCompanyReviewHandler(req: express.Request, res: express.Res
   const cur = db.company_reviews[idx];
   const nextAuthor = b.author_name !== undefined ? String(b.author_name).trim() : cur.author_name;
   const nextComment = b.comment !== undefined ? String(b.comment).trim() : cur.comment;
-  const nextRatingRaw = b.rating !== undefined ? Number(b.rating) : cur.rating;
-  const nextRating = Number.isFinite(nextRatingRaw) ? Math.round(nextRatingRaw) : NaN;
+  const nextRating =
+    rawRatingInput !== undefined
+      ? parseReviewRatingValue(rawRatingInput)
+      : parseReviewRatingValue(cur.rating);
   if (nextAuthor.length < 2) {
     res.status(400).json({ detail: "Il nome dell'autore è obbligatorio." });
     return;
@@ -9664,7 +9688,7 @@ async function updateCompanyReviewHandler(req: express.Request, res: express.Res
     res.status(400).json({ detail: "Il testo della recensione è obbligatorio." });
     return;
   }
-  if (!Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
+  if (nextRating === null || !Number.isInteger(nextRating) || nextRating < 1 || nextRating > 5) {
     res.status(400).json({ detail: "La valutazione deve essere compresa tra 1 e 5 stelle." });
     return;
   }
@@ -9713,6 +9737,7 @@ apiRouter.patch("/admin/company-reviews/:review_id", requireAdminAccess, updateC
 apiRouter.put("/admin/company-reviews/:review_id", requireAdminAccess, updateCompanyReviewHandler);
 
 apiRouter.delete("/admin/company-reviews/:review_id", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const reviewId = String(req.params.review_id || "").trim();
   if (isNeonConfigured()) {
     try {
@@ -9812,6 +9837,14 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     try {
       const parsedRows = parseImportPayload(rawData, format);
       const result = await importRowsIntoNeon(table, parsedRows, mode);
+      if (table === "recensioni") {
+        const affectedAziendaIds = Array.from(
+          new Set(parsedRows.map((r: any) => String(r?.azienda_id || "").trim()).filter(Boolean))
+        );
+        for (const azId of affectedAziendaIds) {
+          await recomputeAziendaRatingNeon(azId).catch(() => {});
+        }
+      }
       res.json({
         ok: true,
         table,
@@ -9831,7 +9864,53 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
   const email = String(b.email || "").trim().toLowerCase();
   const categoria = String(b.categoria || "").trim();
   const citta = String(b.citta || "").trim();
-  const recensioni = normalizeJsonb(b.recensioni, [], "array");
+  const recensioniRaw = normalizeJsonb(b.recensioni, [], "array");
+  const catsForReviews = categoria
+    ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+    : ["Altri Servizi"];
+  const parsedArtReviews: Array<{
+    author_name: string;
+    author_meta: string | null;
+    avatar_url: string | null;
+    rating: number;
+    comment: string;
+    positiva: string | null;
+    location: string | null;
+    service_category: string | null;
+    period_label: string | null;
+    is_active: boolean;
+    created_at: string;
+  }> = [];
+  for (let i = 0; i < recensioniRaw.length; i++) {
+    const rawRev = recensioniRaw[i];
+    const normalized = parseIncomingReviewInput(
+      typeof rawRev === "string"
+        ? {
+            author_name: "Cliente verificato",
+            rating: extractStarRatingFromText(rawRev),
+            comment: rawRev,
+          }
+        : {
+            author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
+            author_meta: rawRev?.author_meta,
+            avatar_url: rawRev?.avatar_url,
+            rating: rawRev?.rating ?? rawRev?.voto ?? rawRev?.stelle ?? rawRev?.punteggio ?? rawRev?.stars,
+            comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
+            positiva: rawRev?.positiva,
+            location: rawRev?.location || citta || null,
+            service_category: rawRev?.service_category || catsForReviews[0] || null,
+            period_label: rawRev?.period_label,
+            is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
+            created_at: rawRev?.created_at,
+          },
+      i
+    );
+    if ("error" in normalized && normalized.error) {
+      res.status(400).json({ detail: normalized.error });
+      return;
+    }
+    if (normalized.data) parsedArtReviews.push(normalized.data);
+  }
 
   let rawProdotti: any[] = [];
   if (Array.isArray(b.prodotti)) {
@@ -9903,7 +9982,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
            reset_token = EXCLUDED.reset_token,
            reset_token_scadenza = EXCLUDED.reset_token_scadenza
          RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
-        [nomeDitta, email, categoria || null, citta || null, JSON.stringify(recensioni), resetToken, resetTokenScadenza]
+        [nomeDitta, email, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
       );
 
       const artigianoRow = artigianoRes.rows[0];
@@ -10047,41 +10126,21 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
       const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
       let syncedReviews = 0;
-      for (const rawRev of Array.isArray(recensioni) ? recensioni : []) {
-        const normalized = parseIncomingReviewInput(
-          typeof rawRev === "string"
-            ? { author_name: "Cliente verificato", rating: 5, comment: rawRev }
-            : {
-                author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
-                author_meta: rawRev?.author_meta,
-                avatar_url: rawRev?.avatar_url,
-                rating: rawRev?.rating ?? rawRev?.voto ?? 5,
-                comment: rawRev?.comment || rawRev?.commento || rawRev?.testo || "",
-                positiva: rawRev?.positiva,
-                location: rawRev?.location || citta || null,
-                service_category: rawRev?.service_category || catsArr[0] || null,
-                period_label: rawRev?.period_label,
-                is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
-                created_at: rawRev?.created_at,
-              }
-        );
-        if ("data" in normalized && normalized.data) {
-          const rev = normalized.data;
-          if (useAutoReviewId) {
-            await client.query(
-              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
-              [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            );
-          } else {
-            await client.query(
-              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
-              [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            );
-          }
-          syncedReviews++;
+      for (const rev of parsedArtReviews) {
+        if (useAutoReviewId) {
+          await client.query(
+            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
+            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+          );
+        } else {
+          await client.query(
+            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
+            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+          );
         }
+        syncedReviews++;
       }
 
       return { artigianoRow, aziendaId, profileId, prodottiImportati, syncedReviews };

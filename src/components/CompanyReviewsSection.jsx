@@ -30,6 +30,7 @@ export default function CompanyReviewsSection({
         params.set("limit", "24");
         if (category) params.set("category", category);
         if (aziendaId) params.set("azienda_id", aziendaId);
+        params.set("_t", String(Date.now()));
 
         api.get(`/company-reviews?${params.toString()}`)
             .then(({ data }) => {
@@ -93,7 +94,7 @@ export default function CompanyReviewsSection({
                         </div>
                         <div className="h-9 w-px bg-white/10" aria-hidden="true" />
                         <div>
-                            <Stars value={averageRating > 0 ? Math.round(averageRating) : 5} className="h-4 w-4" />
+                            <Stars value={averageRating > 0 ? Math.round(averageRating) : 0} className="h-4 w-4" />
                             <p className="mt-1 text-xs text-slate-300 flex items-center gap-1.5">
                                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                                 {total > 0 ? (

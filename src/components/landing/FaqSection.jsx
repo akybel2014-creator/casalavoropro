@@ -24,8 +24,8 @@ const FAQS = [
         a: "Siamo presenti in tutta Italia: la ricerca funziona per città e province. Se non trovi aziende nella tua zona, scrivici e attiveremo la tua area il prima possibile.",
     },
     {
-        q: "Cosa include l'abbonamento PRO per le aziende?",
-        a: "Il piano PRO mette in evidenza il tuo profilo nelle ricerche, sblocca i preventivi illimitati e le richieste di tutte le categorie della tua zona. Puoi attivarlo con abbonamento mensile o annuale direttamente dal pannello azienda.",
+        q: "L'iscrizione e l'utilizzo per le aziende sono gratuiti?",
+        a: "Sì. CasaLavoroPRO è gratuito al 100% sia per i privati sia per le aziende: profilo in directory, richieste di preventivo illimitate, gestione cantieri, annunci noleggio/usato e offerte di lavoro sono inclusi senza alcun abbonamento.",
     },
 ];
 

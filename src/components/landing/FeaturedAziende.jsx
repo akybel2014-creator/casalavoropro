@@ -173,11 +173,6 @@ export default function FeaturedAziende() {
                                             </div>
                                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                                                 <VerifiedBadge verified={a.verified} />
-                                                {a.plan === "pro" && (
-                                                    <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand uppercase tracking-wide">
-                                                        PRO
-                                                    </span>
-                                                )}
                                                 {a.rating > 0 && (
                                                     <span className="inline-flex items-center gap-1 text-brand-amber font-semibold">
                                                         <Star className="h-3.5 w-3.5 fill-current" />

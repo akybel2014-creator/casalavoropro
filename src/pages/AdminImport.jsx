@@ -24,10 +24,11 @@ import {
     Users,
     Package,
     Plus,
+    Star,
     Trash2,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { parseBulkReviewsText } from "@/lib/reviewParser";
+import { extractRatingFromLine, parseBulkReviewsText } from "@/lib/reviewParser";
 import { resolveProductCategoryNode } from "@/lib/serviceCategories";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
@@ -165,8 +166,15 @@ const JSON_SAMPLES = {
                 id: "rec-demo-1",
                 azienda_id: "az-demo-milano-1",
                 client_name: "Luca Bianchi",
-                voto: 5,
-                commento: "Intervento puntuale e preventivo rispettato al centesimo.",
+                voto: 4,
+                commento: "Intervento puntuale e preventivo rispettato.",
+            },
+            {
+                id: "rec-demo-2",
+                azienda_id: "az-demo-milano-1",
+                client_name: "Sara Conti",
+                voto: 3,
+                commento: "Buon lavoro tecnico, tempi di consegna leggermente lunghi.",
             },
         ],
         null,
@@ -201,7 +209,8 @@ prof-csv-1,mario.verdi@example.it,Mario,Verdi,privato,+39 340 0001112,Torino,TO,
     statistiche_sito: `id,count,metadata
 homepage_visits,1500,"{""source"":""csv""}"`,
     recensioni: `id,azienda_id,client_name,voto,commento
-rec-csv-1,az-csv-1,Giulia Neri,5,"Lavoro pulito e rapido"`,
+rec-csv-1,az-csv-1,Giulia Neri,4,"Lavoro pulito e rapido"
+rec-csv-2,az-csv-1,Paolo Verdi,2,"Ritardo nell'appuntamento iniziale"`,
     offerte_lavoro: `id,azienda_id,azienda_nome,titolo,zona,tipo_contratto,attivo
 job-csv-1,az-csv-1,"Termoidraulica Rossi Srl","Apprendista Elettricista",Torino,Apprendistato,true`,
 };
@@ -481,6 +490,104 @@ export default function AdminImport() {
     const [artisanProductsFileName, setArtisanProductsFileName] = useState("");
     const [artisanProductsSkipped, setArtisanProductsSkipped] = useState(0);
     const artisanProductsInputRef = useRef(null);
+    const [artisanParsedReviews, setArtisanParsedReviews] = useState([]);
+    const [artisanReviewsError, setArtisanReviewsError] = useState("");
+
+    useEffect(() => {
+        const rawRec = String(artisanForm.recensioniText || "").trim();
+        if (!rawRec) {
+            setArtisanParsedReviews([]);
+            setArtisanReviewsError("");
+            return;
+        }
+
+        let items = [];
+        if (rawRec.startsWith("[") || rawRec.startsWith("{")) {
+            try {
+                const parsed = JSON.parse(rawRec);
+                const list = Array.isArray(parsed) ? parsed : [parsed];
+                items = list.map((item) => {
+                    if (typeof item === "string") {
+                        const detected = extractRatingFromLine(item);
+                        return {
+                            author_name: "Cliente",
+                            author_meta: null,
+                            avatar_url: null,
+                            rating: detected,
+                            rating_detected: detected !== null,
+                            comment: item.trim(),
+                            positiva: null,
+                            location: null,
+                            service_category: null,
+                            period_label: null,
+                            is_active: true,
+                            created_at: new Date().toISOString(),
+                        };
+                    }
+                    const obj = item && typeof item === "object" ? item : {};
+                    const rawRating = obj.rating ?? obj.voto ?? obj.stelle ?? obj.punteggio ?? obj.stars;
+                    let rating = null;
+                    if (typeof rawRating === "number" && Number.isFinite(rawRating) && rawRating >= 1 && rawRating <= 5) {
+                        rating = Math.min(5, Math.max(1, Math.round(rawRating)));
+                    } else if (typeof rawRating === "string" && rawRating.trim()) {
+                        const n = Number(rawRating.trim().replace(",", "."));
+                        if (Number.isFinite(n) && n >= 1 && n <= 5) {
+                            rating = Math.min(5, Math.max(1, Math.round(n)));
+                        } else {
+                            rating = extractRatingFromLine(rawRating);
+                        }
+                    }
+                    const comment = String(obj.comment ?? obj.commento ?? obj.testo ?? obj.text ?? "").trim();
+                    if (rating === null && comment) {
+                        rating = extractRatingFromLine(comment);
+                    }
+                    return {
+                        author_name: String(obj.author_name ?? obj.client_name ?? obj.autore ?? obj.author ?? "Cliente").trim() || "Cliente",
+                        author_meta: obj.author_meta ?? null,
+                        avatar_url: obj.avatar_url ?? null,
+                        rating,
+                        rating_detected: rating !== null,
+                        comment,
+                        positiva: obj.positiva ?? null,
+                        location: obj.location ?? obj.citta ?? null,
+                        service_category: obj.service_category ?? obj.categoria ?? null,
+                        period_label: obj.period_label ?? null,
+                        is_active: obj.is_active !== false,
+                        created_at: obj.created_at || new Date().toISOString(),
+                    };
+                });
+                setArtisanReviewsError("");
+            } catch {
+                setArtisanParsedReviews([]);
+                setArtisanReviewsError("JSON recensioni non valido: controlla la sintassi o incolla il testo semplice.");
+                return;
+            }
+        } else {
+            items = parseBulkReviewsText(rawRec);
+            setArtisanReviewsError("");
+        }
+
+        setArtisanParsedReviews((prev) =>
+            items.map((item, idx) => {
+                const prevItem = prev[idx];
+                const sameItem =
+                    prevItem &&
+                    prevItem.author_name === item.author_name &&
+                    prevItem.comment === item.comment;
+                if (sameItem && prevItem.rating_manual) {
+                    return {
+                        ...item,
+                        rating: prevItem.rating,
+                        rating_manual: true,
+                    };
+                }
+                return {
+                    ...item,
+                    rating_manual: false,
+                };
+            })
+        );
+    }, [artisanForm.recensioniText]);
 
     const loadStatus = useCallback(async () => {
         setLoadingStatus(true);
@@ -706,17 +813,26 @@ export default function AdminImport() {
         let parsedRecensioni = [];
         const rawRec = artisanForm.recensioniText.trim();
         if (rawRec) {
-            if (rawRec.startsWith("[") || rawRec.startsWith("{")) {
-                try {
-                    const parsed = JSON.parse(rawRec);
-                    parsedRecensioni = Array.isArray(parsed) ? parsed : [parsed];
-                } catch {
-                    toast.error("JSON recensioni non valido: controlla la sintassi o incolla il testo semplice delle recensioni.");
-                    return;
-                }
-            } else {
-                parsedRecensioni = parseBulkReviewsText(rawRec);
+            if (artisanReviewsError) {
+                toast.error(artisanReviewsError);
+                return;
             }
+            if (artisanParsedReviews.length === 0) {
+                toast.error("Nessuna recensione valida riconosciuta nel testo inserito.");
+                return;
+            }
+            const missingIdx = artisanParsedReviews.findIndex(
+                (r) => !Number.isInteger(Number(r.rating)) || Number(r.rating) < 1 || Number(r.rating) > 5
+            );
+            if (missingIdx !== -1) {
+                toast.error(
+                    `Recensione #${missingIdx + 1} senza valutazione: seleziona manualmente da 1 a 5 stelle prima di salvare.`
+                );
+                return;
+            }
+            parsedRecensioni = artisanParsedReviews.map(
+                ({ rating_detected: _detected, rating_manual: _manual, ...rest }) => rest
+            );
         }
 
         setArtisanImportBusy(true);
@@ -1055,19 +1171,127 @@ export default function AdminImport() {
                                         </div>
                                     </div>
 
-                                    <div className="space-y-1.5">
+                                    <div className="space-y-2">
                                         <Label htmlFor="art-recensioni" className="text-slate-300">
-                                            Recensioni (JSON array oppure testo copiato)
+                                            Recensioni (JSON array oppure testo copiato da Google Maps)
                                         </Label>
                                         <Textarea
                                             id="art-recensioni"
                                             rows={4}
                                             value={artisanForm.recensioniText}
                                             onChange={(e) => setArtisanForm((p) => ({ ...p, recensioniText: e.target.value }))}
-                                            placeholder={`Incolla un array JSON oppure il testo delle recensioni:\nMario Rossi\n★★★★★ 2 mesi fa\nLavoro puntuale e pulito.`}
+                                            placeholder={`Incolla un array JSON oppure il testo delle recensioni:\nMario Rossi\n★★★☆☆ 2 mesi fa\nLavoro buono ma tempi migliorabili.\n---\nGiulia Bianchi\n4 stelle su 5\nPreventivo chiaro e veloce.`}
                                             data-testid="artisan-recensioni-input"
                                             className="bg-navy/80 border-white/10 text-white font-mono text-xs"
                                         />
+                                        {artisanReviewsError && (
+                                            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 flex items-center gap-2">
+                                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                                <span>{artisanReviewsError}</span>
+                                            </div>
+                                        )}
+                                        {artisanParsedReviews.length > 0 && (
+                                            <div
+                                                className="rounded-2xl border border-white/10 bg-navy/60 p-3.5 space-y-2.5"
+                                                data-testid="artisan-reviews-preview"
+                                            >
+                                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                    <span className="font-semibold text-white">
+                                                        Anteprima recensioni rilevate ({artisanParsedReviews.length})
+                                                    </span>
+                                                    {artisanParsedReviews.some((r) => r.rating === null || r.rating === undefined) ? (
+                                                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                                                            <AlertTriangle className="h-3 w-3" />
+                                                            Seleziona le stelle mancanti (1–5) prima di salvare
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-emerald-300 font-medium">
+                                                            Tutte le recensioni hanno un voto valido (1–5 stelle)
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                                                    {artisanParsedReviews.map((rev, idx) => {
+                                                        const missingRating = rev.rating === null || rev.rating === undefined;
+                                                        return (
+                                                            <div
+                                                                key={`${rev.author_name}-${idx}`}
+                                                                className={`rounded-xl border p-2.5 text-xs space-y-1.5 ${
+                                                                    missingRating
+                                                                        ? "border-amber-500/40 bg-amber-500/10"
+                                                                        : "border-white/10 bg-navy/80"
+                                                                }`}
+                                                            >
+                                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                    <div className="flex items-center gap-2 min-w-0">
+                                                                        <span className="font-semibold text-white truncate">
+                                                                            {rev.author_name}
+                                                                        </span>
+                                                                        {rev.period_label && (
+                                                                            <span className="text-[11px] text-slate-400">
+                                                                                · {rev.period_label}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div
+                                                                        className="flex items-center gap-1"
+                                                                        data-testid={`artisan-preview-rating-picker-${idx}`}
+                                                                    >
+                                                                        {[1, 2, 3, 4, 5].map((starVal) => {
+                                                                            const active = Number(rev.rating || 0) >= starVal;
+                                                                            return (
+                                                                                <button
+                                                                                    key={starVal}
+                                                                                    type="button"
+                                                                                    onClick={() =>
+                                                                                        setArtisanParsedReviews((prev) =>
+                                                                                            prev.map((item, i) =>
+                                                                                                i === idx
+                                                                                                    ? {
+                                                                                                          ...item,
+                                                                                                          rating: starVal,
+                                                                                                          rating_manual: true,
+                                                                                                      }
+                                                                                                    : item
+                                                                                            )
+                                                                                        )
+                                                                                    }
+                                                                                    data-testid={`artisan-review-${idx}-star-${starVal}`}
+                                                                                    title={`Imposta ${starVal} ${starVal === 1 ? "stella" : "stelle"}`}
+                                                                                    className="p-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
+                                                                                >
+                                                                                    <Star
+                                                                                        className={`h-3.5 w-3.5 ${
+                                                                                            active
+                                                                                                ? "text-amber-400 fill-amber-400"
+                                                                                                : "text-slate-500 hover:text-amber-300"
+                                                                                        }`}
+                                                                                    />
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                        <span
+                                                                            className={`ml-1 text-[11px] font-bold ${
+                                                                                missingRating ? "text-amber-300" : "text-white"
+                                                                            }`}
+                                                                        >
+                                                                            {missingRating ? "N/D" : `${rev.rating}/5`}
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+                                                                {missingRating && (
+                                                                    <p className="text-[11px] text-amber-200 flex items-center gap-1">
+                                                                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                                        Stelle non rilevate nel testo: seleziona da 1 a 5 stelle qui sopra.
+                                                                    </p>
+                                                                )}
+                                                                <p className="text-slate-300 line-clamp-2">{rev.comment}</p>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* Sezione opzionale: Catalogo Prodotti Marketplace (CSV / JSON) */}

@@ -166,8 +166,8 @@ export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento })
         return (
             <ProUpsell
                 testid="offerte-lavoro-upsell"
-                title="Offerte di lavoro riservate al piano PRO"
-                desc="Con l'abbonamento PRO pubblichi tutte le posizioni aperte della tua azienda: appariranno sul tuo profilo pubblico e raggiungeranno gli operai della tua zona."
+                title="Offerte di lavoro momentaneamente sospese"
+                desc="Controlla il profilo della tua azienda per pubblicare e gestire le posizioni aperte nella tua zona."
                 bullets={[
                     "Offerte di lavoro illimitate",
                     "Visibili sul profilo pubblico e nella bacheca lavoro",

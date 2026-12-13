@@ -51,7 +51,8 @@ export default function ReviewCard({
 
     const authorName = review.author_name || review.client_name || "Cliente";
     const avatarUrl = !avatarError && review.avatar_url ? String(review.avatar_url).trim() : "";
-    const rating = Math.min(5, Math.max(1, Math.round(Number(review.rating ?? review.voto ?? 5))));
+    const rawRating = Number(review.rating ?? review.voto);
+    const rating = Number.isFinite(rawRating) && rawRating >= 1 ? Math.min(5, Math.max(1, Math.round(rawRating))) : 0;
     const comment = review.comment || review.commento || "";
     const positiva = review.positiva || "";
     const servizi = review.service_category || review.servizi || "";

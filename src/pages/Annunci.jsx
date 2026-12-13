@@ -519,33 +519,8 @@ export default function Annunci({ tipo = "noleggio" }) {
                         </div>
                     </div>
 
-                    {/* Filtri a bottoni dinamici per Categoria (accesso rapido) */}
-                    <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none text-xs">
-                        <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
-                            Categorie:
-                        </span>
-                        {availableCategories.map((cat) => {
-                            const isSelected = categoria === cat;
-                            return (
-                                <button
-                                    key={cat}
-                                    type="button"
-                                    onClick={() => handleSelectCategory(cat)}
-                                    data-testid={`category-filter-${cat}`}
-                                    className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border ${
-                                        isSelected
-                                            ? "bg-brand text-white border-brand shadow-md shadow-brand/20"
-                                            : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
-                                    }`}
-                                >
-                                    {cat}
-                                </button>
-                            );
-                        })}
-                    </div>
-
                     {tipo !== "noleggio" && (
-                        <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
+                        <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
                             <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
                                 Condizione:
                             </span>
@@ -559,7 +534,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     type="button"
                                     onClick={() => handleSelectCondizione(opt.v)}
                                     data-testid={`condizione-filter-${opt.v}`}
-                                    className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border ${
+                                    className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation ${
                                         condizione === opt.v
                                             ? "bg-sky-400 text-navy border-sky-400 shadow-md shadow-sky-400/20"
                                             : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
@@ -575,9 +550,9 @@ export default function Annunci({ tipo = "noleggio" }) {
                     <form
                         onSubmit={applyFilters}
                         data-testid="annunci-filters"
-                        className="mt-4 grid grid-cols-1 md:grid-cols-12 gap-2"
+                        className={`${tipo !== "noleggio" ? "mt-4" : "mt-6"} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5`}
                     >
-                        <label className={`${inputWrap} md:col-span-3`}>
+                        <label className={`${inputWrap} min-h-[44px] sm:col-span-2 lg:col-span-4`}>
                             <Search className="h-4 w-4 text-brand shrink-0" />
                             <Input
                                 value={q}
@@ -588,7 +563,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                             />
                         </label>
 
-                        <label className={`${inputWrap} md:col-span-2`}>
+                        <label className={`${inputWrap} min-h-[44px] sm:col-span-1 lg:col-span-2`}>
                             <MapPin className="h-4 w-4 text-brand shrink-0" />
                             <Input
                                 value={comune}
@@ -599,127 +574,141 @@ export default function Annunci({ tipo = "noleggio" }) {
                             />
                         </label>
 
-                        <div className="md:col-span-3">
+                        <div className="sm:col-span-1 lg:col-span-4 min-w-0">
                             <Select
                                 value={categoria || "Tutti"}
                                 onValueChange={(v) => handleSelectCategory(v)}
                             >
                                 <SelectTrigger
+                                    aria-label="Categoria"
                                     data-testid="annunci-categoria-select"
-                                    className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                    className="w-full min-h-[44px] h-full rounded-xl bg-navy/80 border-white/10 text-white hover:border-white/25 focus:ring-brand"
                                 >
-                                    <SelectValue placeholder="Categoria" />
+                                    <SelectValue placeholder="Tutte le categorie" />
                                 </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
+                                <SelectContent className="bg-navy-700 border-white/15 text-white max-h-72 w-[var(--radix-select-trigger-width)] min-w-[240px]">
                                     {availableCategories.map((x) => (
-                                        <SelectItem key={x} value={x}>
-                                            {x}
+                                        <SelectItem
+                                            key={x}
+                                            value={x}
+                                            className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
+                                        >
+                                            {x === "Tutti" ? "Tutte le categorie" : x}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
                         </div>
 
-                        <div className="md:col-span-2">
-                            {cascadeState.isTreeRoot && cascadeState.levels[0] ? (
-                                <Select
-                                    value={cascadeState.selectedNodes[0]?.slug || "__all__"}
-                                    onValueChange={(v) => handleSelectCascadeLevel(0, v)}
-                                >
-                                    <SelectTrigger
-                                        data-testid="annunci-sottocategoria-select"
-                                        className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
-                                    >
-                                        <SelectValue placeholder="Sottocategoria" />
-                                    </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
-                                        <SelectItem value="__all__">Tutte le sottocategorie</SelectItem>
-                                        {cascadeState.levels[0].options.map((opt) => (
-                                            <SelectItem key={opt.slug} value={opt.slug}>
-                                                {opt.nome}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            ) : (
-                                <Select
-                                    value={sottocategoria || "Tutti"}
-                                    onValueChange={(v) => handleSelectSubcategory(v)}
-                                >
-                                    <SelectTrigger
-                                        data-testid="annunci-sottocategoria-select"
-                                        className="w-full h-full rounded-xl bg-navy/80 border-white/10 text-white"
-                                    >
-                                        <SelectValue placeholder="Sottocategoria" />
-                                    </SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
-                                        {availableSubcategories.map((s) => (
-                                            <SelectItem key={s} value={s}>
-                                                {s === "Tutti" ? "Tutte le sottocategorie" : s}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            )}
+                        <div className="sm:col-span-2 lg:col-span-2 grid grid-cols-2 gap-2">
+                            <label className={`${inputWrap} min-h-[44px]`}>
+                                <Euro className="h-4 w-4 text-brand shrink-0" />
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    value={min}
+                                    onChange={(e) => setMin(e.target.value)}
+                                    data-testid="annunci-min-input"
+                                    placeholder="Min"
+                                    className={inputCls}
+                                />
+                            </label>
+
+                            <label className={`${inputWrap} min-h-[44px]`}>
+                                <Euro className="h-4 w-4 text-brand shrink-0" />
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    value={max}
+                                    onChange={(e) => setMax(e.target.value)}
+                                    data-testid="annunci-max-input"
+                                    placeholder="Max"
+                                    className={inputCls}
+                                />
+                            </label>
                         </div>
 
-                        <label className={`${inputWrap} md:col-span-1`}>
-                            <Euro className="h-4 w-4 text-brand shrink-0" />
-                            <Input
-                                type="number"
-                                min="0"
-                                value={min}
-                                onChange={(e) => setMin(e.target.value)}
-                                data-testid="annunci-min-input"
-                                placeholder="Min"
-                                className={inputCls}
-                            />
-                        </label>
-
-                        <label className={`${inputWrap} md:col-span-1`}>
-                            <Euro className="h-4 w-4 text-brand shrink-0" />
-                            <Input
-                                type="number"
-                                min="0"
-                                value={max}
-                                onChange={(e) => setMax(e.target.value)}
-                                data-testid="annunci-max-input"
-                                placeholder="Max"
-                                className={inputCls}
-                            />
-                        </label>
-
-                        {cascadeState.isTreeRoot && cascadeState.levels.length > 1 && (
-                            <div className="md:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1" data-testid="annunci-cascade-sublevels">
-                                {cascadeState.levels.slice(1).map((lvl) => (
-                                    <div key={`filter-lvl-${lvl.levelIndex}`}>
+                        {categoria && categoria !== "Tutti" && (cascadeState.isTreeRoot ? cascadeState.levels.length > 0 : availableSubcategories.length > 1) && (
+                            <div
+                                className="sm:col-span-2 lg:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+                                data-testid="annunci-cascade-sublevels"
+                            >
+                                {cascadeState.isTreeRoot ? (
+                                    cascadeState.levels.map((lvl) => {
+                                        const isRootSubLevel = lvl.levelIndex === 0;
+                                        return (
+                                            <div key={`filter-lvl-${lvl.levelIndex}`} className="min-w-0">
+                                                <Select
+                                                    value={lvl.selectedNode?.slug || "__all__"}
+                                                    onValueChange={(v) => handleSelectCascadeLevel(lvl.levelIndex, v)}
+                                                >
+                                                    <SelectTrigger
+                                                        aria-label={isRootSubLevel ? "Sottocategoria" : "Dettaglio sottocategoria"}
+                                                        data-testid={
+                                                            isRootSubLevel
+                                                                ? "annunci-sottocategoria-select"
+                                                                : `annunci-sottocategoria-level-${lvl.depth}`
+                                                        }
+                                                        className="w-full min-h-[44px] h-full rounded-xl bg-navy/80 border-white/10 text-white hover:border-white/25 focus:ring-brand"
+                                                    >
+                                                        <SelectValue
+                                                            placeholder={
+                                                                isRootSubLevel ? "Tutte le sottocategorie" : "Tutte le tipologie"
+                                                            }
+                                                        />
+                                                    </SelectTrigger>
+                                                    <SelectContent className="bg-navy-700 border-white/15 text-white max-h-72 w-[var(--radix-select-trigger-width)] min-w-[240px]">
+                                                        <SelectItem
+                                                            value="__all__"
+                                                            className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
+                                                        >
+                                                            {isRootSubLevel ? "Tutte le sottocategorie" : "Tutte le tipologie"}
+                                                        </SelectItem>
+                                                        {lvl.options.map((opt) => (
+                                                            <SelectItem
+                                                                key={opt.slug}
+                                                                value={opt.slug}
+                                                                className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
+                                                            >
+                                                                {opt.nome}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        );
+                                    })
+                                ) : (
+                                    <div className="min-w-0">
                                         <Select
-                                            value={lvl.selectedNode?.slug || "__all__"}
-                                            onValueChange={(v) => handleSelectCascadeLevel(lvl.levelIndex, v)}
+                                            value={sottocategoria || "Tutti"}
+                                            onValueChange={(v) => handleSelectSubcategory(v)}
                                         >
                                             <SelectTrigger
-                                                data-testid={`annunci-sottocategoria-level-${lvl.depth}`}
-                                                className="w-full rounded-xl bg-navy/80 border-white/10 text-white"
+                                                aria-label="Sottocategoria"
+                                                data-testid="annunci-sottocategoria-select"
+                                                className="w-full min-h-[44px] h-full rounded-xl bg-navy/80 border-white/10 text-white hover:border-white/25 focus:ring-brand"
                                             >
-                                                <SelectValue placeholder={`Sotto-livello (${cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || ""})`} />
+                                                <SelectValue placeholder="Tutte le sottocategorie" />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
-                                                <SelectItem value="__all__">
-                                                    Tutte ({cascadeState.selectedNodes[lvl.levelIndex - 1]?.nome || categoria})
-                                                </SelectItem>
-                                                {lvl.options.map((opt) => (
-                                                    <SelectItem key={opt.slug} value={opt.slug}>
-                                                        {opt.nome}
+                                            <SelectContent className="bg-navy-700 border-white/15 text-white max-h-72 w-[var(--radix-select-trigger-width)] min-w-[240px]">
+                                                {availableSubcategories.map((s) => (
+                                                    <SelectItem
+                                                        key={s}
+                                                        value={s}
+                                                        className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
+                                                    >
+                                                        {s === "Tutti" ? "Tutte le sottocategorie" : s}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                ))}
+                                )}
                             </div>
                         )}
 
-                        <div className="md:col-span-12 flex flex-wrap items-center gap-2 pt-2">
+                        <div className="sm:col-span-2 lg:col-span-12 flex flex-wrap items-center gap-2 pt-2">
                             <Button
                                 type="submit"
                                 data-testid="annunci-filter-button"

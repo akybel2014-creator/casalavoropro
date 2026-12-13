@@ -54,10 +54,22 @@ export interface UserDoc {
   password_hash: string;
   extra_passwords?: string[];
   name: string;
+  nome?: string;
+  cognome?: string;
+  full_name?: string;
   role: "privato" | "azienda" | "admin";
-  suspended?: boolean;
-  deve_cambiare_password?: boolean;
   telefono?: string;
+  citta?: string;
+  provincia?: string;
+  cap?: string;
+  indirizzo?: string;
+  verificato?: boolean;
+  verified?: boolean;
+  attivo?: boolean;
+  active?: boolean;
+  suspended?: boolean;
+  note_admin?: string;
+  deve_cambiare_password?: boolean;
   avatar_url?: string | null;
   created_at: string;
 }
@@ -370,8 +382,27 @@ export const db = {
 
 export function cleanUser(u: UserDoc) {
   const { password_hash, extra_passwords, ...rest } = u;
+  const isVerified = Boolean(u.verified ?? u.verificato ?? false);
+  const isSuspended = Boolean(u.suspended) || u.attivo === false || u.active === false;
+  const nome = String(u.nome || "").trim();
+  const cognome = String(u.cognome || "").trim();
+  const fullName = String(u.full_name || `${nome} ${cognome}`.trim() || u.name || "").trim();
   return {
     ...rest,
+    name: String(u.name || fullName || "").trim(),
+    nome: nome || (fullName ? fullName.split(/\s+/)[0] : ""),
+    cognome: cognome || (fullName && fullName.includes(" ") ? fullName.split(/\s+/).slice(1).join(" ") : ""),
+    full_name: fullName,
+    citta: String(u.citta || "").trim(),
+    provincia: String(u.provincia || "").trim(),
+    cap: String(u.cap || "").trim(),
+    indirizzo: String(u.indirizzo || "").trim(),
+    note_admin: String(u.note_admin || "").trim(),
+    verified: isVerified,
+    verificato: isVerified,
+    suspended: isSuspended,
+    attivo: !isSuspended,
+    active: !isSuspended,
     deve_cambiare_password: Boolean(u.deve_cambiare_password),
   };
 }
@@ -565,7 +596,7 @@ export function getUserFromRequest(req: Request): UserDoc | null {
     const payload = jwt.verify(token, JWT_SECRET) as { sub: string; type?: string };
     if (payload.type && payload.type !== "access") return null;
     const u = db.users.find((x) => x.id === payload.sub);
-    if (!u || u.suspended) return null;
+    if (!u || u.suspended || u.attivo === false || u.active === false) return null;
     return u;
   } catch {
     return null;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Flag, MoreVertical, Share2, ThumbsUp } from "lucide-react";
+import { Flag, MoreVertical, Share2, ShieldCheck, ThumbsUp } from "lucide-react";
 import { getCanonicalOrigin } from "@/lib/api";
 import { Stars } from "@/components/StarRating";
 import {
@@ -59,8 +59,9 @@ export default function ReviewCard({
 
     let secondaryText = review.author_meta ? String(review.author_meta).trim() : "";
     if (!secondaryText) {
+        const defaultBadge = review.client_verified === false ? "Cliente" : "Cliente verificato";
         const secondaryParts = [
-            review.author_badge || "Cliente verificato",
+            review.author_badge || defaultBadge,
             review.reviews_count_label || "1 recensione",
         ];
         if (review.location) {
@@ -126,8 +127,11 @@ export default function ReviewCard({
                             </div>
                         )}
                         <div className="min-w-0">
-                            <p className="font-display font-bold text-sm text-white truncate">
-                                {authorName}
+                            <p className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                                <span className="truncate">{authorName}</span>
+                                {review.client_verified === true && (
+                                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" title="Cliente verificato" />
+                                )}
                             </p>
                             <p className="text-xs text-slate-400 truncate">
                                 {secondaryText}

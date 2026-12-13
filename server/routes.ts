@@ -127,20 +127,24 @@ apiRouter.use(async (req, _res, next) => {
       next();
       return;
     }
-    const existing = db.users.find((u) => u.id === payload.sub);
-    if (!existing) {
-      const { rows } = await neonQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
-         FROM profili WHERE id::text = $1 LIMIT 1`,
-        [payload.sub]
-      );
-      if (rows[0]) {
-        const mapped = mapProfiloRow(rows[0])!;
-        db.users.push({
-          ...mapped,
-          password_hash: rows[0].password_hash,
-        });
+    const { rows } = await neonQuery(
+      `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
+      [payload.sub]
+    );
+    const existingIdx = db.users.findIndex((u) => u.id === payload.sub);
+    if (rows[0]) {
+      const mapped = mapProfiloRow(rows[0])!;
+      const hydratedUser = {
+        ...mapped,
+        password_hash: rows[0].password_hash,
+      };
+      if (existingIdx >= 0) {
+        db.users[existingIdx] = hydratedUser;
+      } else {
+        db.users.push(hydratedUser);
       }
+    } else if (existingIdx >= 0) {
+      db.users.splice(existingIdx, 1);
     }
     if (!db.aziende.some((a) => a.owner_id === payload.sub)) {
       let { rows: azRows } = await neonQuery(
@@ -806,11 +810,43 @@ apiRouter.post("/auth/register", async (req, res) => {
       }
 
       const dbUserId = newUuidOrHex();
+      const rawNome = String(req.body?.nome || "").trim();
+      const rawCognome = String(req.body?.cognome || "").trim();
+      const nameParts = cleanName.split(/\s+/).filter(Boolean);
+      const profNome = rawNome || nameParts[0] || "";
+      const profCognome = rawCognome || (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "");
+      const profFullName = `${profNome} ${profCognome}`.trim() || cleanName;
+      const profCitta = String(req.body?.citta || "").trim();
+      const profProvincia = String(req.body?.provincia || "").trim().toUpperCase().slice(0, 10);
+      const profCap = String(req.body?.cap || "").trim();
+      const profIndirizzo = String(req.body?.indirizzo || "").trim();
+
       const aziendaOut = await withNeonTransaction(async (client) => {
         await client.query(
-          `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)`,
-          [dbUserId, email, pwHash, cleanName, ruolo, telefono, createdAt]
+          `INSERT INTO profili (
+             id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+           )
+           VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8, $9,
+             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '', $14::timestamptz
+           )`,
+          [
+            dbUserId,
+            email,
+            pwHash,
+            cleanName,
+            profNome,
+            profCognome,
+            profFullName,
+            ruolo,
+            telefono,
+            profCitta,
+            profProvincia,
+            profCap,
+            profIndirizzo,
+            createdAt,
+          ]
         );
 
         if (ruolo !== "azienda") {
@@ -859,8 +895,21 @@ apiRouter.post("/auth/register", async (req, res) => {
         email,
         password_hash: pwHash,
         name: cleanName,
+        nome: profNome,
+        cognome: profCognome,
+        full_name: profFullName,
         role: ruolo as "privato" | "azienda",
         telefono,
+        citta: profCitta,
+        provincia: profProvincia,
+        cap: profCap,
+        indirizzo: profIndirizzo,
+        verificato: false,
+        verified: false,
+        attivo: true,
+        active: true,
+        suspended: false,
+        note_admin: "",
         created_at: createdAt,
       };
       db.users.push(userDoc);
@@ -883,13 +932,28 @@ apiRouter.post("/auth/register", async (req, res) => {
     return;
   }
 
+  const memNome = String(req.body?.nome || "").trim() || cleanName.split(/\s+/)[0] || "";
+  const memCognome = String(req.body?.cognome || "").trim() || (cleanName.includes(" ") ? cleanName.split(/\s+/).slice(1).join(" ") : "");
   const userDoc = {
     id: userId,
     email,
     password_hash: pwHash,
     name: cleanName,
+    nome: memNome,
+    cognome: memCognome,
+    full_name: `${memNome} ${memCognome}`.trim() || cleanName,
     role: ruolo as "privato" | "azienda",
     telefono,
+    citta: String(req.body?.citta || "").trim(),
+    provincia: String(req.body?.provincia || "").trim().toUpperCase().slice(0, 10),
+    cap: String(req.body?.cap || "").trim(),
+    indirizzo: String(req.body?.indirizzo || "").trim(),
+    verificato: false,
+    verified: false,
+    attivo: true,
+    active: true,
+    suspended: false,
+    note_admin: "",
     created_at: createdAt,
   };
   db.users.push(userDoc);
@@ -951,8 +1015,7 @@ apiRouter.post("/auth/login", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const { rows } = await neonQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
-         FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+        `SELECT * FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
         [email]
       );
       const row = rows[0];
@@ -960,8 +1023,8 @@ apiRouter.post("/auth/login", async (req, res) => {
         res.status(401).json({ detail: "Email o password non validi" });
         return;
       }
-      if (row.suspended) {
-        res.status(403).json({ detail: "Account sospeso. Contatta l'assistenza." });
+      if (row.suspended || row.attivo === false || row.active === false) {
+        res.status(403).json({ detail: "Account sospeso o disattivato. Contatta l'assistenza." });
         return;
       }
 
@@ -1004,8 +1067,8 @@ apiRouter.post("/auth/login", async (req, res) => {
     res.status(401).json({ detail: "Credenziali non valide" });
     return;
   }
-  if (user.suspended) {
-    res.status(403).json({ detail: "Account sospeso. Contatta l'assistenza." });
+  if (user.suspended || user.attivo === false || user.active === false) {
+    res.status(403).json({ detail: "Account sospeso o disattivato. Contatta l'assistenza." });
     return;
   }
 
@@ -1076,12 +1139,12 @@ apiRouter.post("/auth/refresh", async (req, res) => {
     }
     if (isNeonConfigured()) {
       const { rows } = await neonQuery(
-        `SELECT id, email, suspended FROM profili WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, email, suspended, attivo, active FROM profili WHERE id::text = $1 LIMIT 1`,
         [payload.sub]
       );
       const userRow = rows[0];
-      if (!userRow || userRow.suspended) {
-        res.status(401).json({ detail: "Utente non trovato" });
+      if (!userRow || userRow.suspended || userRow.attivo === false || userRow.active === false) {
+        res.status(401).json({ detail: "Account non attivo o sospeso" });
         return;
       }
       const tokens = setAuthCookies(req, res, userRow.id, userRow.email);
@@ -1089,8 +1152,8 @@ apiRouter.post("/auth/refresh", async (req, res) => {
       return;
     }
     const user = db.users.find((u) => u.id === payload.sub);
-    if (!user || user.suspended) {
-      res.status(401).json({ detail: "Utente non trovato" });
+    if (!user || user.suspended || user.attivo === false || user.active === false) {
+      res.status(401).json({ detail: "Account non attivo o sospeso" });
       return;
     }
     const tokens = setAuthCookies(req, res, user.id, user.email);
@@ -2059,8 +2122,15 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
       const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
       const [jobRes, companyRevRes] = await Promise.all([
         neonQuery(
-          `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
-           FROM recensioni WHERE azienda_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
+          `SELECT r.id, r.richiesta_id, r.azienda_id, r.client_id, r.client_name, r.voto, r.commento, r.created_at,
+                  COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                  p.avatar_url AS client_avatar_url,
+                  COALESCE(p.citta, '') AS client_citta
+           FROM recensioni r
+           LEFT JOIN profili p ON p.id::text = r.client_id::text
+           WHERE r.azienda_id::text = $1
+           ORDER BY r.created_at DESC
+           LIMIT 50`,
           [aziendaId]
         ),
         neonQuery(
@@ -2071,26 +2141,31 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
           [aziendaId]
         ),
       ]);
-      const normalizedJob = jobRes.rows.map((r: any) => ({
-        id: String(r.id),
-        richiesta_id: r.richiesta_id || null,
-        azienda_id: String(r.azienda_id || aziendaId),
-        azienda_nome: azNome,
-        client_id: r.client_id || null,
-        client_name: String(r.client_name || "").trim(),
-        author_name: String(r.client_name || "").trim(),
-        author_meta: null,
-        avatar_url: null,
-        voto: Number(r.voto) || 5,
-        rating: Number(r.voto) || 5,
-        commento: String(r.commento || "").trim(),
-        comment: String(r.commento || "").trim(),
-        positiva: null,
-        location: null,
-        service_category: null,
-        period_label: null,
-        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIso()),
-      }));
+      const normalizedJob = jobRes.rows.map((r: any) => {
+        const clientVerified = Boolean(r.client_verified);
+        return {
+          id: String(r.id),
+          richiesta_id: r.richiesta_id || null,
+          azienda_id: String(r.azienda_id || aziendaId),
+          azienda_nome: azNome,
+          client_id: r.client_id || null,
+          client_name: String(r.client_name || "").trim(),
+          client_verified: clientVerified,
+          author_name: String(r.client_name || "").trim(),
+          author_badge: clientVerified ? "Cliente verificato" : "Cliente",
+          author_meta: null,
+          avatar_url: r.client_avatar_url ? String(r.client_avatar_url) : null,
+          voto: Number(r.voto) || 5,
+          rating: Number(r.voto) || 5,
+          commento: String(r.commento || "").trim(),
+          comment: String(r.commento || "").trim(),
+          positiva: null,
+          location: r.client_citta ? String(r.client_citta).trim() : null,
+          service_category: null,
+          period_label: null,
+          created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIso()),
+        };
+      });
       const normalizedCompany = companyRevRes.rows.map((r: any) => {
         const mapped = mapCompanyReviewRow(r)!;
         return {
@@ -2118,19 +2193,25 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
   }
   const jobDocs = db.recensioni
     .filter((r) => r.azienda_id === az.id)
-    .map((r) => ({
-      ...r,
-      azienda_nome: az.nome,
-      author_name: r.client_name,
-      author_meta: null,
-      avatar_url: null,
-      rating: r.voto,
-      comment: r.commento,
-      positiva: null,
-      location: null,
-      service_category: null,
-      period_label: null,
-    }));
+    .map((r) => {
+      const clientUser = db.users.find((u) => u.id === r.client_id);
+      const clientVerified = Boolean(clientUser?.verified ?? clientUser?.verificato ?? false);
+      return {
+        ...r,
+        azienda_nome: az.nome,
+        client_verified: clientVerified,
+        author_name: r.client_name,
+        author_badge: clientVerified ? "Cliente verificato" : "Cliente",
+        author_meta: null,
+        avatar_url: clientUser?.avatar_url || null,
+        rating: r.voto,
+        comment: r.commento,
+        positiva: null,
+        location: clientUser?.citta || null,
+        service_category: null,
+        period_label: null,
+      };
+    });
   const companyDocs = db.company_reviews
     .filter((r) => r.azienda_id === az.id && r.is_active)
     .map((r) => ({
@@ -2506,10 +2587,12 @@ apiRouter.get("/richieste/mine", requireRoles("privato"), async (req: AuthedRequ
           created_at: rc.created_at instanceof Date ? rc.created_at.toISOString() : String(rc.created_at || nowIso()),
         });
       }
+      const clientVerified = Boolean(req.user!.verified ?? req.user!.verificato ?? false);
       const out = reqRes.rows.map((r) => {
         const mapped = mapRichiestaRow(r)!;
         return {
           ...mapped,
+          client_verified: clientVerified,
           risposte: rispByReq.get(mapped.id) || [],
           recensione: recByReq.get(mapped.id) || null,
         };
@@ -2522,12 +2605,14 @@ apiRouter.get("/richieste/mine", requireRoles("privato"), async (req: AuthedRequ
     }
   }
 
+  const clientVerifiedMem = Boolean(req.user!.verified ?? req.user!.verificato ?? false);
   const reqs = db.richieste
     .filter((r) => r.client_id === req.user!.id)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   const out = reqs.map((r) => ({
     ...r,
+    client_verified: clientVerifiedMem,
     risposte: db.risposte
       .filter((x) => x.richiesta_id === r.id)
       .sort((a, b) => b.created_at.localeCompare(a.created_at)),
@@ -2559,9 +2644,12 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
       const azCats = normalizeTextArray(az.categorie);
       const [reqRes, rispRes] = await Promise.all([
         neonQuery(
-          `SELECT id, client_id, client_name, titolo, categoria, sottocategoria, zona, budget, descrizione, urgente, stato, risposte_count, risposta_accettata, foto, created_at
-           FROM richieste
-           ORDER BY created_at DESC
+          `SELECT rq.id, rq.client_id, rq.client_name, rq.titolo, rq.categoria, rq.sottocategoria, rq.zona, rq.budget, rq.descrizione, rq.urgente, rq.stato, rq.risposte_count, rq.risposta_accettata, rq.foto, rq.created_at,
+                  COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                  (COALESCE(p.suspended, FALSE) = TRUE OR COALESCE(p.attivo, TRUE) = FALSE OR COALESCE(p.active, TRUE) = FALSE) AS client_suspended
+           FROM richieste rq
+           LEFT JOIN profili p ON p.id::text = rq.client_id::text
+           ORDER BY rq.created_at DESC
            LIMIT 100`
         ).catch(() => ({ rows: [] as any[] })),
         neonQuery(`SELECT id, richiesta_id FROM risposte WHERE azienda_id::text = $1`, [azId]).catch(() => ({
@@ -2571,16 +2659,24 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
       const respondedMap = new Map<string, string>(
         rispRes.rows.map((x) => [String(x.richiesta_id), String(x.id)])
       );
+      const suspendedByReq = new Map<string, boolean>(
+        reqRes.rows.map((x) => [String(x.id), Boolean(x.client_suspended)])
+      );
+      const verifiedByReq = new Map<string, boolean>(
+        reqRes.rows.map((x) => [String(x.id), Boolean(x.client_verified)])
+      );
       const out = reqRes.rows
         .map((r) => mapRichiestaRow(r))
         .filter((r): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
         .filter((r) => {
           if (respondedMap.has(r.id)) return true;
+          if (suspendedByReq.get(r.id)) return false;
           if (r.stato === "chiusa") return false;
           return matchesAziendaCategory(azCats, r.categoria);
         })
         .map((r) => ({
           ...r,
+          client_verified: Boolean(verifiedByReq.get(r.id)),
           risposto: respondedMap.has(r.id),
           risposta_id: respondedMap.get(r.id) || null,
         }));
@@ -2605,15 +2701,23 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
   const reqs = db.richieste
     .filter((r) => {
       if (respondedMap.has(r.id)) return true;
+      const clientUser = db.users.find((cu) => cu.id === r.client_id);
+      if (clientUser && (clientUser.suspended || clientUser.attivo === false || clientUser.active === false)) {
+        return false;
+      }
       if (r.stato === "chiusa") return false;
       return matchesAziendaCategory(az.categorie, r.categoria);
     })
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((r) => ({
-      ...r,
-      risposto: respondedMap.has(r.id),
-      risposta_id: respondedMap.get(r.id) || null,
-    }));
+    .map((r) => {
+      const clientUser = db.users.find((cu) => cu.id === r.client_id);
+      return {
+        ...r,
+        client_verified: Boolean(clientUser?.verified ?? clientUser?.verificato ?? false),
+        risposto: respondedMap.has(r.id),
+        risposta_id: respondedMap.get(r.id) || null,
+      };
+    });
 
   res.json(reqs);
 });
@@ -6393,6 +6497,10 @@ apiRouter.get("/admin/status", async (req, res) => {
         const r = await neonQuery(`SELECT COUNT(*)::int AS c FROM ${tbl}`);
         counts[tbl] = Number(r.rows[0]?.c ?? 0);
       }
+      const privRes = await neonQuery(
+        `SELECT COUNT(*)::int AS c FROM profili WHERE LOWER(COALESCE(role, 'privato')) = 'privato'`
+      ).catch(() => ({ rows: [{ c: 0 }] }));
+      counts.privati = Number(privRes.rows[0]?.c ?? 0);
     } catch (err: any) {
       neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
     }
@@ -6400,6 +6508,7 @@ apiRouter.get("/admin/status", async (req, res) => {
     counts.aziende = db.aziende.length;
     counts.mercatino = db.annunci.length;
     counts.profili = db.users.length;
+    counts.privati = db.users.filter((u) => String(u.role || "privato").toLowerCase() === "privato").length;
     counts.recensioni = db.recensioni.length;
     counts.offerte_lavoro = db.offerte_lavoro.length;
   }
@@ -7750,6 +7859,715 @@ apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, r
   db.aziende.splice(idx, 1);
   db.company_reviews = db.company_reviews.filter((r) => r.azienda_id !== aziendaId);
   res.json({ ok: true, id: aziendaId });
+});
+
+// ---------- ADMIN PRIVATI (UTENTI PRIVATI) ----------
+
+function buildPrivatoNameParts(input: { nome?: unknown; cognome?: unknown; full_name?: unknown; name?: unknown; email?: string }) {
+  const rawNome = String(input.nome ?? "").trim();
+  const rawCognome = String(input.cognome ?? "").trim();
+  const rawFull = String(input.full_name ?? input.name ?? "").trim();
+  const parts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+  const nome = rawNome || parts[0] || "";
+  const cognome = rawCognome || (parts.length > 1 ? parts.slice(1).join(" ") : "");
+  const fullName = `${nome} ${cognome}`.trim() || rawFull || (input.email ? input.email.split("@")[0] : "");
+  const name = rawFull || fullName;
+  return { nome, cognome, full_name: fullName, name };
+}
+
+apiRouter.get("/admin/privati", requireAdminAccess, async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const rawStatus = String(req.query.status || "all").trim().toLowerCase();
+  const statusFilter = ["verified", "pending", "suspended"].includes(rawStatus) ? rawStatus : "all";
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+
+  if (isNeonConfigured()) {
+    try {
+      const conditions: string[] = [`LOWER(COALESCE(role, 'privato')) = 'privato'`];
+      const params: any[] = [];
+      let pIdx = 1;
+
+      if (statusFilter === "verified") {
+        conditions.push(
+          `COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = TRUE`
+        );
+      } else if (statusFilter === "pending") {
+        conditions.push(
+          `COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = FALSE`
+        );
+      } else if (statusFilter === "suspended") {
+        conditions.push(
+          `(COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE OR COALESCE(active, TRUE) = FALSE)`
+        );
+      }
+
+      if (q) {
+        conditions.push(
+          `(id::text ILIKE $${pIdx} OR COALESCE(name, '') ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(cognome, '') ILIKE $${pIdx} OR COALESCE(full_name, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(telefono, '') ILIKE $${pIdx} OR COALESCE(citta, '') ILIKE $${pIdx} OR COALESCE(provincia, '') ILIKE $${pIdx} OR COALESCE(cap, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
+        );
+        params.push(`%${q}%`);
+        pIdx++;
+      }
+
+      const whereSql = `WHERE ${conditions.join(" AND ")}`;
+      const [listRes, totalRes, countsRes] = await Promise.all([
+        neonQuery(
+          `SELECT * FROM profili ${whereSql} ORDER BY created_at DESC, name ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          [...params, limit, offset]
+        ),
+        neonQuery(`SELECT COUNT(*)::int AS total FROM profili ${whereSql}`, params),
+        neonQuery(
+          `SELECT
+             COUNT(*)::int AS all_total,
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = TRUE)::int AS verified_total,
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = FALSE)::int AS pending_total,
+             COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE OR COALESCE(active, TRUE) = FALSE)::int AS suspended_total
+           FROM profili
+           WHERE LOWER(COALESCE(role, 'privato')) = 'privato'`
+        ),
+      ]);
+
+      const c = countsRes.rows[0] || {};
+      res.json({
+        items: listRes.rows.map((r) => mapProfiloRow(r)).filter(Boolean),
+        total: Number(totalRes.rows[0]?.total ?? 0),
+        all_total: Number(c.all_total ?? 0),
+        verified_total: Number(c.verified_total ?? 0),
+        pending_total: Number(c.pending_total ?? 0),
+        suspended_total: Number(c.suspended_total ?? 0),
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento degli utenti privati.") });
+      return;
+    }
+  }
+
+  const qLow = q.toLowerCase();
+  const allPrivati = db.users.filter((u) => String(u.role || "privato").toLowerCase() === "privato");
+  const isSusp = (u: any) => Boolean(u.suspended) || u.attivo === false || u.active === false;
+  const isVer = (u: any) => Boolean(u.verified ?? u.verificato ?? false);
+
+  const filtered = allPrivati
+    .filter((u) => {
+      if (statusFilter === "verified" && (isSusp(u) || !isVer(u))) return false;
+      if (statusFilter === "pending" && (isSusp(u) || isVer(u))) return false;
+      if (statusFilter === "suspended" && !isSusp(u)) return false;
+      if (qLow) {
+        const hay = [u.id, u.name, u.nome, u.cognome, u.full_name, u.email, u.telefono, u.citta, u.provincia, u.cap, u.indirizzo]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(qLow)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+
+  res.json({
+    items: filtered.slice(offset, offset + limit).map((u) => cleanUser(u)),
+    total: filtered.length,
+    all_total: allPrivati.length,
+    verified_total: allPrivati.filter((u) => !isSusp(u) && isVer(u)).length,
+    pending_total: allPrivati.filter((u) => !isSusp(u) && !isVer(u)).length,
+    suspended_total: allPrivati.filter((u) => isSusp(u)).length,
+  });
+});
+
+apiRouter.post("/admin/privati", requireAdminAccess, async (req, res) => {
+  const b = req.body || {};
+  const email = String(b.email || "").trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    res.status(400).json({ detail: "Inserisci un indirizzo email valido." });
+    return;
+  }
+  const names = buildPrivatoNameParts({
+    nome: b.nome,
+    cognome: b.cognome,
+    full_name: b.full_name,
+    name: b.name,
+    email,
+  });
+  if (!names.nome || names.full_name.length < 2) {
+    res.status(400).json({ detail: "Inserisci il nome dell'utente privato (almeno 2 caratteri)." });
+    return;
+  }
+
+  const telefono = String(b.telefono || "").trim();
+  const citta = String(b.citta || "").trim();
+  const provincia = String(b.provincia || "").trim().toUpperCase().slice(0, 10);
+  const cap = String(b.cap || "").trim();
+  const indirizzo = String(b.indirizzo || "").trim();
+  const noteAdmin = String(b.note_admin || "").trim();
+  const rawPassword = String(b.password || "").trim();
+  const pwHash = rawPassword.length >= 6 ? hashPassword(rawPassword) : `!admin-${newUuidOrHex()}`;
+  const createdAt = nowIso();
+
+  if (isNeonConfigured()) {
+    try {
+      const schemaMeta = await getNeonSchemaMeta();
+      const dup = await neonQuery(`SELECT id FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [email]);
+      if (dup.rows.length > 0) {
+        res.status(400).json({ detail: "Esiste già un account con questa email." });
+        return;
+      }
+      const id = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+      const inserted = await neonQuery(
+        `INSERT INTO profili (
+           id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+           citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, 'privato', $8,
+           $9, $10, $11, $12, FALSE, FALSE, TRUE, TRUE, FALSE, $13, $14::timestamptz
+         ) RETURNING *`,
+        [
+          id,
+          email,
+          pwHash,
+          names.name,
+          names.nome,
+          names.cognome,
+          names.full_name,
+          telefono,
+          citta,
+          provincia,
+          cap,
+          indirizzo,
+          noteAdmin,
+          createdAt,
+        ]
+      );
+      const item = mapProfiloRow(inserted.rows[0])!;
+      db.users.push({ ...item, password_hash: pwHash });
+      res.status(201).json({ ok: true, item });
+      return;
+    } catch (err: any) {
+      if (String(err?.code || "") === "23505") {
+        res.status(400).json({ detail: "Esiste già un account con questa email." });
+        return;
+      }
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante la creazione dell'utente privato.") });
+      return;
+    }
+  }
+
+  if (db.users.some((u) => u.email.toLowerCase() === email)) {
+    res.status(400).json({ detail: "Esiste già un account con questa email." });
+    return;
+  }
+  const userDoc = {
+    id: newId(),
+    email,
+    password_hash: pwHash,
+    name: names.name,
+    nome: names.nome,
+    cognome: names.cognome,
+    full_name: names.full_name,
+    role: "privato" as const,
+    telefono,
+    citta,
+    provincia,
+    cap,
+    indirizzo,
+    verificato: false,
+    verified: false,
+    attivo: true,
+    active: true,
+    suspended: false,
+    note_admin: noteAdmin,
+    created_at: createdAt,
+  };
+  db.users.push(userDoc);
+  res.status(201).json({ ok: true, item: cleanUser(userDoc) });
+});
+
+apiRouter.post("/admin/privati/import", requireAdminAccess, async (req, res) => {
+  const b = req.body || {};
+  const mode = String(b.mode || "upsert").toLowerCase() === "skip" ? "skip" : "upsert";
+  const formatRaw = String(b.format || "auto").toLowerCase();
+  const format = (["auto", "json", "csv"].includes(formatRaw) ? formatRaw : "auto") as "auto" | "json" | "csv";
+
+  let rawRows: Array<Record<string, any>> = [];
+  try {
+    if (Array.isArray(b.rows)) {
+      rawRows = b.rows;
+    } else if (Array.isArray(b.data)) {
+      rawRows = b.data;
+    } else if (typeof b.data === "string" && b.data.trim()) {
+      rawRows = parseImportPayload(b.data, format);
+    } else {
+      res.status(400).json({ detail: "Fornisci un payload JSON o CSV valido con almeno un utente privato." });
+      return;
+    }
+  } catch (err: any) {
+    res.status(400).json({ detail: err?.message || "Formato JSON/CSV non valido." });
+    return;
+  }
+
+  if (rawRows.length === 0) {
+    res.status(400).json({ detail: "Nessuna riga trovata da importare." });
+    return;
+  }
+  if (rawRows.length > 500) {
+    res.status(400).json({ detail: "Massimo 500 utenti privati per singola importazione." });
+    return;
+  }
+
+  const errors: Array<{ row: number; email?: string; error: string }> = [];
+  const preparedRows: Array<{
+    rowNumber: number;
+    email: string;
+    nome: string;
+    cognome: string;
+    full_name: string;
+    name: string;
+    telefono: string;
+    citta: string;
+    provincia: string;
+    cap: string;
+    indirizzo: string;
+    note_admin: string;
+    password_hash: string;
+  }> = [];
+  const seenEmails = new Set<string>();
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const raw = rawRows[i] || {};
+    const email = String(raw.email || "").trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      errors.push({ row: i + 1, email: email || undefined, error: "Indirizzo email mancante o non valido." });
+      continue;
+    }
+    if (seenEmails.has(email)) {
+      errors.push({ row: i + 1, email, error: "Email duplicata all'interno dello stesso file." });
+      continue;
+    }
+    seenEmails.add(email);
+
+    const names = buildPrivatoNameParts({
+      nome: raw.nome ?? raw.first_name,
+      cognome: raw.cognome ?? raw.last_name,
+      full_name: raw.full_name,
+      name: raw.name,
+      email,
+    });
+    if (!names.nome && !names.full_name) {
+      errors.push({ row: i + 1, email, error: "Nome mancante." });
+      continue;
+    }
+
+    const rawPw = String(raw.password || "").trim();
+    const pwHash = raw.password_hash
+      ? String(raw.password_hash).trim()
+      : rawPw
+        ? hashPassword(rawPw)
+        : `!imported-${newUuidOrHex()}`;
+
+    preparedRows.push({
+      rowNumber: i + 1,
+      email,
+      nome: names.nome,
+      cognome: names.cognome,
+      full_name: names.full_name,
+      name: names.name,
+      telefono: String(raw.telefono || raw.phone || "").trim(),
+      citta: String(raw.citta || raw.city || raw.comune || "").trim(),
+      provincia: String(raw.provincia || raw.prov || "").trim().toUpperCase().slice(0, 10),
+      cap: String(raw.cap || raw.postal_code || "").trim(),
+      indirizzo: String(raw.indirizzo || raw.address || "").trim(),
+      note_admin: String(raw.note_admin || raw.note || "").trim(),
+      password_hash: pwHash,
+    });
+  }
+
+  if (preparedRows.length === 0) {
+    res.status(400).json({
+      detail: errors[0]?.error || "Nessun utente privato valido trovato nelle righe fornite.",
+      errors,
+    });
+    return;
+  }
+
+  let imported = 0;
+  let updated = 0;
+  let skipped = 0;
+  const savedItems: any[] = [];
+
+  if (isNeonConfigured()) {
+    try {
+      const schemaMeta = await getNeonSchemaMeta();
+      await withNeonTransaction(async (client) => {
+        for (const r of preparedRows) {
+          const existingRes = await client.query(
+            `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+            [r.email]
+          );
+          const existing = existingRes.rows[0];
+          if (existing) {
+            if (String(existing.role || "privato").toLowerCase() !== "privato") {
+              errors.push({
+                row: r.rowNumber,
+                email: r.email,
+                error: "Email già associata ad un account aziendale o amministratore.",
+              });
+              skipped++;
+              continue;
+            }
+            if (mode === "skip") {
+              skipped++;
+              continue;
+            }
+            const upRes = await client.query(
+              `UPDATE profili
+               SET name = $1,
+                   nome = $2,
+                   cognome = $3,
+                   full_name = $4,
+                   telefono = $5,
+                   citta = $6,
+                   provincia = $7,
+                   cap = $8,
+                   indirizzo = $9,
+                   note_admin = CASE WHEN $10 <> '' THEN $10 ELSE note_admin END
+               WHERE id::text = $11
+               RETURNING *`,
+              [
+                r.name,
+                r.nome,
+                r.cognome,
+                r.full_name,
+                r.telefono,
+                r.citta,
+                r.provincia,
+                r.cap,
+                r.indirizzo,
+                r.note_admin,
+                String(existing.id),
+              ]
+            );
+            if (upRes.rows[0]) {
+              const mapped = mapProfiloRow(upRes.rows[0])!;
+              savedItems.push(mapped);
+            }
+            updated++;
+            continue;
+          }
+
+          const id = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+          const createdAt = nowIso();
+          const insRes = await client.query(
+            `INSERT INTO profili (
+               id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+               citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, 'privato', $8,
+               $9, $10, $11, $12, FALSE, FALSE, TRUE, TRUE, FALSE, $13, $14::timestamptz
+             ) RETURNING *`,
+            [
+              id,
+              r.email,
+              r.password_hash,
+              r.name,
+              r.nome,
+              r.cognome,
+              r.full_name,
+              r.telefono,
+              r.citta,
+              r.provincia,
+              r.cap,
+              r.indirizzo,
+              r.note_admin,
+              createdAt,
+            ]
+          );
+          if (insRes.rows[0]) {
+            const mapped = mapProfiloRow(insRes.rows[0])!;
+            savedItems.push(mapped);
+          }
+          imported++;
+        }
+      });
+
+      res.json({
+        ok: true,
+        imported,
+        updated,
+        skipped,
+        total_rows: rawRows.length,
+        errors,
+        items: savedItems,
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'importazione degli utenti privati.") });
+      return;
+    }
+  }
+
+  for (const r of preparedRows) {
+    const existing = db.users.find((u) => u.email.toLowerCase() === r.email);
+    if (existing) {
+      if (String(existing.role || "privato").toLowerCase() !== "privato") {
+        errors.push({
+          row: r.rowNumber,
+          email: r.email,
+          error: "Email già associata ad un account aziendale o amministratore.",
+        });
+        skipped++;
+        continue;
+      }
+      if (mode === "skip") {
+        skipped++;
+        continue;
+      }
+      existing.name = r.name;
+      existing.nome = r.nome;
+      existing.cognome = r.cognome;
+      existing.full_name = r.full_name;
+      existing.telefono = r.telefono;
+      existing.citta = r.citta;
+      existing.provincia = r.provincia;
+      existing.cap = r.cap;
+      existing.indirizzo = r.indirizzo;
+      if (r.note_admin) existing.note_admin = r.note_admin;
+      savedItems.push(cleanUser(existing));
+      updated++;
+      continue;
+    }
+    const created = {
+      id: newId(),
+      email: r.email,
+      password_hash: r.password_hash,
+      name: r.name,
+      nome: r.nome,
+      cognome: r.cognome,
+      full_name: r.full_name,
+      role: "privato" as const,
+      telefono: r.telefono,
+      citta: r.citta,
+      provincia: r.provincia,
+      cap: r.cap,
+      indirizzo: r.indirizzo,
+      verificato: false,
+      verified: false,
+      attivo: true,
+      active: true,
+      suspended: false,
+      note_admin: r.note_admin,
+      created_at: nowIso(),
+    };
+    db.users.push(created);
+    savedItems.push(cleanUser(created));
+    imported++;
+  }
+
+  res.json({
+    ok: true,
+    imported,
+    updated,
+    skipped,
+    total_rows: rawRows.length,
+    errors,
+    items: savedItems,
+  });
+});
+
+async function updateAdminPrivatoHandler(req: express.Request, res: express.Response) {
+  const privatoId = String(req.params.privato_id || "").trim();
+  const b = req.body || {};
+
+  if (isNeonConfigured()) {
+    try {
+      const existingRes = await neonQuery(`SELECT * FROM profili WHERE id::text = $1 LIMIT 1`, [privatoId]);
+      const cur = existingRes.rows[0];
+      if (!cur || String(cur.role || "privato").toLowerCase() !== "privato") {
+        res.status(404).json({ detail: "Utente privato non trovato." });
+        return;
+      }
+
+      const nextEmail = b.email !== undefined ? String(b.email || "").trim().toLowerCase() : String(cur.email);
+      if (!isValidEmail(nextEmail)) {
+        res.status(400).json({ detail: "Indirizzo email non valido." });
+        return;
+      }
+      if (nextEmail !== String(cur.email).toLowerCase()) {
+        const dup = await neonQuery(
+          `SELECT id FROM profili WHERE LOWER(email) = $1 AND id::text <> $2 LIMIT 1`,
+          [nextEmail, privatoId]
+        );
+        if (dup.rows.length > 0) {
+          res.status(400).json({ detail: "Esiste già un altro account con questa email." });
+          return;
+        }
+      }
+
+      const curMapped = mapProfiloRow(cur)!;
+      const names = buildPrivatoNameParts({
+        nome: b.nome !== undefined ? b.nome : curMapped.nome,
+        cognome: b.cognome !== undefined ? b.cognome : curMapped.cognome,
+        full_name: b.full_name,
+        name: b.name,
+        email: nextEmail,
+      });
+
+      const nextVerified =
+        b.verified !== undefined || b.verificato !== undefined
+          ? Boolean(b.verified ?? b.verificato)
+          : curMapped.verified;
+      const nextSuspended =
+        b.suspended !== undefined
+          ? Boolean(b.suspended)
+          : b.attivo !== undefined || b.active !== undefined
+            ? !Boolean(b.attivo ?? b.active)
+            : curMapped.suspended;
+      const nextAttivo = !nextSuspended;
+
+      const nextTelefono = b.telefono !== undefined ? String(b.telefono || "").trim() : curMapped.telefono;
+      const nextCitta = b.citta !== undefined ? String(b.citta || "").trim() : curMapped.citta;
+      const nextProvincia =
+        b.provincia !== undefined ? String(b.provincia || "").trim().toUpperCase().slice(0, 10) : curMapped.provincia;
+      const nextCap = b.cap !== undefined ? String(b.cap || "").trim() : curMapped.cap;
+      const nextIndirizzo = b.indirizzo !== undefined ? String(b.indirizzo || "").trim() : curMapped.indirizzo;
+      const nextNote = b.note_admin !== undefined ? String(b.note_admin || "").trim() : curMapped.note_admin;
+
+      const updatedRes = await neonQuery(
+        `UPDATE profili
+         SET email = $1,
+             name = $2,
+             nome = $3,
+             cognome = $4,
+             full_name = $5,
+             telefono = $6,
+             citta = $7,
+             provincia = $8,
+             cap = $9,
+             indirizzo = $10,
+             note_admin = $11,
+             verificato = $12,
+             verified = $13,
+             attivo = $14,
+             active = $15,
+             suspended = $16
+         WHERE id::text = $17
+         RETURNING *`,
+        [
+          nextEmail,
+          names.full_name || names.name,
+          names.nome,
+          names.cognome,
+          names.full_name,
+          nextTelefono,
+          nextCitta,
+          nextProvincia,
+          nextCap,
+          nextIndirizzo,
+          nextNote,
+          nextVerified,
+          nextVerified,
+          nextAttivo,
+          nextAttivo,
+          nextSuspended,
+          privatoId,
+        ]
+      );
+      const item = mapProfiloRow(updatedRes.rows[0])!;
+      const memIdx = db.users.findIndex((u) => u.id === privatoId);
+      if (memIdx >= 0) {
+        db.users[memIdx] = { ...db.users[memIdx], ...item };
+      }
+      res.json({ ok: true, item });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento dell'utente privato.") });
+      return;
+    }
+  }
+
+  const u = db.users.find((x) => x.id === privatoId && String(x.role || "privato").toLowerCase() === "privato");
+  if (!u) {
+    res.status(404).json({ detail: "Utente privato non trovato." });
+    return;
+  }
+  const nextEmail = b.email !== undefined ? String(b.email || "").trim().toLowerCase() : u.email;
+  if (!isValidEmail(nextEmail)) {
+    res.status(400).json({ detail: "Indirizzo email non valido." });
+    return;
+  }
+  if (nextEmail !== u.email.toLowerCase() && db.users.some((x) => x.id !== u.id && x.email.toLowerCase() === nextEmail)) {
+    res.status(400).json({ detail: "Esiste già un altro account con questa email." });
+    return;
+  }
+  const names = buildPrivatoNameParts({
+    nome: b.nome !== undefined ? b.nome : u.nome,
+    cognome: b.cognome !== undefined ? b.cognome : u.cognome,
+    full_name: b.full_name,
+    name: b.name,
+    email: nextEmail,
+  });
+  const curVerified = Boolean(u.verified ?? u.verificato ?? false);
+  const curSuspended = Boolean(u.suspended) || u.attivo === false || u.active === false;
+  const nextVerified = b.verified !== undefined || b.verificato !== undefined ? Boolean(b.verified ?? b.verificato) : curVerified;
+  const nextSuspended =
+    b.suspended !== undefined
+      ? Boolean(b.suspended)
+      : b.attivo !== undefined || b.active !== undefined
+        ? !Boolean(b.attivo ?? b.active)
+        : curSuspended;
+
+  u.email = nextEmail;
+  u.nome = names.nome;
+  u.cognome = names.cognome;
+  u.full_name = names.full_name;
+  u.name = names.full_name || names.name;
+  if (b.telefono !== undefined) u.telefono = String(b.telefono || "").trim();
+  if (b.citta !== undefined) u.citta = String(b.citta || "").trim();
+  if (b.provincia !== undefined) u.provincia = String(b.provincia || "").trim().toUpperCase().slice(0, 10);
+  if (b.cap !== undefined) u.cap = String(b.cap || "").trim();
+  if (b.indirizzo !== undefined) u.indirizzo = String(b.indirizzo || "").trim();
+  if (b.note_admin !== undefined) u.note_admin = String(b.note_admin || "").trim();
+  u.verified = nextVerified;
+  u.verificato = nextVerified;
+  u.suspended = nextSuspended;
+  u.attivo = !nextSuspended;
+  u.active = !nextSuspended;
+  res.json({ ok: true, item: cleanUser(u) });
+}
+
+apiRouter.put("/admin/privati/:privato_id", requireAdminAccess, updateAdminPrivatoHandler);
+apiRouter.patch("/admin/privati/:privato_id", requireAdminAccess, updateAdminPrivatoHandler);
+
+apiRouter.delete("/admin/privati/:privato_id", requireAdminAccess, async (req, res) => {
+  const privatoId = String(req.params.privato_id || "").trim();
+
+  if (isNeonConfigured()) {
+    try {
+      const existing = await neonQuery(`SELECT id, role FROM profili WHERE id::text = $1 LIMIT 1`, [privatoId]);
+      if (!existing.rows[0] || String(existing.rows[0].role || "privato").toLowerCase() !== "privato") {
+        res.status(404).json({ detail: "Utente privato non trovato." });
+        return;
+      }
+      await neonQuery(`DELETE FROM notifiche WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+      await neonQuery(`DELETE FROM preferiti WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+      await neonQuery(`DELETE FROM preferiti_annunci WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+      await neonQuery(`DELETE FROM profili WHERE id::text = $1 AND LOWER(COALESCE(role, 'privato')) = 'privato'`, [privatoId]);
+      const idx = db.users.findIndex((u) => u.id === privatoId);
+      if (idx >= 0) db.users.splice(idx, 1);
+      res.json({ ok: true, id: privatoId });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'eliminazione dell'utente privato.") });
+      return;
+    }
+  }
+
+  const idx = db.users.findIndex((u) => u.id === privatoId && String(u.role || "privato").toLowerCase() === "privato");
+  if (idx < 0) {
+    res.status(404).json({ detail: "Utente privato non trovato." });
+    return;
+  }
+  db.users.splice(idx, 1);
+  res.json({ ok: true, id: privatoId });
 });
 
 // ---------- ADMIN MERCATINO / PRODOTTI MARKETPLACE ----------

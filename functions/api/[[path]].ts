@@ -527,7 +527,7 @@ async function getAuthedUser(req: Request, url: URL) {
         `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
         [String(payload.sub)]
       );
-      if (!rows[0] || rows[0].suspended) return null;
+      if (!rows[0] || rows[0].suspended || rows[0].attivo === false || rows[0].active === false) return null;
       const mapped = mapProfiloRow(rows[0]);
       if (mapped) {
         const { password_hash: _dropPw, ...safeProfiloRow } = rows[0];
@@ -1105,12 +1105,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         try {
           const sql = await ensureNeonSchemaEdge();
           neonConnected = true;
-          const countResults = await sql.transaction((txn) =>
-            ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, []))
-          );
+          const countResults = await sql.transaction((txn) => [
+            ...ALLOWED_IMPORT_TABLES.map((tbl) => txn.query(`SELECT COUNT(*)::int AS c FROM ${tbl}`, [])),
+            txn.query(`SELECT COUNT(*)::int AS c FROM profili WHERE LOWER(COALESCE(role, 'privato')) = 'privato'`, []),
+          ]);
           ALLOWED_IMPORT_TABLES.forEach((tbl, idx) => {
             counts[tbl] = Number(countResults[idx]?.rows[0]?.c ?? 0);
           });
+          counts.privati = Number(countResults[ALLOWED_IMPORT_TABLES.length]?.rows[0]?.c ?? 0);
         } catch (err: any) {
           neonError = sanitizePgError(err, "Errore di connessione a Neon PostgreSQL.");
         }
@@ -1934,6 +1936,378 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         await edgeQuery(`DELETE FROM company_reviews WHERE azienda_id::text = $1`, [aziendaId]).catch(() => {});
         return jsonRes({ ok: true, id: aziendaId });
+      }
+
+      // ---------- ADMIN PRIVATI ----------
+      const buildPrivatoNamePartsEdge = (input: {
+        nome?: unknown;
+        cognome?: unknown;
+        full_name?: unknown;
+        name?: unknown;
+        email?: string;
+      }) => {
+        const rawNome = String(input.nome ?? "").trim();
+        const rawCognome = String(input.cognome ?? "").trim();
+        const rawFull = String(input.full_name ?? input.name ?? "").trim();
+        const parts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+        const nome = rawNome || parts[0] || "";
+        const cognome = rawCognome || (parts.length > 1 ? parts.slice(1).join(" ") : "");
+        const fullName = `${nome} ${cognome}`.trim() || rawFull || (input.email ? input.email.split("@")[0] : "");
+        const name = rawFull || fullName;
+        return { nome, cognome, full_name: fullName, name };
+      };
+
+      if (method === "GET" && path === "/admin/privati") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ items: [], total: 0, all_total: 0, verified_total: 0, pending_total: 0, suspended_total: 0 });
+        }
+        const q = String(url.searchParams.get("q") || "").trim();
+        const rawStatus = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+        const statusFilter = ["verified", "pending", "suspended"].includes(rawStatus) ? rawStatus : "all";
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+        const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+
+        const conditions: string[] = [`LOWER(COALESCE(role, 'privato')) = 'privato'`];
+        const params: any[] = [];
+        let pIdx = 1;
+
+        if (statusFilter === "verified") {
+          conditions.push(
+            `COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = TRUE`
+          );
+        } else if (statusFilter === "pending") {
+          conditions.push(
+            `COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = FALSE`
+          );
+        } else if (statusFilter === "suspended") {
+          conditions.push(
+            `(COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE OR COALESCE(active, TRUE) = FALSE)`
+          );
+        }
+
+        if (q) {
+          conditions.push(
+            `(id::text ILIKE $${pIdx} OR COALESCE(name, '') ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(cognome, '') ILIKE $${pIdx} OR COALESCE(full_name, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(telefono, '') ILIKE $${pIdx} OR COALESCE(citta, '') ILIKE $${pIdx} OR COALESCE(provincia, '') ILIKE $${pIdx} OR COALESCE(cap, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx})`
+          );
+          params.push(`%${q}%`);
+          pIdx++;
+        }
+
+        const whereSql = `WHERE ${conditions.join(" AND ")}`;
+        const [listRes, totalRes, countsRes] = await Promise.all([
+          edgeQuery(
+            `SELECT * FROM profili ${whereSql} ORDER BY created_at DESC, name ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+            [...params, limit, offset]
+          ),
+          edgeQuery(`SELECT COUNT(*)::int AS total FROM profili ${whereSql}`, params),
+          edgeQuery(
+            `SELECT
+               COUNT(*)::int AS all_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = TRUE)::int AS verified_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE AND COALESCE(active, TRUE) = TRUE AND COALESCE(verified, verificato, FALSE) = FALSE)::int AS pending_total,
+               COUNT(*) FILTER (WHERE COALESCE(suspended, FALSE) = TRUE OR COALESCE(attivo, TRUE) = FALSE OR COALESCE(active, TRUE) = FALSE)::int AS suspended_total
+             FROM profili
+             WHERE LOWER(COALESCE(role, 'privato')) = 'privato'`
+          ),
+        ]);
+
+        const c = countsRes.rows[0] || {};
+        return jsonRes({
+          items: listRes.rows.map((r: any) => mapProfiloRow(r)).filter(Boolean),
+          total: Number(totalRes.rows[0]?.total ?? 0),
+          all_total: Number(c.all_total ?? 0),
+          verified_total: Number(c.verified_total ?? 0),
+          pending_total: Number(c.pending_total ?? 0),
+          suspended_total: Number(c.suspended_total ?? 0),
+        });
+      }
+
+      if (method === "POST" && path === "/admin/privati") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const b = await readJsonBody(req);
+        const email = String(b.email || "").trim().toLowerCase();
+        if (!isValidEmail(email)) {
+          return jsonRes({ detail: "Inserisci un indirizzo email valido." }, 400);
+        }
+        const names = buildPrivatoNamePartsEdge({
+          nome: b.nome,
+          cognome: b.cognome,
+          full_name: b.full_name,
+          name: b.name,
+          email,
+        });
+        if (!names.nome || names.full_name.length < 2) {
+          return jsonRes({ detail: "Inserisci il nome dell'utente privato (almeno 2 caratteri)." }, 400);
+        }
+        const dup = await edgeQuery(`SELECT id FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [email]);
+        if (dup.rows.length > 0) {
+          return jsonRes({ detail: "Esiste già un account con questa email." }, 400);
+        }
+        const schemaMeta = await getEdgeSchemaMeta();
+        const id = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+        const rawPassword = String(b.password || "").trim();
+        const pwHash = rawPassword.length >= 6 ? hashPasswordCore(rawPassword) : `!admin-${newUuidOrHex()}`;
+        const createdAt = nowIsoCore();
+        try {
+          const inserted = await edgeQuery(
+            `INSERT INTO profili (
+               id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+               citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, 'privato', $8,
+               $9, $10, $11, $12, FALSE, FALSE, TRUE, TRUE, FALSE, $13, $14::timestamptz
+             ) RETURNING *`,
+            [
+              id,
+              email,
+              pwHash,
+              names.name,
+              names.nome,
+              names.cognome,
+              names.full_name,
+              String(b.telefono || "").trim(),
+              String(b.citta || "").trim(),
+              String(b.provincia || "").trim().toUpperCase().slice(0, 10),
+              String(b.cap || "").trim(),
+              String(b.indirizzo || "").trim(),
+              String(b.note_admin || "").trim(),
+              createdAt,
+            ]
+          );
+          return jsonRes({ ok: true, item: mapProfiloRow(inserted.rows[0]) }, 201);
+        } catch (err: any) {
+          if (String(err?.code || "") === "23505") {
+            return jsonRes({ detail: "Esiste già un account con questa email." }, 400);
+          }
+          throw err;
+        }
+      }
+
+      if (method === "POST" && path === "/admin/privati/import") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const b = await readJsonBody(req);
+        const mode = String(b.mode || "upsert").toLowerCase() === "skip" ? "skip" : "upsert";
+        const formatRaw = String(b.format || "auto").toLowerCase();
+        const format = (["auto", "json", "csv"].includes(formatRaw) ? formatRaw : "auto") as "auto" | "json" | "csv";
+
+        let rawRows: Array<Record<string, any>> = [];
+        try {
+          if (Array.isArray(b.rows)) {
+            rawRows = b.rows;
+          } else if (Array.isArray(b.data)) {
+            rawRows = b.data;
+          } else if (typeof b.data === "string" && b.data.trim()) {
+            rawRows = parseImportPayload(b.data, format);
+          } else {
+            return jsonRes({ detail: "Fornisci un payload JSON o CSV valido con almeno un utente privato." }, 400);
+          }
+        } catch (err: any) {
+          return jsonRes({ detail: err?.message || "Formato JSON/CSV non valido." }, 400);
+        }
+        if (rawRows.length === 0) {
+          return jsonRes({ detail: "Nessuna riga trovata da importare." }, 400);
+        }
+        if (rawRows.length > 500) {
+          return jsonRes({ detail: "Massimo 500 utenti privati per singola importazione." }, 400);
+        }
+
+        const errors: Array<{ row: number; email?: string; error: string }> = [];
+        const preparedRows: any[] = [];
+        const seenEmails = new Set<string>();
+        for (let i = 0; i < rawRows.length; i++) {
+          const raw = rawRows[i] || {};
+          const email = String(raw.email || "").trim().toLowerCase();
+          if (!isValidEmail(email)) {
+            errors.push({ row: i + 1, email: email || undefined, error: "Indirizzo email mancante o non valido." });
+            continue;
+          }
+          if (seenEmails.has(email)) {
+            errors.push({ row: i + 1, email, error: "Email duplicata all'interno dello stesso file." });
+            continue;
+          }
+          seenEmails.add(email);
+          const names = buildPrivatoNamePartsEdge({
+            nome: raw.nome ?? raw.first_name,
+            cognome: raw.cognome ?? raw.last_name,
+            full_name: raw.full_name,
+            name: raw.name,
+            email,
+          });
+          if (!names.nome && !names.full_name) {
+            errors.push({ row: i + 1, email, error: "Nome mancante." });
+            continue;
+          }
+          const rawPw = String(raw.password || "").trim();
+          const pwHash = raw.password_hash
+            ? String(raw.password_hash).trim()
+            : rawPw
+              ? hashPasswordCore(rawPw)
+              : `!imported-${newUuidOrHex()}`;
+          preparedRows.push({
+            rowNumber: i + 1,
+            email,
+            nome: names.nome,
+            cognome: names.cognome,
+            full_name: names.full_name,
+            name: names.name,
+            telefono: String(raw.telefono || raw.phone || "").trim(),
+            citta: String(raw.citta || raw.city || raw.comune || "").trim(),
+            provincia: String(raw.provincia || raw.prov || "").trim().toUpperCase().slice(0, 10),
+            cap: String(raw.cap || raw.postal_code || "").trim(),
+            indirizzo: String(raw.indirizzo || raw.address || "").trim(),
+            note_admin: String(raw.note_admin || raw.note || "").trim(),
+            password_hash: pwHash,
+          });
+        }
+        if (preparedRows.length === 0) {
+          return jsonRes({ detail: errors[0]?.error || "Nessun utente privato valido trovato nelle righe fornite.", errors }, 400);
+        }
+
+        const schemaMeta = await getEdgeSchemaMeta();
+        let imported = 0;
+        let updated = 0;
+        let skipped = 0;
+        const savedItems: any[] = [];
+        for (const r of preparedRows) {
+          const existingRes = await edgeQuery(`SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [r.email]);
+          const existing = existingRes.rows[0];
+          if (existing) {
+            if (String(existing.role || "privato").toLowerCase() !== "privato") {
+              errors.push({
+                row: r.rowNumber,
+                email: r.email,
+                error: "Email già associata ad un account aziendale o amministratore.",
+              });
+              skipped++;
+              continue;
+            }
+            if (mode === "skip") {
+              skipped++;
+              continue;
+            }
+            const upRes = await edgeQuery(
+              `UPDATE profili
+               SET name = $1, nome = $2, cognome = $3, full_name = $4, telefono = $5,
+                   citta = $6, provincia = $7, cap = $8, indirizzo = $9,
+                   note_admin = CASE WHEN $10 <> '' THEN $10 ELSE note_admin END
+               WHERE id::text = $11
+               RETURNING *`,
+              [r.name, r.nome, r.cognome, r.full_name, r.telefono, r.citta, r.provincia, r.cap, r.indirizzo, r.note_admin, String(existing.id)]
+            );
+            if (upRes.rows[0]) savedItems.push(mapProfiloRow(upRes.rows[0]));
+            updated++;
+            continue;
+          }
+          const id = adaptIdForColumn(schemaMeta, "profili", "id", null, { allowNull: false, generateIfEmpty: true })!;
+          const insRes = await edgeQuery(
+            `INSERT INTO profili (
+               id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+               citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, 'privato', $8,
+               $9, $10, $11, $12, FALSE, FALSE, TRUE, TRUE, FALSE, $13, $14::timestamptz
+             ) RETURNING *`,
+            [id, r.email, r.password_hash, r.name, r.nome, r.cognome, r.full_name, r.telefono, r.citta, r.provincia, r.cap, r.indirizzo, r.note_admin, nowIsoCore()]
+          );
+          if (insRes.rows[0]) savedItems.push(mapProfiloRow(insRes.rows[0]));
+          imported++;
+        }
+        return jsonRes({ ok: true, imported, updated, skipped, total_rows: rawRows.length, errors, items: savedItems });
+      }
+
+      const adminPrivatoMatch = path.match(/^\/admin\/privati\/([^/]+)$/);
+      if (adminPrivatoMatch && (method === "PUT" || method === "PATCH")) {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const privatoId = decodeURIComponent(adminPrivatoMatch[1]).trim();
+        const b = await readJsonBody(req);
+        const existingRes = await edgeQuery(`SELECT * FROM profili WHERE id::text = $1 LIMIT 1`, [privatoId]);
+        const cur = existingRes.rows[0];
+        if (!cur || String(cur.role || "privato").toLowerCase() !== "privato") {
+          return jsonRes({ detail: "Utente privato non trovato." }, 404);
+        }
+        const nextEmail = b.email !== undefined ? String(b.email || "").trim().toLowerCase() : String(cur.email);
+        if (!isValidEmail(nextEmail)) {
+          return jsonRes({ detail: "Indirizzo email non valido." }, 400);
+        }
+        if (nextEmail !== String(cur.email).toLowerCase()) {
+          const dup = await edgeQuery(
+            `SELECT id FROM profili WHERE LOWER(email) = $1 AND id::text <> $2 LIMIT 1`,
+            [nextEmail, privatoId]
+          );
+          if (dup.rows.length > 0) {
+            return jsonRes({ detail: "Esiste già un altro account con questa email." }, 400);
+          }
+        }
+        const curMapped = mapProfiloRow(cur)!;
+        const names = buildPrivatoNamePartsEdge({
+          nome: b.nome !== undefined ? b.nome : curMapped.nome,
+          cognome: b.cognome !== undefined ? b.cognome : curMapped.cognome,
+          full_name: b.full_name,
+          name: b.name,
+          email: nextEmail,
+        });
+        const nextVerified =
+          b.verified !== undefined || b.verificato !== undefined
+            ? Boolean(b.verified ?? b.verificato)
+            : curMapped.verified;
+        const nextSuspended =
+          b.suspended !== undefined
+            ? Boolean(b.suspended)
+            : b.attivo !== undefined || b.active !== undefined
+              ? !Boolean(b.attivo ?? b.active)
+              : curMapped.suspended;
+        const nextAttivo = !nextSuspended;
+
+        const updatedRes = await edgeQuery(
+          `UPDATE profili
+           SET email = $1, name = $2, nome = $3, cognome = $4, full_name = $5, telefono = $6,
+               citta = $7, provincia = $8, cap = $9, indirizzo = $10, note_admin = $11,
+               verificato = $12, verified = $13, attivo = $14, active = $15, suspended = $16
+           WHERE id::text = $17
+           RETURNING *`,
+          [
+            nextEmail,
+            names.full_name || names.name,
+            names.nome,
+            names.cognome,
+            names.full_name,
+            b.telefono !== undefined ? String(b.telefono || "").trim() : curMapped.telefono,
+            b.citta !== undefined ? String(b.citta || "").trim() : curMapped.citta,
+            b.provincia !== undefined ? String(b.provincia || "").trim().toUpperCase().slice(0, 10) : curMapped.provincia,
+            b.cap !== undefined ? String(b.cap || "").trim() : curMapped.cap,
+            b.indirizzo !== undefined ? String(b.indirizzo || "").trim() : curMapped.indirizzo,
+            b.note_admin !== undefined ? String(b.note_admin || "").trim() : curMapped.note_admin,
+            nextVerified,
+            nextVerified,
+            nextAttivo,
+            nextAttivo,
+            nextSuspended,
+            privatoId,
+          ]
+        );
+        return jsonRes({ ok: true, item: mapProfiloRow(updatedRes.rows[0]) });
+      }
+
+      if (adminPrivatoMatch && method === "DELETE") {
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
+        }
+        const privatoId = decodeURIComponent(adminPrivatoMatch[1]).trim();
+        const existing = await edgeQuery(`SELECT id, role FROM profili WHERE id::text = $1 LIMIT 1`, [privatoId]);
+        if (!existing.rows[0] || String(existing.rows[0].role || "privato").toLowerCase() !== "privato") {
+          return jsonRes({ detail: "Utente privato non trovato." }, 404);
+        }
+        await edgeQuery(`DELETE FROM notifiche WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+        await edgeQuery(`DELETE FROM preferiti WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+        await edgeQuery(`DELETE FROM preferiti_annunci WHERE user_id::text = $1`, [privatoId]).catch(() => {});
+        await edgeQuery(`DELETE FROM profili WHERE id::text = $1 AND LOWER(COALESCE(role, 'privato')) = 'privato'`, [privatoId]);
+        return jsonRes({ ok: true, id: privatoId });
       }
 
       if (method === "GET" && path === "/admin/mercatino") {
@@ -3240,12 +3614,39 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const createdAt = nowIsoCore();
 
       let userInsert: any;
+      const rawProfNome = String(body.nome || "").trim();
+      const rawProfCognome = String(body.cognome || "").trim();
+      const profNameParts = name.split(/\s+/).filter(Boolean);
+      const profNome = rawProfNome || profNameParts[0] || "";
+      const profCognome = rawProfCognome || (profNameParts.length > 1 ? profNameParts.slice(1).join(" ") : "");
+      const profFullName = `${profNome} ${profCognome}`.trim() || name;
       try {
         userInsert = await edgeQuery(
-          `INSERT INTO profili (id, email, password_hash, name, role, telefono, suspended, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)
-           RETURNING id, email, name, role, telefono, avatar_url, suspended, created_at`,
-          [userId, email, passwordHash, name, role, telefono, createdAt]
+          `INSERT INTO profili (
+             id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+           )
+           VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8, $9,
+             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '', $14::timestamptz
+           )
+           RETURNING *`,
+          [
+            userId,
+            email,
+            passwordHash,
+            name,
+            profNome,
+            profCognome,
+            profFullName,
+            role,
+            telefono,
+            String(body.citta || "").trim(),
+            String(body.provincia || "").trim().toUpperCase().slice(0, 10),
+            String(body.cap || "").trim(),
+            String(body.indirizzo || "").trim(),
+            createdAt,
+          ]
         );
       } catch (err: any) {
         if (String(err?.code || "") === "23505") {
@@ -3320,16 +3721,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
       const { rows } = await edgeQuery(
-        `SELECT id, email, password_hash, name, role, telefono, avatar_url, suspended, deve_cambiare_password, created_at
-         FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
+        `SELECT * FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
         [email]
       );
       const row = rows[0];
       if (!row || !verifyPasswordCore(password, row.password_hash)) {
         return jsonRes({ detail: "Email o password non corrette" }, 401);
       }
-      if (row.suspended) {
-        return jsonRes({ detail: "Account sospeso. Contatta l'assistenza." }, 403);
+      if (row.suspended || row.attivo === false || row.active === false) {
+        return jsonRes({ detail: "Account sospeso o disattivato. Contatta l'assistenza." }, 403);
       }
       const mappedUser = mapProfiloRow(row)!;
       const resolvedAz = mappedUser.role === "azienda" ? await resolveAziendaForUserEdge(mappedUser) : null;
@@ -3395,11 +3795,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes({ detail: "Sessione scaduta, effettua nuovamente il login" }, 401);
       }
       const { rows } = await edgeQuery(
-        `SELECT id, email, suspended FROM profili WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, email, suspended, attivo, active FROM profili WHERE id::text = $1 LIMIT 1`,
         [String(payload.sub)]
       );
       const u = rows[0];
-      if (!u || u.suspended) return jsonRes({ detail: "Account non attivo" }, 401);
+      if (!u || u.suspended || u.attivo === false || u.active === false) return jsonRes({ detail: "Account non attivo o sospeso" }, 401);
       const headers = new Headers();
       const tokens = appendAuthCookies(headers, req, String(u.id), String(u.email));
       return jsonRes(tokens, 200, headers);
@@ -3908,8 +4308,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
         const [jobRes, companyRevRes] = await Promise.all([
           edgeQuery(
-            `SELECT id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at
-             FROM recensioni WHERE azienda_id::text = $1 ORDER BY created_at DESC LIMIT 50`,
+            `SELECT r.id, r.richiesta_id, r.azienda_id, r.client_id, r.client_name, r.voto, r.commento, r.created_at,
+                    COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                    p.avatar_url AS client_avatar_url,
+                    COALESCE(p.citta, '') AS client_citta
+             FROM recensioni r
+             LEFT JOIN profili p ON p.id::text = r.client_id::text
+             WHERE r.azienda_id::text = $1
+             ORDER BY r.created_at DESC
+             LIMIT 50`,
             [aziendaId]
           ),
           edgeQuery(
@@ -3920,26 +4327,31 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [aziendaId]
           ),
         ]);
-        const normalizedJob = jobRes.rows.map((r: any) => ({
-          id: String(r.id),
-          richiesta_id: r.richiesta_id || null,
-          azienda_id: String(r.azienda_id || aziendaId),
-          azienda_nome: azNome,
-          client_id: r.client_id || null,
-          client_name: String(r.client_name || "").trim(),
-          author_name: String(r.client_name || "").trim(),
-          author_meta: null,
-          avatar_url: null,
-          voto: Number(r.voto) || 5,
-          rating: Number(r.voto) || 5,
-          commento: String(r.commento || "").trim(),
-          comment: String(r.commento || "").trim(),
-          positiva: null,
-          location: null,
-          service_category: null,
-          period_label: null,
-          created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
-        }));
+        const normalizedJob = jobRes.rows.map((r: any) => {
+          const clientVerified = Boolean(r.client_verified);
+          return {
+            id: String(r.id),
+            richiesta_id: r.richiesta_id || null,
+            azienda_id: String(r.azienda_id || aziendaId),
+            azienda_nome: azNome,
+            client_id: r.client_id || null,
+            client_name: String(r.client_name || "").trim(),
+            client_verified: clientVerified,
+            author_name: String(r.client_name || "").trim(),
+            author_badge: clientVerified ? "Cliente verificato" : "Cliente",
+            author_meta: null,
+            avatar_url: r.client_avatar_url ? String(r.client_avatar_url) : null,
+            voto: Number(r.voto) || 5,
+            rating: Number(r.voto) || 5,
+            commento: String(r.commento || "").trim(),
+            comment: String(r.commento || "").trim(),
+            positiva: null,
+            location: r.client_citta ? String(r.client_citta).trim() : null,
+            service_category: null,
+            period_label: null,
+            created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+          };
+        });
         const normalizedCompany = companyRevRes.rows.map((r: any) => {
           const mapped = mapCompanyReviewRow(r)!;
           return {
@@ -5425,10 +5837,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           created_at: rc.created_at instanceof Date ? rc.created_at.toISOString() : String(rc.created_at || nowIsoCore()),
         });
       }
+      const clientVerified = Boolean((user as any).verified ?? (user as any).verificato ?? false);
       return jsonRes(
         reqRes.rows.map((r: any) => {
           const mapped = mapRichiestaRow(r)!;
-          return { ...mapped, risposte: rispByReq.get(mapped.id) || [], recensione: recByReq.get(mapped.id) || null };
+          return { ...mapped, client_verified: clientVerified, risposte: rispByReq.get(mapped.id) || [], recensione: recByReq.get(mapped.id) || null };
         })
       );
     }
@@ -5443,19 +5856,24 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const azCats = Array.isArray(resolved.mapped.categorie) ? resolved.mapped.categorie : [];
         const [reqRes, rispRes] = await Promise.all([
           edgeQuery(
-            `SELECT id, client_id, client_name, titolo, categoria, sottocategoria, zona, budget, descrizione, urgente, stato, risposte_count, risposta_accettata, foto, created_at
-             FROM richieste
-             ORDER BY created_at DESC
+            `SELECT rq.id, rq.client_id, rq.client_name, rq.titolo, rq.categoria, rq.sottocategoria, rq.zona, rq.budget, rq.descrizione, rq.urgente, rq.stato, rq.risposte_count, rq.risposta_accettata, rq.foto, rq.created_at,
+                    COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                    (COALESCE(p.suspended, FALSE) = TRUE OR COALESCE(p.attivo, TRUE) = FALSE OR COALESCE(p.active, TRUE) = FALSE) AS client_suspended
+             FROM richieste rq
+             LEFT JOIN profili p ON p.id::text = rq.client_id::text
+             ORDER BY rq.created_at DESC
              LIMIT 100`
           ).catch(() => ({ rows: [] as any[] })),
           edgeQuery(`SELECT id, richiesta_id FROM risposte WHERE azienda_id::text = $1`, [azId]).catch(() => ({ rows: [] as any[] })),
         ]);
         const respondedMap = new Map<string, string>(rispRes.rows.map((x: any) => [String(x.richiesta_id), String(x.id)]));
+        const suspendedByReq = new Map<string, boolean>(reqRes.rows.map((x: any) => [String(x.id), Boolean(x.client_suspended)]));
+        const verifiedByReq = new Map<string, boolean>(reqRes.rows.map((x: any) => [String(x.id), Boolean(x.client_verified)]));
         const out = reqRes.rows
           .map((r: any) => mapRichiestaRow(r))
           .filter((r: any): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
-          .filter((r: any) => respondedMap.has(r.id) || (r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria)))
-          .map((r: any) => ({ ...r, risposto: respondedMap.has(r.id), risposta_id: respondedMap.get(r.id) || null }));
+          .filter((r: any) => respondedMap.has(r.id) || (!suspendedByReq.get(r.id) && r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria)))
+          .map((r: any) => ({ ...r, client_verified: Boolean(verifiedByReq.get(r.id)), risposto: respondedMap.has(r.id), risposta_id: respondedMap.get(r.id) || null }));
         return jsonRes(out);
       } catch {
         return jsonRes([]);

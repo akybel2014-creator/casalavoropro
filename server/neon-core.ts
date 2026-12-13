@@ -1540,10 +1540,22 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL DEFAULT '',
+    nome TEXT DEFAULT '',
+    cognome TEXT DEFAULT '',
+    full_name TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'privato',
     telefono TEXT DEFAULT '',
+    citta TEXT DEFAULT '',
+    provincia TEXT DEFAULT '',
+    cap TEXT DEFAULT '',
+    indirizzo TEXT DEFAULT '',
     avatar_url TEXT,
+    verificato BOOLEAN NOT NULL DEFAULT FALSE,
+    verified BOOLEAN NOT NULL DEFAULT FALSE,
+    attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    note_admin TEXT DEFAULT '',
     deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
@@ -1551,10 +1563,22 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS email TEXT,
     ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS nome TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS cognome TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS full_name TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'privato',
     ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS citta TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS provincia TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS cap TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+    ADD COLUMN IF NOT EXISTS verificato BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS note_admin TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS aziende (
@@ -2197,14 +2221,38 @@ export function mapProfiloRow(r: any) {
       : rawRole === "admin"
         ? "admin"
         : "privato";
+  const rawName = String(r.name || "").trim();
+  const rawFull = String(r.full_name || "").trim();
+  const rawNome = String(r.nome || "").trim();
+  const rawCognome = String(r.cognome || "").trim();
+  const baseFull = rawFull || `${rawNome} ${rawCognome}`.trim() || rawName;
+  const parts = baseFull ? baseFull.split(/\s+/).filter(Boolean) : [];
+  const nome = rawNome || parts[0] || "";
+  const cognome = rawCognome || (parts.length > 1 ? parts.slice(1).join(" ") : "");
+  const fullName = baseFull || `${nome} ${cognome}`.trim();
+  const name = rawName || fullName;
+  const isVerified = Boolean(r.verified ?? r.verificato ?? false);
+  const isSuspended = Boolean(r.suspended) || r.attivo === false || r.active === false;
   return {
     id: String(r.id),
     email: String(r.email),
-    name: String(r.name || ""),
+    name,
+    nome,
+    cognome,
+    full_name: fullName,
     role,
-    telefono: r.telefono || "",
+    telefono: String(r.telefono || "").trim(),
+    citta: String(r.citta || "").trim(),
+    provincia: String(r.provincia || "").trim(),
+    cap: String(r.cap || "").trim(),
+    indirizzo: String(r.indirizzo || "").trim(),
+    note_admin: String(r.note_admin || "").trim(),
     avatar_url: r.avatar_url || null,
-    suspended: Boolean(r.suspended),
+    verificato: isVerified,
+    verified: isVerified,
+    attivo: !isSuspended,
+    active: !isSuspended,
+    suspended: isSuspended,
     deve_cambiare_password: Boolean(r.deve_cambiare_password),
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
@@ -2923,7 +2971,30 @@ export type NeonColumnMeta = {
 export type NeonSchemaMeta = Record<string, Record<string, NeonColumnMeta>>;
 
 export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
-  profili: ["id", "email", "password_hash", "name", "role", "telefono", "avatar_url", "suspended", "deve_cambiare_password", "created_at"],
+  profili: [
+    "id",
+    "email",
+    "password_hash",
+    "name",
+    "nome",
+    "cognome",
+    "full_name",
+    "role",
+    "telefono",
+    "citta",
+    "provincia",
+    "cap",
+    "indirizzo",
+    "avatar_url",
+    "verificato",
+    "verified",
+    "attivo",
+    "active",
+    "suspended",
+    "note_admin",
+    "deve_cambiare_password",
+    "created_at",
+  ],
   aziende: [
     "id",
     "owner_id",
@@ -3752,7 +3823,14 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     if (!email || !email.includes("@")) {
       throw new Error("Ogni riga della tabella 'profili' deve avere un'email valida.");
     }
-    const name = String(raw.name || raw.nome || email.split("@")[0]).trim();
+    const rawNome = String(raw.nome || raw.first_name || "").trim();
+    const rawCognome = String(raw.cognome || raw.last_name || "").trim();
+    const rawFull = String(raw.full_name || raw.name || "").trim();
+    const derivedParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+    const nome = rawNome || derivedParts[0] || email.split("@")[0];
+    const cognome = rawCognome || (derivedParts.length > 1 ? derivedParts.slice(1).join(" ") : "");
+    const fullName = rawFull || `${nome} ${cognome}`.trim() || nome;
+    const name = String(raw.name || fullName).trim();
     const roleRaw = String(raw.role || raw.ruolo || "privato").trim().toLowerCase();
     const role = ["privato", "azienda", "admin"].includes(roleRaw) ? roleRaw : "privato";
     const passwordHash = raw.password_hash
@@ -3760,16 +3838,35 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       : raw.password
       ? hashPasswordCore(String(raw.password))
       : `!imported-${newUuidOrHex()}`;
+    const isVerified = role === "privato" ? false : normalizeBoolean(raw.verified ?? raw.verificato, false);
+    const isSuspended =
+      role === "privato"
+        ? false
+        : normalizeBoolean(raw.suspended, false) ||
+          (raw.attivo !== undefined ? !normalizeBoolean(raw.attivo, true) : false) ||
+          (raw.active !== undefined ? !normalizeBoolean(raw.active, true) : false);
 
     return {
       id,
       email,
       password_hash: passwordHash,
       name,
+      nome,
+      cognome,
+      full_name: fullName,
       role,
-      telefono: String(raw.telefono || "").trim(),
+      telefono: String(raw.telefono || raw.phone || "").trim(),
+      citta: String(raw.citta || raw.city || raw.comune || "").trim(),
+      provincia: String(raw.provincia || raw.prov || "").trim().toUpperCase().slice(0, 10),
+      cap: String(raw.cap || raw.postal_code || "").trim(),
+      indirizzo: String(raw.indirizzo || raw.address || "").trim(),
       avatar_url: raw.avatar_url ? String(raw.avatar_url).trim() : null,
-      suspended: normalizeBoolean(raw.suspended, false),
+      verificato: isVerified,
+      verified: isVerified,
+      attivo: !isSuspended,
+      active: !isSuspended,
+      suspended: isSuspended,
+      note_admin: String(raw.note_admin || raw.note || "").trim(),
       created_at: raw.created_at ? String(raw.created_at).trim() : now,
     };
   }
@@ -4042,25 +4139,57 @@ export function buildImportStatement(
         ? `ON CONFLICT (id) DO UPDATE SET
              email = EXCLUDED.email,
              name = EXCLUDED.name,
+             nome = EXCLUDED.nome,
+             cognome = EXCLUDED.cognome,
+             full_name = EXCLUDED.full_name,
              role = EXCLUDED.role,
              telefono = EXCLUDED.telefono,
+             citta = EXCLUDED.citta,
+             provincia = EXCLUDED.provincia,
+             cap = EXCLUDED.cap,
+             indirizzo = EXCLUDED.indirizzo,
              avatar_url = COALESCE(EXCLUDED.avatar_url, profili.avatar_url),
-             suspended = EXCLUDED.suspended`
+             verificato = EXCLUDED.verificato,
+             verified = EXCLUDED.verified,
+             attivo = EXCLUDED.attivo,
+             active = EXCLUDED.active,
+             suspended = EXCLUDED.suspended,
+             note_admin = EXCLUDED.note_admin`
         : `ON CONFLICT DO NOTHING`;
 
     return {
-      text: `INSERT INTO profili (id, email, password_hash, name, role, telefono, avatar_url, suspended, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
+      text: `INSERT INTO profili (
+         id, email, password_hash, name, nome, cognome, full_name, role, telefono,
+         citta, provincia, cap, indirizzo, avatar_url, verificato, verified,
+         attivo, active, suspended, note_admin, created_at
+       )
+       VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8, $9,
+         $10, $11, $12, $13, $14, $15, $16,
+         $17, $18, $19, $20, $21::timestamptz
+       )
        ${conflictSql}`,
       params: [
         profIdVal,
         row.email,
         row.password_hash,
         row.name,
+        row.nome || "",
+        row.cognome || "",
+        row.full_name || row.name,
         row.role,
         row.telefono,
+        row.citta || "",
+        row.provincia || "",
+        row.cap || "",
+        row.indirizzo || "",
         row.avatar_url,
-        row.suspended,
+        Boolean(row.verificato),
+        Boolean(row.verified),
+        row.attivo !== false,
+        row.active !== false,
+        Boolean(row.suspended),
+        row.note_admin || "",
         row.created_at,
       ],
     };

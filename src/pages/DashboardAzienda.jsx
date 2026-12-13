@@ -446,6 +446,11 @@ export default function DashboardAzienda() {
                                             )}
                                             {r.budget && <span>Budget: {r.budget}</span>}
                                             <span>Cliente: {r.client_name}</span>
+                                            {r.client_verified && (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                                    <ShieldCheck className="h-3 w-3" /> Privato verificato
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2">

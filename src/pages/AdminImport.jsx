@@ -21,6 +21,7 @@ import {
     Send,
     Copy,
     UserPlus,
+    Users,
     Package,
     Plus,
     Trash2,
@@ -35,6 +36,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import AdminAziendePanel from "@/components/admin/AdminAziendePanel";
+import AdminPrivatiPanel from "@/components/admin/AdminPrivatiPanel";
 import AdminMercatinoPanel from "@/components/admin/AdminMercatinoPanel";
 import AdminNuovoProdottoPanel from "@/components/admin/AdminNuovoProdottoPanel";
 
@@ -131,9 +133,16 @@ const JSON_SAMPLES = {
             {
                 id: "prof-demo-1",
                 email: "cliente.demo@example.it",
-                name: "Marco Rossi",
+                nome: "Marco",
+                cognome: "Rossi",
                 role: "privato",
                 telefono: "+39 333 1234567",
+                citta: "Milano",
+                provincia: "MI",
+                cap: "20121",
+                indirizzo: "Via Dante 14",
+                verificato: false,
+                attivo: true,
             },
         ],
         null,
@@ -187,8 +196,8 @@ const CSV_SAMPLES = {
 az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,false,"[]"`,
     mercatino: `id,tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,comune,prezzo,unita_misura,disponibile,foto
 merc-csv-1,nuovo,nuovo,"Sedile doccia ribaltabile acciaio inox",Bagno,"Bagni per disabili > Sedili doccia",bagno/bagni-per-disabili/sedili-doccia,Vicenza,185,fisso,true,"[]"`,
-    profili: `id,email,name,role,telefono
-prof-csv-1,mario.verdi@example.it,Mario Verdi,privato,+39 340 0001112`,
+    profili: `id,email,nome,cognome,role,telefono,citta,provincia,cap,indirizzo,verificato,attivo
+prof-csv-1,mario.verdi@example.it,Mario,Verdi,privato,+39 340 0001112,Torino,TO,10121,"Via Roma 22",false,true`,
     statistiche_sito: `id,count,metadata
 homepage_visits,1500,"{""source"":""csv""}"`,
     recensioni: `id,azienda_id,client_name,voto,commento
@@ -433,7 +442,7 @@ export default function AdminImport() {
     const [activeTab, setActiveTab] = useState(() => {
         try {
             const tab = new URLSearchParams(window.location.search).get("tab");
-            if (["aziende", "mercatino", "nuovo", "import", "artigiano-link"].includes(tab || "")) {
+            if (["aziende", "privati", "mercatino", "nuovo", "import", "artigiano-link"].includes(tab || "")) {
                 return tab;
             }
         } catch {
@@ -752,6 +761,7 @@ export default function AdminImport() {
         preview?.preview && preview.preview.length > 0 ? Object.keys(preview.preview[0]) : [];
 
     const aziendeTotalBadge = status?.counts?.aziende;
+    const privatiTotalBadge = status?.counts?.privati;
     const mercatinoTotalBadge = status?.counts?.mercatino;
 
     return (
@@ -882,6 +892,19 @@ export default function AdminImport() {
                             </button>
                             <button
                                 type="button"
+                                data-testid="admin-tab-privati"
+                                onClick={() => setActiveTab("privati")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "privati"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <Users className="h-4 w-4" />
+                                Privati {privatiTotalBadge !== undefined ? `(${privatiTotalBadge})` : ""}
+                            </button>
+                            <button
+                                type="button"
                                 data-testid="admin-tab-mercatino"
                                 onClick={() => setActiveTab("mercatino")}
                                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
@@ -936,6 +959,15 @@ export default function AdminImport() {
 
                         {activeTab === "aziende" && (
                             <AdminAziendePanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCountsChanged={loadStatus}
+                            />
+                        )}
+
+                        {activeTab === "privati" && (
+                            <AdminPrivatiPanel
                                 authorized={status.authorized}
                                 adminHeaders={adminHeaders}
                                 onUnauthorized={handleUnauthorizedIfNeeded}

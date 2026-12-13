@@ -8,9 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function CompanyReviewsSection({
     id = "recensioni",
-    eyebrow = "Recensioni verificate",
-    title = "Cosa dicono i clienti di CasaLavoroPRO",
-    subtitle = "Opinioni reali di privati e imprese che hanno utilizzato la piattaforma per lavori in casa, preventivi e noleggio attrezzature.",
+    eyebrow = "RECENSIONI VERIFICATE",
+    title = "Cosa dicono i clienti delle aziende iscritte in Casa Lavoro PRO",
+    subtitle = "Opinioni reali di privati che hanno utilizzato la piattaforma per lavori in casa, preventivi e noleggio attrezzature.",
     maxItems = 6,
     variant = "default",
     category = "",

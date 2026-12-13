@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag } from "lucide-react";
+import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -214,7 +214,24 @@ export default function DashboardPrivato() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                         <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Area privati</p>
-                        <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">Ciao {user?.name}</h1>
+                        <div className="mt-1 flex flex-wrap items-center gap-3">
+                            <h1 className="font-display font-black text-3xl text-white tracking-tight">Ciao {user?.name}</h1>
+                            {user?.verified || user?.verificato ? (
+                                <span
+                                    data-testid="privato-verified-badge"
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300"
+                                >
+                                    <ShieldCheck className="h-3.5 w-3.5" /> Privato verificato
+                                </span>
+                            ) : (
+                                <span
+                                    data-testid="privato-pending-badge"
+                                    className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs font-medium text-slate-400"
+                                >
+                                    <Clock className="h-3.5 w-3.5" /> In attesa di verifica
+                                </span>
+                            )}
+                        </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                         <Button asChild data-testid="dashboard-new-request-button"

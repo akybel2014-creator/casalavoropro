@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -73,6 +73,11 @@ function RecensioneBox({ richiesta, accettata, onDone }) {
 
 export default function DashboardPrivato() {
     const { user } = useAuth();
+    const [searchParams] = useSearchParams();
+    const initialTabParam = searchParams.get("tab") || "";
+    const initialTab = ["richieste", "preferite", "noleggi", "vendo", "notifiche"].includes(initialTabParam)
+        ? initialTabParam
+        : "richieste";
     const [richieste, setRichieste] = useState(null);
     const [notifiche, setNotifiche] = useState([]);
     const [unreadChat, setUnreadChat] = useState({});
@@ -241,7 +246,7 @@ export default function DashboardPrivato() {
                     </div>
                 </div>
 
-                <Tabs defaultValue="richieste" className="mt-8">
+                <Tabs defaultValue={initialTab} className="mt-8">
                     <TabsList className="bg-navy-700 border border-white/10 max-w-full overflow-x-auto justify-start">
                         <TabsTrigger value="richieste" data-testid="dashboard-privato-tab-requests" className="shrink-0 data-[state=active]:text-white">
                             <FileText className="h-4 w-4 mr-1.5" /> Le mie richieste

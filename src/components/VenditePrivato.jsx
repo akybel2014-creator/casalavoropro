@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Plus, Loader2, Upload, X, Link2, FileUp, Pencil, Trash2, Tag, Phone, MapPin, CheckCircle2, RotateCcw } from "lucide-react";
+import { Plus, Loader2, Upload, X, Link2, FileUp, Pencil, Trash2, Tag, Phone, MapPin, CheckCircle2, RotateCcw, AlertCircle, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
-import { annuncioImg, prezzoLabel, FILES_BASE } from "@/components/AnnuncioCard";
+import { annuncioImg, prezzoLabel, FILES_BASE, resolveFotoPath } from "@/components/AnnuncioCard";
 import { useAuth } from "@/context/AuthContext";
 import {
     DEFAULT_ANNUNCI_META,
@@ -218,15 +218,40 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
             };
             if (currentId) {
                 await api.put(`/annunci/${currentId}`, payload);
-                if (staged.length) await uploadStaged(currentId);
-                toast.success("Annuncio aggiornato.");
+                let photoErrMsg = "";
+                if (staged.length) {
+                    try {
+                        await uploadStaged(currentId);
+                    } catch (photoErr) {
+                        photoErrMsg = formatApiError(photoErr);
+                    }
+                }
+                if (photoErrMsg) {
+                    toast.error(`Annuncio aggiornato, ma errore nel caricamento foto: ${photoErrMsg}`);
+                } else {
+                    toast.success("Annuncio aggiornato.");
+                }
+                await onSaved?.();
+                setOpen(false);
             } else {
                 const { data } = await api.post("/annunci/privato", payload);
-                if (staged.length) await uploadStaged(data.id);
-                toast.success(`Prodotto pubblicato!${staged.length ? ` ${staged.length} foto caricate.` : ""}`);
+                let photoErrMsg = "";
+                const stagedCount = staged.length;
+                if (stagedCount && data?.id) {
+                    try {
+                        await uploadStaged(data.id);
+                    } catch (photoErr) {
+                        photoErrMsg = formatApiError(photoErr);
+                    }
+                }
+                if (photoErrMsg) {
+                    toast.error(`Prodotto salvato su Neon, ma errore nel caricamento foto: ${photoErrMsg}`);
+                } else {
+                    toast.success(`Prodotto pubblicato!${stagedCount ? ` ${stagedCount} foto caricate.` : ""}`);
+                }
+                await onSaved?.(data);
+                setOpen(false);
             }
-            onSaved?.();
-            setOpen(false);
         } catch (e) { toast.error(formatApiError(e)); }
         finally { setBusy(false); }
     };
@@ -371,7 +396,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         <div className="flex flex-wrap gap-2">
                             {safeFoto.map((p) => (
                                 <div key={p.id} className="relative">
-                                    <img src={`${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-cover border border-white/10" />
+                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-cover border border-white/10" />
                                     <button type="button" onClick={() => delFoto(p.id)} data-testid={`vendi-foto-del-${p.id}`}
                                         className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-red-500 text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
                                 </div>
@@ -423,23 +448,49 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
 }
 
 export function VenditePrivato() {
-    const { user } = useAuth();
+    const { user, loading: authLoading } = useAuth();
     const [items, setItems] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState("");
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
 
     const load = useCallback(async () => {
+        if (authLoading) return;
         if (!user?.id) {
             setItems([]);
+            setLoadError("");
+            setLoading(false);
             return;
         }
-        const [mRes, rRes] = await Promise.allSettled([api.get("/annunci/meta"), api.get("/annunci/mine")]);
+        setLoading(true);
+        setLoadError("");
+        const [mRes, rRes] = await Promise.allSettled([
+            api.get("/annunci/meta"),
+            api.get("/annunci/mine", { params: { _t: Date.now() } }),
+        ]);
         if (mRes.status === "fulfilled" && mRes.value?.data && typeof mRes.value.data === "object") {
             setMeta(mergeAnnunciMeta(mRes.value.data));
         } else {
             setMeta(DEFAULT_ANNUNCI_META);
         }
-        setItems(rRes.status === "fulfilled" && Array.isArray(rRes.value?.data) ? rRes.value.data : []);
-    }, [user?.id]);
+        if (rRes.status === "fulfilled") {
+            const payload = rRes.value?.data;
+            const list = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : null;
+            if (list) {
+                setItems(list);
+                setLoadError("");
+            } else {
+                setLoadError("Risposta non valida dal server nel caricamento dei tuoi annunci.");
+            }
+        } else {
+            const msg = formatApiError(rRes.reason);
+            setLoadError(msg);
+            if (rRes.reason?.response?.status !== 401) {
+                toast.error(msg);
+            }
+        }
+        setLoading(false);
+    }, [authLoading, user?.id]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -472,7 +523,28 @@ export function VenditePrivato() {
                 } />
             </div>
 
-            {Array.isArray(items) && safeItems.length === 0 && (
+            {loadError && (
+                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="dashboard-vendite-error">
+                    <div className="flex items-start gap-2.5 text-sm text-red-200">
+                        <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                        <div>
+                            <p className="font-semibold text-white">Impossibile caricare i tuoi annunci</p>
+                            <p className="text-xs text-red-200/80 mt-0.5">{loadError}</p>
+                        </div>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-red-400/40 text-white hover:bg-red-500/20">
+                        Riprova
+                    </Button>
+                </div>
+            )}
+
+            {loading && items === null && !loadError && (
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-brand" /> Caricamento dei tuoi annunci…
+                </div>
+            )}
+
+            {!loading && !loadError && Array.isArray(items) && safeItems.length === 0 && (
                 <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="dashboard-vendite-empty">
                     <Tag className="h-10 w-10 text-slate-500 mx-auto" />
                     <h3 className="mt-4 font-display font-bold text-white text-lg">Nessun prodotto in vendita</h3>
@@ -481,39 +553,50 @@ export function VenditePrivato() {
             )}
 
             <div className="grid sm:grid-cols-2 gap-4">
-                {safeItems.map((a) => (
-                    <div key={a.id} className="rounded-2xl border border-white/10 bg-navy-700/60 overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
-                        <div className="relative">
-                            <img src={annuncioImg(a)} alt={a.titolo} className={`h-36 w-full object-cover ${a.venduto ? "opacity-50" : ""}`} />
-                            {a.venduto && (
-                                <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-red-500 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
-                            )}
-                        </div>
-                        <div className="p-4 flex flex-col flex-1">
-                            <h4 className="font-display font-bold text-white">{a.titolo}</h4>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                                <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-brand" /> {a.zona}</span>
-                                <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
+                {safeItems.map((a) => {
+                    const isHidden = a.attivo === false || a.disponibile === false;
+                    return (
+                        <div key={a.id} className="rounded-2xl border border-white/10 bg-navy-700/60 overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
+                            <div className="relative">
+                                <img src={annuncioImg(a)} alt={a.titolo} className={`h-36 w-full object-cover ${a.venduto || isHidden ? "opacity-50" : ""}`} />
+                                {a.venduto ? (
+                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-red-500 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
+                                ) : isHidden ? (
+                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-amber-500 text-navy font-bold px-2.5 py-1 text-[11px] uppercase tracking-wide shadow-lg">
+                                        <EyeOff className="h-3 w-3" /> Nascosto
+                                    </span>
+                                ) : (
+                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-emerald-600/90 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">
+                                        <Eye className="h-3 w-3" /> Pubblicato
+                                    </span>
+                                )}
                             </div>
-                            <p className="mt-2 font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
-                            <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
-                                <Button size="sm" variant="outline" onClick={() => toggleVenduto(a)} data-testid={`vendita-venduto-${a.id}`}
-                                    className={`rounded-full ${a.venduto ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10" : "border-white/20 text-white hover:bg-white/10"}`}>
-                                    {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> Rimetti in vendita</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Venduto</>}
-                                </Button>
-                                <VendiDialog meta={meta} record={a} onSaved={load} trigger={
-                                    <Button size="sm" variant="outline" data-testid={`vendita-edit-${a.id}`} className="rounded-full border-white/20 text-white hover:bg-white/10">
-                                        <Pencil className="h-3.5 w-3.5 mr-1" /> Modifica
+                            <div className="p-4 flex flex-col flex-1">
+                                <h4 className="font-display font-bold text-white">{a.titolo}</h4>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-brand" /> {a.zona}</span>
+                                    <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
+                                </div>
+                                <p className="mt-2 font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
+                                <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
+                                    <Button size="sm" variant="outline" onClick={() => toggleVenduto(a)} data-testid={`vendita-venduto-${a.id}`}
+                                        className={`rounded-full ${a.venduto ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10" : "border-white/20 text-white hover:bg-white/10"}`}>
+                                        {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> Rimetti in vendita</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Venduto</>}
                                     </Button>
-                                } />
-                                <Button size="sm" variant="outline" onClick={() => elimina(a.id, a.titolo)} data-testid={`vendita-delete-${a.id}`}
-                                    className="rounded-full border-red-500/30 text-red-400 hover:bg-red-500/10">
-                                    <Trash2 className="h-3.5 w-3.5 mr-1" /> Elimina
-                                </Button>
+                                    <VendiDialog meta={meta} record={a} onSaved={load} trigger={
+                                        <Button size="sm" variant="outline" data-testid={`vendita-edit-${a.id}`} className="rounded-full border-white/20 text-white hover:bg-white/10">
+                                            <Pencil className="h-3.5 w-3.5 mr-1" /> Modifica
+                                        </Button>
+                                    } />
+                                    <Button size="sm" variant="outline" onClick={() => elimina(a.id, a.titolo)} data-testid={`vendita-delete-${a.id}`}
+                                        className="rounded-full border-red-500/30 text-red-400 hover:bg-red-500/10">
+                                        <Trash2 className="h-3.5 w-3.5 mr-1" /> Elimina
+                                    </Button>
+                                </div>
                             </div>
                         </div>
-                    </div>
-                ))}
+                    );
+                })}
             </div>
         </div>
     );

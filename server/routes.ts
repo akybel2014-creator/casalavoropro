@@ -1038,12 +1038,9 @@ apiRouter.post("/auth/login", async (req, res) => {
 
       let aziendaOut: any = null;
       if (cleanU.role === "azienda") {
-        const azRes = await neonQuery(
-          `SELECT * FROM aziende WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 1`,
-          [cleanU.id]
-        );
-        if (azRes.rows[0]) {
-          aziendaOut = mapAziendaRow(azRes.rows[0], false);
+        const resolved = await resolveAziendaForUserExpress(cleanU).catch(() => null);
+        if (resolved?.mapped && !resolved.isSyntheticProfilo) {
+          aziendaOut = resolved.mapped;
           if (!db.aziende.some((a) => a.id === aziendaOut.id)) {
             db.aziende.push(aziendaOut);
           }
@@ -3723,13 +3720,78 @@ apiRouter.get("/annunci/meta", async (_req, res) => {
   res.json(buildOrderedAnnunciMetaCore([]));
 });
 
+async function resolveOwnedMercatinoScopeExpress(
+  user: { id: string; email?: string; name?: string; role?: string; telefono?: string },
+  schemaMeta?: any
+): Promise<{ ownerIds: string[]; aziendaIds: string[] }> {
+  const ownerSet = new Set<string>();
+  const rawUserId = String(user?.id || "").trim();
+  if (rawUserId) {
+    ownerSet.add(rawUserId);
+    const adaptedOwner = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", rawUserId, { allowNull: true });
+    if (adaptedOwner) ownerSet.add(adaptedOwner);
+  }
+
+  const aziendaSet = new Set<string>();
+  if (user?.role === "azienda" || user?.role === "admin") {
+    try {
+      const resolved = await resolveAziendaForUserExpress(user);
+      if (resolved?.mapped && !resolved.isSyntheticProfilo && resolved.mapped.id) {
+        const azId = String(resolved.mapped.id).trim();
+        if (azId) {
+          aziendaSet.add(azId);
+          const adaptedAz = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", azId, { allowNull: true });
+          if (adaptedAz) aziendaSet.add(adaptedAz);
+        }
+      }
+    } catch {
+      // ignora fallback risoluzione azienda
+    }
+  }
+
+  return {
+    ownerIds: Array.from(ownerSet),
+    aziendaIds: Array.from(aziendaSet),
+  };
+}
+
+function isMercatinoRowOwnedExpress(
+  row: any,
+  user: { id: string; role?: string },
+  scope: { ownerIds: string[]; aziendaIds: string[] }
+): boolean {
+  if (!row || !user) return false;
+  if (user.role === "admin") return true;
+  const rowOwner = String(row.owner_id || "").trim();
+  if (rowOwner && scope.ownerIds.includes(rowOwner)) return true;
+  const rowAz = String(row.azienda_id || "").trim();
+  if (user.role === "azienda" && rowAz && scope.aziendaIds.includes(rowAz)) return true;
+  return false;
+}
+
 apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (isNeonConfigured()) {
     try {
-      const { rows: mercRows } = await neonQuery(
-        `SELECT * FROM mercatino WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 150`,
-        [req.user!.id]
-      );
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
+      const { rows: mercRows } =
+        scope.aziendaIds.length > 0
+          ? await neonQuery(
+              `SELECT * FROM mercatino
+               WHERE owner_id::text = ANY($1::text[])
+                  OR azienda_id::text = ANY($2::text[])
+               ORDER BY created_at DESC
+               LIMIT 250`,
+              [scope.ownerIds, scope.aziendaIds]
+            )
+          : await neonQuery(
+              `SELECT * FROM mercatino
+               WHERE owner_id::text = ANY($1::text[])
+               ORDER BY created_at DESC
+               LIMIT 250`,
+              [scope.ownerIds]
+            );
       const mercItems = mercRows.map((r) => mapMercatinoRow(r, false));
 
       let pmItems: any[] = [];
@@ -3759,18 +3821,32 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
              ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
              LIMIT 1
            ) az ON TRUE
-           WHERE (a.email IS NOT NULL AND LOWER(a.email) = $1)
-              OR az.owner_id::text = $2
+           WHERE ($1 <> '' AND a.email IS NOT NULL AND LOWER(a.email) = $1)
+              OR az.owner_id::text = ANY($2::text[])
+              OR (cardinality($3::text[]) > 0 AND pm.azienda_id::text = ANY($3::text[]))
            ORDER BY pm.creato_il DESC
            LIMIT 300`,
-          [userEmail, req.user!.id]
+          [userEmail, scope.ownerIds, scope.aziendaIds]
         );
-        pmItems = pmRows.map((r) => mapProdottoMarketplaceRow({ ...r, citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : "") })).filter(Boolean);
+        pmItems = pmRows
+          .map((r) =>
+            mapProdottoMarketplaceRow({
+              ...r,
+              citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
+            })
+          )
+          .filter(Boolean);
       }
 
-      const combined = [...mercItems, ...pmItems].sort((a, b) =>
-        String(b?.created_at || "").localeCompare(String(a?.created_at || ""))
-      );
+      const seenIds = new Set<string>();
+      const combined = [...mercItems, ...pmItems]
+        .filter((item) => {
+          const k = String(item?.id || "");
+          if (!k || seenIds.has(k)) return false;
+          seenIds.add(k);
+          return true;
+        })
+        .sort((a, b) => String(b?.created_at || "").localeCompare(String(a?.created_at || "")));
       res.json(combined);
       return;
     } catch (err: any) {
@@ -3778,14 +3854,16 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
       return;
     }
   }
+  const memScope = await resolveOwnedMercatinoScopeExpress(req.user!);
   res.json(
     db.annunci
-      .filter((a) => a.owner_id === req.user!.id)
+      .filter((a) => isMercatinoRowOwnedExpress(a, req.user!, memScope))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
   );
 });
 
 apiRouter.get("/annunci", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const tipo = String(req.query.tipo || "").trim().toLowerCase();
   const condizioneParam = String(req.query.condizione || "").trim().toLowerCase();
   const categoria = String(req.query.categoria || "").trim();
@@ -4122,6 +4200,7 @@ apiRouter.post("/annunci/ai-compila-foto", requireAuth, (_req: AuthedRequest, re
 });
 
 apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const realRaw = await ensureRealAziendaRowForUserExpress(req.user!);
   const az = realRaw ? (isNeonConfigured() ? mapAziendaRow(realRaw, false) : cleanAzienda(realRaw as any)) : null;
   if (!az) {
@@ -4133,6 +4212,16 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     return;
   }
   const b = req.body || {};
+  const titolo = String(b.titolo || "").trim();
+  if (titolo.length < 2) {
+    res.status(400).json({ detail: "Inserisci un titolo valido per l'annuncio." });
+    return;
+  }
+  const prezzo = Number(b.prezzo);
+  if (!Number.isFinite(prezzo) || prezzo < 0) {
+    res.status(400).json({ detail: "Inserisci un prezzo valido." });
+    return;
+  }
   const rawTipo = String(b.tipo || "").trim().toLowerCase();
   if (!(TIPI_ANNUNCI as readonly string[]).includes(rawTipo)) {
     res.status(400).json({ detail: "Tipo annuncio non valido" });
@@ -4150,14 +4239,17 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     : tipo === "nuovo"
       ? "nuovo"
       : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-  const unita = isNoleggio ? b.unita || "giorno" : "fisso";
-  const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
+  const unita = isNoleggio ? String(b.unita || "giorno").trim() || "giorno" : "fisso";
+  const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
   const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
+  const incomingFoto = normalizeJsonb(b.foto, [], "foto") as FotoEntry[];
+  const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
+  const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
 
   const doc = {
-    id: newId(),
+    id: newUuidOrHex(),
     tipo,
-    titolo: String(b.titolo || "").trim(),
+    titolo,
     descrizione: String(b.descrizione || "").trim(),
     categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
     sottocategoria: resolvedCatFields.sottocategoria,
@@ -4165,7 +4257,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     categoria_slug: resolvedCatFields.categoria_slug,
     categoria_path: resolvedCatFields.categoria_path,
     zona: String(b.zona || "").trim(),
-    prezzo: Number(b.prezzo),
+    prezzo,
     unita,
     stato,
     condizione,
@@ -4175,28 +4267,33 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     azienda_verified: az.verified,
     azienda_telefono: az.telefono || "",
     owner_id: req.user!.id,
-    foto: [] as FotoEntry[],
+    immagine_url: immagineUrl || undefined,
+    foto: incomingFoto,
     created_at: nowIso(),
   };
 
   if (isNeonConfigured()) {
     try {
-      await neonQuery(
+      const schemaMeta = await getNeonSchemaMeta();
+      const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || doc.id;
+      const dbOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", req.user!.id, { allowNull: false }) ?? req.user!.id;
+      const dbAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", az.id, { allowNull: true }) ?? az.id;
+      const inserted = await neonQuery(
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
            prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
-           owner_id, foto, created_at
+           venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
            $12, $13, $14, $15, $16, $17, $18, FALSE,
            $19, $20, $21, $22, $23,
-           $24, $25::jsonb, $26::timestamptz
-         )`,
+           FALSE, $24, $25, $26::jsonb, $27::timestamptz
+         ) RETURNING *`,
         [
-          doc.id,
+          dbId,
           doc.tipo,
           doc.titolo,
           doc.descrizione,
@@ -4214,16 +4311,20 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.condizione,
           doc.attivo,
           doc.attivo,
-          doc.azienda_id,
+          dbAzId,
           doc.azienda_nome,
           doc.azienda_verified,
           doc.azienda_telefono,
           doc.azienda_telefono,
-          doc.owner_id,
+          dbOwnerId,
+          immagineUrl,
           JSON.stringify(doc.foto),
           doc.created_at,
         ]
       );
+      const mapped = mapMercatinoRow(inserted.rows[0], true);
+      res.status(201).json(mapped);
+      return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Impossibile salvare l'annuncio su Neon.") });
       return;
@@ -4232,7 +4333,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
 
   db.annunci.unshift(doc);
   const { owner_id, ...out } = doc;
-  res.json(out);
+  res.status(201).json(out);
 });
 
 apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req: AuthedRequest, res) => {
@@ -4426,7 +4527,18 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
 });
 
 apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const b = req.body || {};
+  const titolo = String(b.titolo || "").trim();
+  if (titolo.length < 2) {
+    res.status(400).json({ detail: "Inserisci un titolo valido per il prodotto." });
+    return;
+  }
+  const prezzo = Number(b.prezzo);
+  if (!Number.isFinite(prezzo) || prezzo < 0) {
+    res.status(400).json({ detail: "Inserisci un prezzo valido." });
+    return;
+  }
   const resolvedCatFields = buildResolvedAnnuncioCategoryFields(b.categoria, b.sottocategoria, b.categoria_slug);
   if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
@@ -4434,10 +4546,14 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
   }
   const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
   const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
+  const incomingFoto = normalizeJsonb(b.foto, [], "foto") as FotoEntry[];
+  const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
+  const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+
   const doc = {
-    id: newId(),
+    id: newUuidOrHex(),
     tipo: "usato" as const,
-    titolo: String(b.titolo || "").trim(),
+    titolo,
     descrizione: String(b.descrizione || "").trim(),
     categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
     sottocategoria: resolvedCatFields.sottocategoria,
@@ -4445,9 +4561,9 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     categoria_slug: resolvedCatFields.categoria_slug,
     categoria_path: resolvedCatFields.categoria_path,
     zona: String(b.zona || "").trim(),
-    prezzo: Number(b.prezzo),
+    prezzo,
     unita: "fisso",
-    stato: condizione === "nuovo" ? "Nuovo" : b.stato || "Buono",
+    stato: condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono",
     condizione,
     attivo: true,
     azienda_id: "",
@@ -4456,14 +4572,17 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     azienda_telefono: String(b.telefono || "").trim(),
     venditore_privato: true,
     owner_id: req.user!.id,
-    immagine_url: String(b.immagine_url || "").trim(),
-    foto: [] as FotoEntry[],
+    immagine_url: immagineUrl || undefined,
+    foto: incomingFoto,
     created_at: nowIso(),
   };
 
   if (isNeonConfigured()) {
     try {
-      await neonQuery(
+      const schemaMeta = await getNeonSchemaMeta();
+      const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || doc.id;
+      const dbOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", req.user!.id, { allowNull: false }) ?? req.user!.id;
+      const inserted = await neonQuery(
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
@@ -4476,9 +4595,9 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
            $12, $13, $14, $15, $16, TRUE, TRUE, FALSE,
            $17, $18, FALSE, $19, $20,
            TRUE, $21, $22, $23::jsonb, $24::timestamptz
-         )`,
+         ) RETURNING *`,
         [
-          doc.id,
+          dbId,
           doc.tipo,
           doc.titolo,
           doc.descrizione,
@@ -4494,16 +4613,19 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
           doc.unita,
           doc.stato,
           doc.condizione,
-          doc.azienda_id || null,
+          null,
           doc.azienda_nome,
           doc.azienda_telefono,
           doc.azienda_telefono,
-          doc.owner_id,
-          doc.immagine_url || null,
+          dbOwnerId,
+          immagineUrl,
           JSON.stringify(doc.foto),
           doc.created_at,
         ]
       );
+      const mapped = mapMercatinoRow(inserted.rows[0], true);
+      res.status(201).json(mapped);
+      return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Impossibile pubblicare l'annuncio su Neon.") });
       return;
@@ -4512,10 +4634,11 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
 
   db.annunci.unshift(doc);
   const { owner_id, ...out } = doc;
-  res.json(out);
+  res.status(201).json(out);
 });
 
 apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (isNeonConfigured()) {
     try {
       const rawId = String(req.params.annuncio_id || "").trim();
@@ -4699,13 +4822,15 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
         return;
       }
 
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [rawId]);
       const cur = rows[0];
       if (!cur) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(cur.owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
+      if (!isMercatinoRowOwnedExpress(cur, req.user!, scope)) {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
@@ -4874,14 +4999,16 @@ apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato", "ad
         return;
       }
 
-      const { rows } = await neonQuery(`SELECT id, owner_id FROM mercatino WHERE id::text = $1 LIMIT 1`, [
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
+      const { rows } = await neonQuery(`SELECT id, owner_id, azienda_id FROM mercatino WHERE id::text = $1 LIMIT 1`, [
         rawId,
       ]);
       if (!rows[0]) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(rows[0].owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
+      if (!isMercatinoRowOwnedExpress(rows[0], req.user!, scope)) {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
@@ -5039,13 +5166,15 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
         return;
       }
 
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(cur.owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
+      if (!isMercatinoRowOwnedExpress(cur, req.user!, scope)) {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
@@ -5059,12 +5188,16 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
         const f = files[i];
         nextFoto.push(await storeUploadedFilePersistent(req.user!.id, `annunci/${annuncioId}`, f.buffer, normalizedMimes[i], f.originalname, true));
       }
+      const nextImmagineUrl = String(cur.immagine_url || "").trim() || (nextFoto[0]?.path ? String(nextFoto[0].path) : null);
       const updated = await neonQuery(
-        `UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`,
-        [JSON.stringify(nextFoto), annuncioId]
+        `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+        [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
       );
       const memItem = db.annunci.find((x) => x.id === annuncioId);
-      if (memItem) memItem.foto = nextFoto;
+      if (memItem) {
+        memItem.foto = nextFoto;
+        memItem.immagine_url = nextImmagineUrl || undefined;
+      }
       res.json(mapMercatinoRow(updated.rows[0], false));
       return;
     } catch (err: any) {
@@ -5097,24 +5230,30 @@ apiRouter.post("/annunci/:annuncio_id/foto-url", requireRoles("azienda", "privat
   const annuncioId = String(req.params.annuncio_id || "").trim();
   if (isNeonConfigured()) {
     try {
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(cur.owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
+      if (!isMercatinoRowOwnedExpress(cur, req.user!, scope)) {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
       const nextFoto = [...(normalizeJsonb(cur.foto, [], "foto") as FotoEntry[])];
       const { uploaded, errori } = await addPhotosFromUrls(req.user!.id, annuncioId, nextFoto, req.body?.urls || []);
+      const nextImmagineUrl = String(cur.immagine_url || "").trim() || (nextFoto[0]?.path ? String(nextFoto[0].path) : null);
       const updated = await neonQuery(
-        `UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`,
-        [JSON.stringify(nextFoto), annuncioId]
+        `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+        [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
       );
       const memItem = db.annunci.find((x) => x.id === annuncioId);
-      if (memItem) memItem.foto = nextFoto;
+      if (memItem) {
+        memItem.foto = nextFoto;
+        memItem.immagine_url = nextImmagineUrl || undefined;
+      }
       res.json({ ...mapMercatinoRow(updated.rows[0], false), aggiunte: uploaded.length, errori });
       return;
     } catch (err: any) {
@@ -5206,13 +5345,15 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
         return;
       }
 
+      const schemaMeta = await getNeonSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
       const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      if (String(cur.owner_id || "") !== req.user!.id && req.user!.role !== "admin") {
+      if (!isMercatinoRowOwnedExpress(cur, req.user!, scope)) {
         res.status(403).json({ detail: "Permesso negato" });
         return;
       }
@@ -5224,12 +5365,22 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
       }
       await markFileDeletedPersistent(f.path);
       const nextFoto = curFoto.filter((x) => x.id !== fotoId);
+      const curImg = String(cur.immagine_url || "").trim();
+      const nextImmagineUrl =
+        !curImg || curImg === f.path || curImg === `/api/files/${f.path}`
+          ? nextFoto[0]?.path
+            ? String(nextFoto[0].path)
+            : null
+          : curImg;
       const updated = await neonQuery(
-        `UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`,
-        [JSON.stringify(nextFoto), annuncioId]
+        `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+        [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
       );
       const memItem = db.annunci.find((x) => x.id === annuncioId);
-      if (memItem) memItem.foto = nextFoto;
+      if (memItem) {
+        memItem.foto = nextFoto;
+        memItem.immagine_url = nextImmagineUrl || undefined;
+      }
       res.json(mapMercatinoRow(updated.rows[0], false));
       return;
     } catch (err: any) {

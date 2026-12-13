@@ -1159,8 +1159,21 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
                                 {noleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
                                 {noleggio ? "Noleggio" : isNuovo ? "Marketplace Nuovo" : `Marketplace Usato · ${a.stato || "Buono"}`}
                             </span>
-                            {a.venduto && (
+                            {a.venduto ? (
                                 <span data-testid={`my-annuncio-venduto-badge-${a.id}`} className="ml-2 inline-flex items-center rounded-full bg-red-500/20 text-red-400 border border-red-500/40 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide">Venduto</span>
+                            ) : a.attivo === false || a.disponibile === false ? (
+                                <span data-testid={`my-annuncio-nascosto-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold">
+                                    <EyeOff className="h-3 w-3" /> Nascosto
+                                </span>
+                            ) : (
+                                <span data-testid={`my-annuncio-pubblicato-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold">
+                                    <Eye className="h-3 w-3" /> Pubblicato
+                                </span>
+                            )}
+                            {a.azienda_verified === false && !a.venditore_privato && (
+                                <span className="ml-2 inline-flex items-center rounded-full bg-white/5 text-slate-300 border border-white/10 px-2 py-0.5 text-[11px]">
+                                    Azienda in attesa di verifica
+                                </span>
                             )}
                             <h3 className="mt-1.5 font-display font-bold text-white truncate">{a.titolo}</h3>
                             <p className="mt-1 text-xs text-slate-400 flex flex-wrap gap-x-3">
@@ -1222,6 +1235,8 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
 export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
     const { user, loading: authLoading } = useAuth();
     const [items, setItems] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState("");
     const [prenotazioni, setPrenotazioni] = useState(null);
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [bulkOpen, setBulkOpen] = useState(false);
@@ -1237,13 +1252,17 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                 setMeta(DEFAULT_ANNUNCI_META);
             }
             setItems([]);
+            setLoadError("");
+            setLoading(false);
             setPrenotazioni([]);
             return;
         }
 
+        setLoading(true);
+        setLoadError("");
         const [mRes, aRes, pRes] = await Promise.allSettled([
             api.get("/annunci/meta"),
-            api.get("/annunci/mine"),
+            api.get("/annunci/mine", { params: { _t: Date.now() } }),
             api.get("/prenotazioni/azienda"),
         ]);
 
@@ -1253,12 +1272,20 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
             setMeta(DEFAULT_ANNUNCI_META);
         }
 
-        if (aRes.status === "fulfilled" && Array.isArray(aRes.value?.data)) {
-            setItems(aRes.value.data);
+        if (aRes.status === "fulfilled") {
+            const payload = aRes.value?.data;
+            const list = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : null;
+            if (list) {
+                setItems(list);
+                setLoadError("");
+            } else {
+                setLoadError("Risposta non valida dal server nel caricamento dei tuoi annunci.");
+            }
         } else {
-            setItems((prev) => prev ?? []);
-            if (aRes.status === "rejected" && aRes.reason?.response?.status !== 401) {
-                toast.error(formatApiError(aRes.reason));
+            const msg = formatApiError(aRes.reason);
+            setLoadError(msg);
+            if (aRes.reason?.response?.status !== 401) {
+                toast.error(msg);
             }
         }
 
@@ -1267,6 +1294,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
         } else {
             setPrenotazioni((prev) => prev ?? []);
         }
+        setLoading(false);
     }, [authLoading, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
@@ -1353,7 +1381,12 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                     <AnnuncioDialog
                         meta={meta}
                         zoneDefault={azienda?.zone?.[0] || azienda?.citta || azienda?.indirizzo || ""}
-                        onCreated={(a) => setItems((list) => [a, ...(list || [])])}
+                        onCreated={(a) => {
+                            if (a?.id) {
+                                setItems((list) => [a, ...(list || []).filter((x) => x.id !== a.id)]);
+                            }
+                            load();
+                        }}
                         onOpenBulkCsv={() => setBulkOpen(true)}
                     />
                 </div>
@@ -1367,7 +1400,28 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                 onImported={load}
             />
 
-            {items && items.length === 0 && (
+            {loadError && (
+                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="annunci-mine-error">
+                    <div className="flex items-start gap-2.5 text-sm text-red-200">
+                        <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                        <div>
+                            <p className="font-semibold text-white">Impossibile caricare i tuoi annunci</p>
+                            <p className="text-xs text-red-200/80 mt-0.5">{loadError}</p>
+                        </div>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-red-400/40 text-white hover:bg-red-500/20">
+                        Riprova
+                    </Button>
+                </div>
+            )}
+
+            {loading && items === null && !loadError && (
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-brand" /> Caricamento dei tuoi annunci…
+                </div>
+            )}
+
+            {!loading && !loadError && items && items.length === 0 && (
                 <div className="rounded-3xl border border-dashed border-white/15 p-10 text-center" data-testid="annunci-mine-empty">
                     <Truck className="h-10 w-10 text-slate-500 mx-auto" />
                     <p className="mt-3 text-sm text-slate-400">Nessun annuncio ancora. Pubblica il primo o importa il tuo catalogo prodotti tramite CSV.</p>

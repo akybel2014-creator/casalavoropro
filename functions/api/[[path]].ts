@@ -779,6 +779,55 @@ async function ensureRealAziendaRowForUserEdge(
   }
 }
 
+async function resolveOwnedMercatinoScopeEdge(
+  user: { id: string; email?: string; name?: string; role?: string; telefono?: string },
+  schemaMeta?: NeonSchemaMeta | null
+): Promise<{ ownerIds: string[]; aziendaIds: string[] }> {
+  const ownerSet = new Set<string>();
+  const rawUserId = String(user?.id || "").trim();
+  if (rawUserId) {
+    ownerSet.add(rawUserId);
+    const adaptedOwner = adaptIdForColumn(schemaMeta ?? null, "mercatino", "owner_id", rawUserId, { allowNull: true });
+    if (adaptedOwner) ownerSet.add(adaptedOwner);
+  }
+
+  const aziendaSet = new Set<string>();
+  if (user?.role === "azienda" || user?.role === "admin") {
+    try {
+      const resolved = await resolveAziendaForUserEdge(user);
+      if (resolved?.mapped && !resolved.isSyntheticProfilo && resolved.mapped.id) {
+        const azId = String(resolved.mapped.id).trim();
+        if (azId) {
+          aziendaSet.add(azId);
+          const adaptedAz = adaptIdForColumn(schemaMeta ?? null, "mercatino", "azienda_id", azId, { allowNull: true });
+          if (adaptedAz) aziendaSet.add(adaptedAz);
+        }
+      }
+    } catch {
+      // ignora fallback risoluzione azienda
+    }
+  }
+
+  return {
+    ownerIds: Array.from(ownerSet),
+    aziendaIds: Array.from(aziendaSet),
+  };
+}
+
+function isMercatinoRowOwnedEdge(
+  row: any,
+  user: { id: string; role?: string },
+  scope: { ownerIds: string[]; aziendaIds: string[] }
+): boolean {
+  if (!row || !user) return false;
+  if (user.role === "admin") return true;
+  const rowOwner = String(row.owner_id || "").trim();
+  if (rowOwner && scope.ownerIds.includes(rowOwner)) return true;
+  const rowAz = String(row.azienda_id || "").trim();
+  if (user.role === "azienda" && rowAz && scope.aziendaIds.includes(rowAz)) return true;
+  return false;
+}
+
 function calcolaTotaleEdge(prezzo: number, unita: string, giorni: number): number {
   if (unita === "settimana") return Math.round(prezzo * Math.ceil(giorni / 7) * 100) / 100;
   if (unita === "mese") return Math.round(prezzo * Math.ceil(giorni / 30) * 100) / 100;
@@ -2346,12 +2395,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           conditions.push(`COALESCE(venduto, FALSE) = TRUE`);
         }
         if (aziendaId) {
-          conditions.push(`azienda_id::text = ${pIdx++}`);
+          conditions.push(`azienda_id::text = $${pIdx++}`);
           params.push(aziendaId);
         }
         if (q) {
           conditions.push(
-            `(id::text ILIKE ${pIdx} OR COALESCE(titolo, '') ILIKE ${pIdx} OR COALESCE(descrizione, '') ILIKE ${pIdx} OR COALESCE(categoria, '') ILIKE ${pIdx} OR COALESCE(sottocategoria, '') ILIKE ${pIdx} OR COALESCE(categoria_path, '') ILIKE ${pIdx} OR COALESCE(comune, '') ILIKE ${pIdx} OR COALESCE(zona, '') ILIKE ${pIdx} OR COALESCE(azienda_nome, '') ILIKE ${pIdx})`
+            `(id::text ILIKE $${pIdx} OR COALESCE(titolo, '') ILIKE $${pIdx} OR COALESCE(descrizione, '') ILIKE $${pIdx} OR COALESCE(categoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(categoria_path, '') ILIKE $${pIdx} OR COALESCE(comune, '') ILIKE $${pIdx} OR COALESCE(zona, '') ILIKE $${pIdx} OR COALESCE(azienda_nome, '') ILIKE $${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
@@ -4438,59 +4487,85 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!["azienda", "privato", "admin"].includes(user.role)) return jsonRes({ detail: "Permesso negato" }, 403);
       if (!isNeonConfiguredCore()) return jsonRes([]);
-      const { rows: mercRows } = await edgeQuery(
-        `SELECT * FROM mercatino WHERE owner_id::text = $1 ORDER BY created_at DESC LIMIT 150`,
-        [user.id]
-      );
-      const mercItems = mercRows.map((r: any) => mapMercatinoRow(r, false));
+      try {
+        const schemaMeta = await getEdgeSchemaMeta();
+        const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
+        const { rows: mercRows } =
+          scope.aziendaIds.length > 0
+            ? await edgeQuery(
+                `SELECT * FROM mercatino
+                 WHERE owner_id::text = ANY($1::text[])
+                    OR azienda_id::text = ANY($2::text[])
+                 ORDER BY created_at DESC
+                 LIMIT 250`,
+                [scope.ownerIds, scope.aziendaIds]
+              )
+            : await edgeQuery(
+                `SELECT * FROM mercatino
+                 WHERE owner_id::text = ANY($1::text[])
+                 ORDER BY created_at DESC
+                 LIMIT 250`,
+                [scope.ownerIds]
+              );
+        const mercItems = mercRows.map((r: any) => mapMercatinoRow(r, false));
 
-      let pmItems: any[] = [];
-      if (user.role === "azienda" || user.role === "admin") {
-        const userEmail = String(user.email || "").trim().toLowerCase();
-        const { rows: pmRows } = await edgeQuery(
-          `SELECT
-             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-             pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
-             pm.immagine_url, pm.creato_il,
-             a.nome_ditta, a.email AS azienda_email, a.citta,
-             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
-             az.telefono AS azienda_telefono,
-             az.zone AS azienda_zone,
-             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-             COALESCE(az.rating, 0) AS rating,
-             COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE (a.email IS NOT NULL AND LOWER(a.email) = $1)
-              OR az.owner_id::text = $2
-           ORDER BY pm.creato_il DESC
-           LIMIT 300`,
-          [userEmail, user.id]
-        );
-        pmItems = pmRows
-          .map((r: any) =>
-            mapProdottoMarketplaceRow({
-              ...r,
-              citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
-            })
-          )
-          .filter(Boolean);
+        let pmItems: any[] = [];
+        if (user.role === "azienda" || user.role === "admin") {
+          const userEmail = String(user.email || "").trim().toLowerCase();
+          const { rows: pmRows } = await edgeQuery(
+            `SELECT
+               pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+               pm.categoria_id, pm.categoria_slug, pm.categoria_path,
+               pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
+               pm.immagine_url, pm.creato_il,
+               a.nome_ditta, a.email AS azienda_email, a.citta,
+               COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+               COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+               az.telefono AS azienda_telefono,
+               az.zone AS azienda_zone,
+               COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+               COALESCE(az.rating, 0) AS rating,
+               COALESCE(az.recensioni_count, 0) AS recensioni
+             FROM prodotti_marketplace pm
+             LEFT JOIN artigiani a ON a.id = pm.artigiano_id
+             LEFT JOIN LATERAL (
+               SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
+               FROM aziende
+               WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                  OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+               LIMIT 1
+             ) az ON TRUE
+             WHERE ($1 <> '' AND a.email IS NOT NULL AND LOWER(a.email) = $1)
+                OR az.owner_id::text = ANY($2::text[])
+                OR (cardinality($3::text[]) > 0 AND pm.azienda_id::text = ANY($3::text[]))
+             ORDER BY pm.creato_il DESC
+             LIMIT 300`,
+            [userEmail, scope.ownerIds, scope.aziendaIds]
+          );
+          pmItems = pmRows
+            .map((r: any) =>
+              mapProdottoMarketplaceRow({
+                ...r,
+                citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
+              })
+            )
+            .filter(Boolean);
+        }
+
+        const seenIds = new Set<string>();
+        const combined = [...mercItems, ...pmItems]
+          .filter((item) => {
+            const k = String(item?.id || "");
+            if (!k || seenIds.has(k)) return false;
+            seenIds.add(k);
+            return true;
+          })
+          .sort((a, b) => String(b?.created_at || "").localeCompare(String(a?.created_at || "")));
+        return jsonRes(combined);
+      } catch (err: any) {
+        return jsonRes({ detail: sanitizePgError(err, "Errore nel caricamento dei tuoi annunci da Neon.") }, 500);
       }
-
-      const combined = [...mercItems, ...pmItems].sort((a, b) =>
-        String(b?.created_at || "").localeCompare(String(a?.created_at || ""))
-      );
-      return jsonRes(combined);
     }
 
     if (method === "GET" && path === "/annunci") {
@@ -4544,7 +4619,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (slugNode && slugNode.sub_path) {
           const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE ANY(${pIdx + 2}::text[]) AND (COALESCE(sottocategoria, '') ILIKE ${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 4} OR categoria ILIKE ${pIdx + 5})))`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR (NULLIF(BTRIM(categoria_slug), '') IS NULL AND categoria ILIKE ANY($${pIdx + 2}::text[]) AND (COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4} OR categoria ILIKE $${pIdx + 5})))`
           );
           params.push(
             categoriaSlug,
@@ -4558,13 +4633,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         } else if (slugNode) {
           const catTerms = getAnnuncioCategoryFilterTermsCore(slugNode.root_nome).map((t) => `%${t}%`);
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR categoria ILIKE ANY(${pIdx + 2}::text[]))`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR categoria ILIKE ANY($${pIdx + 2}::text[]))`
           );
           params.push(categoriaSlug, `${categoriaSlug}/%`, catTerms);
           pIdx += 3;
         } else {
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1})`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1})`
           );
           params.push(categoriaSlug, `${categoriaSlug}/%`);
           pIdx += 2;
@@ -4578,7 +4653,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : null;
         if (scopedSubNode && scopedSubNode.depth >= 2) {
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = ${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE ${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 4})`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})`
           );
           params.push(
             scopedSubNode.slug,
@@ -4590,7 +4665,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pIdx += 5;
         } else {
           outerConditions.push(
-            `(COALESCE(sottocategoria, '') ILIKE ${pIdx} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE ${pIdx + 2})`
+            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2})`
           );
           params.push(sottocategoria, `${sottocategoria} > %`, `% > ${sottocategoria}`);
           pIdx += 3;
@@ -4607,7 +4682,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
       if (categoria && categoria !== "Tutti") {
         const catTerms = getAnnuncioCategoryFilterTermsCore(categoria).map((t) => `%${t}%`);
-        outerConditions.push(`categoria ILIKE ANY(${pIdx++}::text[])`);
+        outerConditions.push(`categoria ILIKE ANY($${pIdx++}::text[])`);
         params.push(catTerms);
       }
       if (zona) {
@@ -4904,59 +4979,74 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const b = await readJsonBody(req);
+      const titolo = String(b.titolo || "").trim();
+      if (titolo.length < 2) return jsonRes({ detail: "Inserisci un titolo valido per il prodotto." }, 400);
+      const prezzo = Number(b.prezzo);
+      if (!Number.isFinite(prezzo) || prezzo < 0) return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
 
       if (path === "/annunci/privato") {
         if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
         const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
         if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
-        const docId = newUuidOrHex();
-        const createdAt = nowIsoCore();
-        const zona = String(b.zona || "").trim();
-        const tel = String(b.telefono || "").trim();
-        const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-        const stato = condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
-        const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
-        const inserted = await edgeQuery(
-          `INSERT INTO mercatino (
-             id, tipo, titolo, descrizione, categoria, sottocategoria,
-             categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
-             venditore_privato, owner_id, immagine_url, foto, created_at
-           ) VALUES (
-             $1, 'usato', $2, $3, $4, $5,
-             $6, $7, $8, $9, $10,
-             $11, 'fisso', 'fisso', $12, $13, TRUE, TRUE, FALSE,
-             NULL, $14, FALSE, $15, $16,
-             TRUE, $17, $18, '[]'::jsonb, $19::timestamptz
-           ) RETURNING *`,
-          [
-            docId,
-            String(b.titolo || "").trim(),
-            String(b.descrizione || "").trim(),
-            resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
-            resolvedCatFields.sottocategoria,
-            categoriaId,
-            resolvedCatFields.categoria_slug,
-            resolvedCatFields.categoria_path,
-            zona,
-            zona,
-            Number(b.prezzo),
-            stato,
-            condizione,
-            user.name || "Venditore privato",
-            tel,
-            tel,
-            user.id,
-            String(b.immagine_url || "").trim() || null,
-            createdAt,
-          ]
-        );
-        return jsonRes(mapMercatinoRow(inserted.rows[0], true));
+        try {
+          const schemaMeta = await getEdgeSchemaMeta();
+          const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || newUuidOrHex();
+          const dbOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", user.id, { allowNull: false }) ?? user.id;
+          const createdAt = nowIsoCore();
+          const zona = String(b.zona || "").trim();
+          const tel = String(b.telefono || "").trim();
+          const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+          const stato = condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
+          const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
+          const incomingFoto = normalizeJsonb(b.foto, [], "foto") as any[];
+          const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
+          const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+          const inserted = await edgeQuery(
+            `INSERT INTO mercatino (
+               id, tipo, titolo, descrizione, categoria, sottocategoria,
+               categoria_id, categoria_slug, categoria_path, comune, zona,
+               prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
+               azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+               venditore_privato, owner_id, immagine_url, foto, created_at
+             ) VALUES (
+               $1, 'usato', $2, $3, $4, $5,
+               $6, $7, $8, $9, $10,
+               $11, 'fisso', 'fisso', $12, $13, TRUE, TRUE, FALSE,
+               NULL, $14, FALSE, $15, $16,
+               TRUE, $17, $18, $19::jsonb, $20::timestamptz
+             ) RETURNING *`,
+            [
+              dbId,
+              titolo,
+              String(b.descrizione || "").trim(),
+              resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
+              resolvedCatFields.sottocategoria,
+              categoriaId,
+              resolvedCatFields.categoria_slug,
+              resolvedCatFields.categoria_path,
+              zona,
+              zona,
+              prezzo,
+              stato,
+              condizione,
+              user.name || "Venditore privato",
+              tel,
+              tel,
+              dbOwnerId,
+              immagineUrl,
+              JSON.stringify(incomingFoto),
+              createdAt,
+            ]
+          );
+          return jsonRes(mapMercatinoRow(inserted.rows[0], true), 201);
+        } catch (err: any) {
+          return jsonRes({ detail: sanitizePgError(err, "Impossibile pubblicare l'annuncio su Neon.") }, 500);
+        }
       }
 
       if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
-      const azRaw = await ensureRealAziendaRowForUserEdge(user);
+      const schemaMeta = await getEdgeSchemaMeta();
+      const azRaw = await ensureRealAziendaRowForUserEdge(user, schemaMeta);
       const az = azRaw ? mapAziendaRow(azRaw, false) : null;
       if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
       if (az.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
@@ -4965,63 +5055,74 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
       if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
 
-      const isNoleggio = tipo === "noleggio";
-      const condizione = isNoleggio
-        ? null
-        : tipo === "nuovo"
-          ? "nuovo"
-          : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-      const unita = isNoleggio ? b.unita || "giorno" : "fisso";
-      const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : b.stato || "Buono";
-      const zona = String(b.zona || "").trim();
-      const docId = newUuidOrHex();
-      const createdAt = nowIsoCore();
-      const attivo = b.attivo !== false;
-      const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
+      try {
+        const isNoleggio = tipo === "noleggio";
+        const condizione = isNoleggio
+          ? null
+          : tipo === "nuovo"
+            ? "nuovo"
+            : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+        const unita = isNoleggio ? String(b.unita || "giorno").trim() || "giorno" : "fisso";
+        const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
+        const zona = String(b.zona || "").trim();
+        const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || newUuidOrHex();
+        const dbOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", user.id, { allowNull: false }) ?? user.id;
+        const dbAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", az.id, { allowNull: true }) ?? az.id;
+        const createdAt = nowIsoCore();
+        const attivo = b.attivo !== false;
+        const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
+        const incomingFoto = normalizeJsonb(b.foto, [], "foto") as any[];
+        const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
+        const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
 
-      const inserted = await edgeQuery(
-        `INSERT INTO mercatino (
-           id, tipo, titolo, descrizione, categoria, sottocategoria,
-           categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
-           owner_id, foto, created_at
-         ) VALUES (
-           $1, $2, $3, $4, $5, $6,
-           $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, FALSE,
-           $19, $20, $21, $22, $23,
-           $24, '[]'::jsonb, $25::timestamptz
-         ) RETURNING *`,
-        [
-          docId,
-          tipo,
-          String(b.titolo || "").trim(),
-          String(b.descrizione || "").trim(),
-          resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
-          resolvedCatFields.sottocategoria,
-          categoriaId,
-          resolvedCatFields.categoria_slug,
-          resolvedCatFields.categoria_path,
-          zona,
-          zona,
-          Number(b.prezzo),
-          unita,
-          unita,
-          stato,
-          condizione,
-          attivo,
-          attivo,
-          az.id,
-          az.nome,
-          az.verified,
-          az.telefono || "",
-          az.telefono || "",
-          user.id,
-          createdAt,
-        ]
-      );
-      return jsonRes(mapMercatinoRow(inserted.rows[0], true));
+        const inserted = await edgeQuery(
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
+             prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+             venditore_privato, owner_id, immagine_url, foto, created_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, FALSE,
+             $19, $20, $21, $22, $23,
+             FALSE, $24, $25, $26::jsonb, $27::timestamptz
+           ) RETURNING *`,
+          [
+            dbId,
+            tipo,
+            titolo,
+            String(b.descrizione || "").trim(),
+            resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
+            resolvedCatFields.sottocategoria,
+            categoriaId,
+            resolvedCatFields.categoria_slug,
+            resolvedCatFields.categoria_path,
+            zona,
+            zona,
+            prezzo,
+            unita,
+            unita,
+            stato,
+            condizione,
+            attivo,
+            attivo,
+            dbAzId,
+            az.nome,
+            az.verified,
+            az.telefono || "",
+            az.telefono || "",
+            dbOwnerId,
+            immagineUrl,
+            JSON.stringify(incomingFoto),
+            createdAt,
+          ]
+        );
+        return jsonRes(mapMercatinoRow(inserted.rows[0], true), 201);
+      } catch (err: any) {
+        return jsonRes({ detail: sanitizePgError(err, "Impossibile salvare l'annuncio su Neon.") }, 500);
+      }
     }
 
     const annuncioRecMatch = path.match(/^\/annunci\/([^/]+)\/recensioni$/);
@@ -5186,10 +5287,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
       }
 
+      const schemaMeta = await getEdgeSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
       const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-      if (String(cur.owner_id || "") !== user.id && user.role !== "admin") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isMercatinoRowOwnedEdge(cur, user, scope)) return jsonRes({ detail: "Permesso negato" }, 403);
 
       if (method === "PUT") {
         const b = await readJsonBody(req);
@@ -5330,10 +5433,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           })
         );
       }
+      const schemaMeta = await getEdgeSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
       const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-      if (String(cur.owner_id || "") !== user.id && user.role !== "admin") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isMercatinoRowOwnedEdge(cur, user, scope)) return jsonRes({ detail: "Permesso negato" }, 403);
       const nextFoto = [...(normalizeJsonb(cur.foto, [], "foto") as any[])];
 
       if (action === "foto") {
@@ -5359,7 +5464,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           }))
         );
         nextFoto.push(...storedFiles);
-        const upd = await edgeQuery(`UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`, [JSON.stringify(nextFoto), annuncioId]);
+        const nextImmagineUrl = String(cur.immagine_url || "").trim() || (nextFoto[0]?.path ? String(nextFoto[0].path) : null);
+        const upd = await edgeQuery(
+          `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+          [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
+        );
         return jsonRes(mapMercatinoRow(upd.rows[0], false));
       }
 
@@ -5408,7 +5517,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
       const uploaded = await storeFileBlobsBatchEdge(user.id, pendingBlobs);
       nextFoto.push(...uploaded);
-      const upd = await edgeQuery(`UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`, [JSON.stringify(nextFoto), annuncioId]);
+      const nextImmagineUrl = String(cur.immagine_url || "").trim() || (nextFoto[0]?.path ? String(nextFoto[0].path) : null);
+      const upd = await edgeQuery(
+        `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+        [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
+      );
       return jsonRes({ ...mapMercatinoRow(upd.rows[0], false), aggiunte: uploaded.length, errori });
     }
 
@@ -5475,16 +5588,28 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           })
         );
       }
+      const schemaMeta = await getEdgeSchemaMeta();
+      const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
       const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
       const cur = rows[0];
       if (!cur) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-      if (String(cur.owner_id || "") !== user.id && user.role !== "admin") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isMercatinoRowOwnedEdge(cur, user, scope)) return jsonRes({ detail: "Permesso negato" }, 403);
       const curFoto = normalizeJsonb(cur.foto, [], "foto") as any[];
       const target = curFoto.find((f) => f.id === fotoId);
       if (!target) return jsonRes({ detail: "Foto non trovata" }, 404);
       await markFileDeletedEdge(target.path);
       const nextFoto = curFoto.filter((f) => f.id !== fotoId);
-      const upd = await edgeQuery(`UPDATE mercatino SET foto = $1::jsonb WHERE id::text = $2 RETURNING *`, [JSON.stringify(nextFoto), annuncioId]);
+      const curImg = String(cur.immagine_url || "").trim();
+      const nextImmagineUrl =
+        !curImg || curImg === target.path || curImg === `/api/files/${target.path}`
+          ? nextFoto[0]?.path
+            ? String(nextFoto[0].path)
+            : null
+          : curImg;
+      const upd = await edgeQuery(
+        `UPDATE mercatino SET foto = $1::jsonb, immagine_url = $2 WHERE id::text = $3 RETURNING *`,
+        [JSON.stringify(nextFoto), nextImmagineUrl, annuncioId]
+      );
       return jsonRes(mapMercatinoRow(upd.rows[0], false));
     }
 

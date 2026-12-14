@@ -39,12 +39,14 @@ import {
 
 const LEVEL_NONE_VALUE = "__none__";
 
-function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Bagno") {
+function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Edilizia") {
     const rootNode = resolveProductCategoryNode(null, defaultCat);
     return {
         mode: "create",
         id: "",
         tipo: "nuovo",
+        modalita_prezzo: "fisso",
+        chiedi_info: false,
         titolo: "",
         prezzo: "",
         unita_misura: "fisso",
@@ -62,6 +64,7 @@ function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Bag
         azienda_id: "",
         azienda_nome: "",
         contatto_telefono: "",
+        email_contatto: "",
         attivo: true,
         venduto: false,
     };
@@ -153,7 +156,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
     const openCreateModal = () => {
         loadMetaAndCompanies();
-        setFormModal(emptyProductForm(meta.categorie[0] || "Bagno"));
+        setFormModal(emptyProductForm(meta.categorie[0] || "Edilizia"));
     };
 
     const openEditModal = (item) => {
@@ -185,17 +188,30 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             item.sottocategoria || "",
             item.categoria_slug || ""
         );
-        const nextCat = resolvedNode ? resolvedNode.root_nome : (item.categoria || meta.categorie[0] || "Bagno");
+        const nextCat = resolvedNode ? resolvedNode.root_nome : (item.categoria || meta.categorie[0] || "Edilizia");
         const nextSub = resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (item.sottocategoria || "");
         const nextSlug = resolvedNode ? resolvedNode.slug : (item.categoria_slug || "");
+        const modalita = isNoleggio
+            ? item.chiedi_info === true ||
+              item.modalita_prezzo === "chiedi_info" ||
+              item.prezzo === null ||
+              item.prezzo === undefined ||
+              item.prezzo === ""
+                ? "chiedi_info"
+                : item.modalita_prezzo === "ora" || item.unita_misura === "ora" || item.unita === "ora"
+                  ? "ora"
+                  : "giorno"
+            : "fisso";
 
         setFormModal({
             mode: "edit",
             id: item.id,
             tipo: resolvedTipo,
+            modalita_prezzo: modalita,
+            chiedi_info: modalita === "chiedi_info",
             titolo: item.titolo || "",
             prezzo: item.prezzo !== undefined && item.prezzo !== null ? String(item.prezzo) : "",
-            unita_misura: item.unita_misura || item.unita || (isNoleggio ? "giorno" : "fisso"),
+            unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
             stato: isNuovo ? "Nuovo" : item.stato || "Buono",
             cauzione: item.cauzione !== undefined && item.cauzione !== null ? String(item.cauzione) : "",
             categoria: nextCat,
@@ -209,7 +225,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             sellerMode: isPrivato ? "privato" : "azienda",
             azienda_id: item.azienda_id || "",
             azienda_nome: item.azienda_nome || "",
-            contatto_telefono: item.contatto_telefono || item.azienda_telefono || "",
+            contatto_telefono:
+                item.telefono_whatsapp || item.contatto_telefono || item.azienda_whatsapp || item.azienda_telefono || "",
+            email_contatto: item.email_contatto || item.azienda_email || "",
             attivo: item.attivo !== false && item.disponibile !== false,
             venduto: Boolean(item.venduto),
         });
@@ -223,7 +241,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                       ...prev,
                       azienda_id: aziendaId,
                       azienda_nome: comp?.nome || prev.azienda_nome,
-                      contatto_telefono: prev.contatto_telefono || comp?.telefono || "",
+                      contatto_telefono: comp?.whatsapp || comp?.telefono || prev.contatto_telefono || "",
+                      email_contatto: comp?.email || prev.email_contatto || "",
                       comune: prev.comune || comp?.zone?.[0] || "",
                   }
                 : prev
@@ -297,9 +316,12 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             toast.error("Il titolo del prodotto è obbligatorio.");
             return;
         }
-        const numPrezzo = Number(formModal.prezzo);
-        if (formModal.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0) {
-            toast.error("Inserisci un prezzo valido.");
+        const isNoleggio = formModal.tipo === "noleggio";
+        const modalita = isNoleggio ? (formModal.modalita_prezzo || "giorno") : "fisso";
+        const isChiediInfo = isNoleggio && (modalita === "chiedi_info" || Boolean(formModal.chiedi_info));
+        const numPrezzo = formModal.prezzo !== "" && formModal.prezzo !== null ? Number(formModal.prezzo) : NaN;
+        if (!isChiediInfo && (formModal.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0)) {
+            toast.error("Inserisci un prezzo valido oppure seleziona Chiedi info.");
             return;
         }
         if (formModal.sellerMode === "azienda" && !formModal.azienda_id && !formModal.azienda_nome.trim()) {
@@ -319,10 +341,12 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                 });
             }
             const mainImg = formModal.immagine_url.trim() || finalFoto[0]?.path || null;
+            const phoneClean = formModal.contatto_telefono.trim();
+            const emailClean = (formModal.email_contatto || "").trim();
 
             const resolvedNode = resolveProductCategoryNode(
                 meta,
-                formModal.categoria || "Bagno",
+                formModal.categoria || "Edilizia",
                 formModal.sottocategoria || "",
                 formModal.categoria_slug || ""
             );
@@ -336,8 +360,10 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                           ? "usato"
                           : null,
                 titolo: formModal.titolo.trim(),
-                prezzo: numPrezzo,
-                unita_misura: formModal.unita_misura || (formModal.tipo === "noleggio" ? "giorno" : "fisso"),
+                modalita_prezzo: modalita,
+                chiedi_info: isChiediInfo,
+                prezzo: isChiediInfo ? null : numPrezzo,
+                unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato:
                     formModal.tipo === "nuovo"
                         ? "Nuovo"
@@ -345,10 +371,10 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                           ? formModal.stato || "Buono"
                           : null,
                 cauzione:
-                    formModal.tipo === "noleggio" && formModal.cauzione !== ""
+                    isNoleggio && formModal.cauzione !== ""
                         ? Number(formModal.cauzione)
                         : null,
-                categoria: formModal.categoria || "Bagno",
+                categoria: formModal.categoria || "Edilizia",
                 sottocategoria: formModal.sottocategoria || null,
                 categoria_id: resolvedNode?.id ?? null,
                 categoria_slug: String(formModal.categoria_slug || resolvedNode?.slug || "").trim() || null,
@@ -361,7 +387,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                 venditore_privato: isPrivato,
                 azienda_id: isPrivato ? "" : formModal.azienda_id,
                 azienda_nome: formModal.azienda_nome.trim(),
-                contatto_telefono: formModal.contatto_telefono.trim(),
+                telefono_whatsapp: phoneClean,
+                contatto_telefono: phoneClean,
+                email_contatto: emailClean,
                 attivo: Boolean(formModal.attivo),
                 disponibile: Boolean(formModal.attivo),
                 venduto: Boolean(formModal.venduto),
@@ -469,9 +497,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
     const kpiCards = [
         { key: "all", label: "Tutti i prodotti", value: counts.all_total, accent: "text-white" },
-        { key: "active", label: "Attivi", value: counts.active_total, accent: "text-emerald-400" },
-        { key: "suspended", label: "Sospesi", value: counts.suspended_total, accent: "text-amber-300" },
-        { key: "sold", label: "Venduti", value: counts.sold_total, accent: "text-red-400" },
+        { key: "active", label: "Attivi", value: counts.active_total, accent: "text-brand" },
+        { key: "suspended", label: "Sospesi", value: counts.suspended_total, accent: "text-slate-300" },
+        { key: "sold", label: "Venduti", value: counts.sold_total, accent: "text-slate-400" },
     ];
 
     return (
@@ -655,11 +683,9 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                                             <span
                                                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                                                    isNuovo
-                                                                        ? "bg-sky-500/20 text-sky-300"
-                                                                        : isUsato
-                                                                          ? "bg-emerald-500/20 text-emerald-300"
-                                                                          : "bg-brand/20 text-brand"
+                                                                    isNoleggio
+                                                                        ? "bg-brand/20 text-brand"
+                                                                        : "bg-white/10 text-slate-200"
                                                                 }`}
                                                             >
                                                                 {isNuovo ? (
@@ -697,7 +723,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                 {item.cauzione !== null &&
                                                     item.cauzione !== undefined &&
                                                     Number(item.cauzione) > 0 && (
-                                                        <p className="text-[11px] text-amber-300 mt-0.5">
+                                                        <p className="text-[11px] text-slate-300 mt-0.5">
                                                             Cauzione: {Number(item.cauzione).toLocaleString("it-IT")} €
                                                         </p>
                                                     )}
@@ -729,15 +755,15 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
 
                                             <td className="py-4 px-4 whitespace-nowrap">
                                                 {isSold ? (
-                                                    <span className="inline-flex items-center rounded-full bg-red-500/15 border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-400">
+                                                    <span className="inline-flex items-center rounded-full bg-white/10 border border-white/20 px-2.5 py-1 text-xs font-semibold text-slate-200">
                                                         Venduto
                                                     </span>
                                                 ) : isActive ? (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-400">
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-brand/15 border border-brand/30 px-2.5 py-1 text-xs font-semibold text-brand">
                                                         <CheckCircle2 className="h-3.5 w-3.5" /> Attivo
                                                     </span>
                                                 ) : (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/15 px-2.5 py-1 text-xs font-semibold text-slate-300">
                                                         <PauseCircle className="h-3.5 w-3.5" /> Sospeso
                                                     </span>
                                                 )}
@@ -764,8 +790,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                         data-testid={`admin-mercatino-toggle-${item.id}`}
                                                         className={`rounded-xl text-xs h-8 px-2.5 gap-1 ${
                                                             isActive
-                                                                ? "border-amber-500/30 text-amber-300 hover:bg-amber-500/15"
-                                                                : "border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/15"
+                                                                ? "border-white/15 text-slate-300 hover:bg-white/10"
+                                                                : "border-brand/40 text-brand hover:bg-brand/15"
                                                         }`}
                                                     >
                                                         {isActive ? (
@@ -822,7 +848,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                                 disabled={deletingId === item.id}
                                                                 onClick={() => handleDeleteProduct(item.id)}
                                                                 data-testid={`admin-mercatino-confirm-delete-${item.id}`}
-                                                                className="rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs h-8 px-2.5"
+                                                                className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs h-8 px-2.5"
                                                             >
                                                                 {deletingId === item.id ? "Elimino…" : "Conferma"}
                                                             </Button>
@@ -843,7 +869,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                             variant="ghost"
                                                             onClick={() => setConfirmDeleteId(item.id)}
                                                             data-testid={`admin-mercatino-delete-${item.id}`}
-                                                            className="rounded-xl text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs h-8 px-2.5 gap-1"
+                                                            className="rounded-xl text-slate-300 hover:text-white hover:bg-white/10 text-xs h-8 px-2.5 gap-1"
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5" /> Elimina
                                                         </Button>
@@ -898,6 +924,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                             setFormModal((p) => ({
                                                 ...p,
                                                 tipo: opt.key,
+                                                modalita_prezzo: opt.key === "noleggio" ? "giorno" : "fisso",
+                                                chiedi_info: false,
                                                 unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
                                                 stato:
                                                     opt.key === "nuovo"
@@ -934,39 +962,87 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     />
                                 </div>
 
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Prezzo (€) *</Label>
-                                    <Input
-                                        required
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        value={formModal.prezzo}
-                                        onChange={(e) => setFormModal((p) => ({ ...p, prezzo: e.target.value }))}
-                                        placeholder="Es. 180"
-                                        data-testid="admin-mercatino-input-prezzo"
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
+                                {formModal.tipo === "noleggio" ? (
+                                    <>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-300">Modalità prezzo noleggio *</Label>
+                                            <Select
+                                                value={formModal.modalita_prezzo || "giorno"}
+                                                onValueChange={(v) =>
+                                                    setFormModal((p) => ({
+                                                        ...p,
+                                                        modalita_prezzo: v,
+                                                        chiedi_info: v === "chiedi_info",
+                                                        unita_misura: v === "ora" ? "ora" : "giorno",
+                                                    }))
+                                                }
+                                            >
+                                                <SelectTrigger data-testid="admin-mercatino-modalita-prezzo" className="bg-navy/80 border-white/10 text-white">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                    <SelectItem value="giorno">Prezzo al giorno</SelectItem>
+                                                    <SelectItem value="ora">Prezzo all&apos;ora</SelectItem>
+                                                    <SelectItem value="chiedi_info">Chiedi info (prezzo facoltativo)</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
 
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-300">Unità tariffa</Label>
-                                    <Select
-                                        value={formModal.unita_misura}
-                                        onValueChange={(v) => setFormModal((p) => ({ ...p, unita_misura: v }))}
-                                    >
-                                        <SelectTrigger className="bg-navy/80 border-white/10 text-white">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                            {meta.unita.map((u) => (
-                                                <SelectItem key={u} value={u}>
-                                                    {u === "fisso" ? "Prezzo fisso" : `al ${u}`}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-300">
+                                                {formModal.modalita_prezzo === "chiedi_info"
+                                                    ? "Prezzo (€ opzionale)"
+                                                    : formModal.modalita_prezzo === "ora"
+                                                      ? "Prezzo (€ / ora) *"
+                                                      : "Prezzo (€ / giorno) *"}
+                                            </Label>
+                                            <Input
+                                                required={formModal.modalita_prezzo !== "chiedi_info"}
+                                                disabled={formModal.modalita_prezzo === "chiedi_info"}
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                value={formModal.modalita_prezzo === "chiedi_info" ? "" : formModal.prezzo}
+                                                onChange={(e) => setFormModal((p) => ({ ...p, prezzo: e.target.value }))}
+                                                placeholder={formModal.modalita_prezzo === "chiedi_info" ? "Chiedi info via WhatsApp / Email" : "Es. 120"}
+                                                data-testid="admin-mercatino-input-prezzo"
+                                                className="bg-navy/80 border-white/10 text-white disabled:opacity-60"
+                                            />
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-300">Prezzo (€) *</Label>
+                                            <Input
+                                                required
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                value={formModal.prezzo}
+                                                onChange={(e) => setFormModal((p) => ({ ...p, prezzo: e.target.value }))}
+                                                placeholder="Es. 180"
+                                                data-testid="admin-mercatino-input-prezzo"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <Label className="text-slate-300">Unità tariffa</Label>
+                                            <Select
+                                                value={formModal.unita_misura}
+                                                onValueChange={(v) => setFormModal((p) => ({ ...p, unita_misura: v }))}
+                                            >
+                                                <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                    <SelectItem value="fisso">Prezzo fisso</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </>
+                                )}
 
                                 <div className="space-y-1.5">
                                     <Label className="text-slate-300">Categoria *</Label>
@@ -1081,7 +1157,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                 {formModal.tipo === "nuovo" ? (
                                     <div className="space-y-1.5">
                                         <Label className="text-slate-300">Condizione prodotto</Label>
-                                        <div className="h-10 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 flex items-center text-xs font-semibold text-sky-300">
+                                        <div className="h-10 rounded-md border border-white/15 bg-white/5 px-3 flex items-center text-xs font-semibold text-slate-200">
                                             Nuovo (Marketplace Nuovo)
                                         </div>
                                     </div>
@@ -1212,16 +1288,32 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     </div>
                                 )}
 
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-400 text-xs">Telefono contatto / WhatsApp</Label>
-                                    <Input
-                                        value={formModal.contatto_telefono}
-                                        onChange={(e) =>
-                                            setFormModal((p) => ({ ...p, contatto_telefono: e.target.value }))
-                                        }
-                                        placeholder="+39 333 1234567"
-                                        className="bg-navy/80 border-white/10 text-white text-xs"
-                                    />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-400 text-xs">Cellulare / WhatsApp contatti</Label>
+                                        <Input
+                                            value={formModal.contatto_telefono}
+                                            onChange={(e) =>
+                                                setFormModal((p) => ({ ...p, contatto_telefono: e.target.value }))
+                                            }
+                                            placeholder="+39 333 1234567"
+                                            data-testid="admin-mercatino-input-whatsapp"
+                                            className="bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-400 text-xs">Email contatti</Label>
+                                        <Input
+                                            type="email"
+                                            value={formModal.email_contatto || ""}
+                                            onChange={(e) =>
+                                                setFormModal((p) => ({ ...p, email_contatto: e.target.value }))
+                                            }
+                                            placeholder="info@azienda.it"
+                                            data-testid="admin-mercatino-input-email"
+                                            className="bg-navy/80 border-white/10 text-white text-xs"
+                                        />
+                                    </div>
                                 </div>
                             </div>
 
@@ -1282,7 +1374,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                 <button
                                                     type="button"
                                                     onClick={() => removePhotoAt(idx)}
-                                                    className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
+                                                    className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-brand transition-colors"
                                                     aria-label="Rimuovi foto"
                                                 >
                                                     <X className="h-3.5 w-3.5" />

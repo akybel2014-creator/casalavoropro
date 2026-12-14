@@ -83,20 +83,20 @@ function stripDecorations(text: unknown, preserveParagraphs = false): string {
 function matchSiteCategory(rawCategory: unknown): string {
   const categories = Object.keys(CATEGORIE_ANNUNCI_CORE);
   const target = String(rawCategory || "").trim().toLowerCase();
-  if (!target) return "Altro";
+  if (!target) return "Edilizia";
 
   const exact = categories.find((c) => c.toLowerCase() === target);
   if (exact) return exact;
 
   const synonymMap: Array<[RegExp, string]> = [
-    [/color|vernic|pittur|idropittur|smalt|stucc|pennell|rull/, "Colori e Vernici"],
-    [/idraulic|termoidraulic|calda|tub|rubinet|scaldabagn|pomp.*calor|climat/, "Idraulica e Termoidraulica"],
-    [/elettric|illuminaz|cav[io]|quadr|led|domotic|misura/, "Elettricità e Illuminazione"],
-    [/serrament|infiss|finestr|port[ae]|tapparell|persian|zanzarier|tend/, "Serramenti e Infissi"],
-    [/ferrament|viteri|bullon|tassell|serratur|cernier|coll[ae]|sigillant|disch|punt/, "Ferramenta e Fissaggi"],
-    [/giardin|tagliaerb|decespugliat|motoseg|potatur|irrigaz|terricc|concim/, "Giardinaggio e Esterni"],
-    [/movimento terra|escavat|piattaform|carrell|transpallet|generator|compressor|idropulitric|pulizia|trasport|sollevament|mezz/, "Mezzi e Attrezzature"],
-    [/ediliz|cantier|elettroutensil|utensil|pontegg|scal[ae]|betonier|impastatric|sicurezz|dpi|trapan|smerigliatric|martell|sega/, "Edilizia e Cantiere"],
+    [/moviment|piattaform|trabattell|transpallet|carrell.*elevat|escavat|miniescavat|minipal|dumper|argan|paranc|ramp/, "Movimentazione"],
+    [/giardin|motoseg|potator|biotritur|cippat|rasaerba|trattorin|decespugliat|tagliasiep|soffiat|trivell|motozapp|sement|terricc|irrigaz/, "Giardinaggio"],
+    [/climat|riscaldat|aria calda|condizionat|raffrescat|deumidif|essiccat|ventilat|estrattor|gazebo|tendon|event|transenn/, "Climatizzazione ed eventi"],
+    [/illuminaz|torr.*far|grupp.*elettrogen|power station|quadr.*elettric|prolung|compressor|pneumatic/, "Illuminazione e generatori"],
+    [/puliz|idropulit|lavasciug|monospazz|lucidat|aspirat|spazzatric|vapor|sanificaz/, "Pulizia"],
+    [/autonolegg|furgon|pulmin|autovettur|veicol.*commercial|rimorch/, "Autonoleggio"],
+    [/usato|ex-noleggio|ricamb|stock/, "Vendita & Usato"],
+    [/ediliz|betonier|impastatric|demoliz|martell|levigat|scanalat|carteggiat|taglio|carotagg|troncatric|compattaz|costipat|pontegg|puntell|casseform|livell.*laser|cantiere/, "Edilizia"],
   ];
 
   for (const [pattern, mapped] of synonymMap) {
@@ -108,7 +108,7 @@ function matchSiteCategory(rawCategory: unknown): string {
   const partial = categories.find(
     (c) => c.toLowerCase().includes(target) || target.includes(c.toLowerCase())
   );
-  return partial || "Altro";
+  return partial || "Edilizia";
 }
 
 const BOLLETTA_SYSTEM =

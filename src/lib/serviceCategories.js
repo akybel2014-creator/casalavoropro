@@ -253,420 +253,94 @@ export function filterSubcategoriesOnCategoryToggle(nextCategories, removedCateg
 
 const RAW_PRODUCT_CATEGORY_TREE = [
     {
-        nome: "Bagno",
+        nome: "Edilizia",
         children: [
-            {
-                nome: "Vasche e docce",
-                children: [{ nome: "Box doccia" }],
-            },
-            {
-                nome: "Arredo bagno",
-                children: [
-                    { nome: "Mobili lavabo" },
-                    { nome: "Specchi bagno" },
-                    { nome: "Mensole bagno" },
-                    { nome: "Sgabelli per bagno" },
-                ],
-            },
-            {
-                nome: "Accessori per bagno",
-                children: [
-                    { nome: "Porta asciugamani" },
-                    { nome: "Portasapone" },
-                    { nome: "Dispenser sapone" },
-                    { nome: "Portaspazzolino" },
-                    { nome: "Porta accappatoio" },
-                    { nome: "Portarotolo" },
-                    { nome: "Scopini" },
-                    { nome: "Pattumiere per bagno" },
-                ],
-            },
-            {
-                nome: "Bagni per disabili",
-                children: [
-                    { nome: "Maniglioni bagno per disabili" },
-                    { nome: "Sedili doccia" },
-                ],
-            },
+            { nome: "Betoniere e impastatrici" },
+            { nome: "Demolizione e martelli demolitori" },
+            { nome: "Levigatrici, scanalatrici e carteggiatrici" },
+            { nome: "Taglio, carotaggio e troncatrici" },
+            { nome: "Compattazione, vibrazione e costipatori" },
+            { nome: "Ponteggi, puntelli e casseforme" },
+            { nome: "Misurazione, livelle laser e tracciatori" },
+            { nome: "Attrezzatura manuale e accessori cantiere" },
         ],
     },
     {
-        nome: "Contract",
+        nome: "Movimentazione",
         children: [
-            {
-                nome: "Arredo strutture pubbliche",
-                children: [
-                    { nome: "Arredi per bagni pubblici" },
-                    {
-                        nome: "Bagni disabili",
-                        children: [
-                            { nome: "Maniglioni bagno per disabili" },
-                            { nome: "Sedili doccia" },
-                        ],
-                    },
-                ],
-            },
-            {
-                nome: "Arredo hotel",
-                children: [{ nome: "Accessori bagno hotel" }],
-            },
+            { nome: "Piattaforme aeree" },
+            { nome: "Trabatelli e scale professionali" },
+            { nome: "Transpallet manuali ed elettrici" },
+            { nome: "Carrelli elevatori e sollevatori telescopici" },
+            { nome: "Movimento terra (miniescavatori, minipale, dumper)" },
+            { nome: "Argani, paranchi e sollevamento carichi" },
+            { nome: "Rampe di carico e carrelli trasporto" },
         ],
     },
     {
-        nome: "Decor",
+        nome: "Giardinaggio",
         children: [
-            {
-                nome: "Decorazioni per la casa",
-                children: [{ nome: "Posacenere" }],
-            },
-            {
-                nome: "Contenitori ed organizzazione dello spazio",
-                children: [{ nome: "Fermaporta" }],
-            },
+            { nome: "Motoseghe e potatori" },
+            { nome: "Biotrituratori e cippatrici" },
+            { nome: "Rasaerba, trattorini e decespugliatori" },
+            { nome: "Tagliasiepi e soffiatori" },
+            { nome: "Trivelle, motozappe e motocoltivatori" },
+            { nome: "Sementi, terricci e concimi" },
+            { nome: "Irrigazione, pompe e accessori giardino" },
         ],
     },
     {
-        nome: "Edilizia, Materiali e Finiture",
+        nome: "Climatizzazione ed eventi",
         children: [
-            {
-                nome: "Edilizia e Cantiere",
-                children: [
-                    { nome: "Utensili manuali" },
-                    { nome: "Elettroutensili" },
-                    { nome: "Ponteggi e Scale" },
-                    { nome: "Sicurezza e DPI" },
-                    { nome: "Materiali edili" },
-                    { nome: "Betoniere e Impastatrici" },
-                    { nome: "Casseforme e Puntelli" },
-                    { nome: "Malte, Cementi e Premiscelati" },
-                ],
-            },
-            {
-                nome: "Colori e Vernici",
-                children: [
-                    { nome: "Idropitture" },
-                    { nome: "Smalti e Lacche" },
-                    { nome: "Fondi e Primer" },
-                    { nome: "Stucchi e Rasanti" },
-                    { nome: "Pennelli e Rulli" },
-                    { nome: "Nastri e Coperture" },
-                    { nome: "Sverniciatori e Solventi" },
-                    { nome: "Resine e Protettivi" },
-                ],
-            },
-            {
-                nome: "Pavimenti e Rivestimenti",
-                children: [
-                    { nome: "Piastrelle e Gres Porcellanato" },
-                    { nome: "Parquet e Laminati" },
-                    { nome: "Resine e Microcemento" },
-                    { nome: "Colle, Stucchi e Distanziatori" },
-                    { nome: "Battiscopa e Profili" },
-                ],
-            },
-            {
-                nome: "Serramenti e Infissi",
-                children: [
-                    { nome: "Finestre e Portefinestre" },
-                    { nome: "Porte interne e Blindate" },
-                    { nome: "Tapparelle e Persiane" },
-                    { nome: "Zanzariere e Tende" },
-                    { nome: "Accessori e Maniglie" },
-                    { nome: "Vetri e Guarnizioni" },
-                ],
-            },
-            {
-                nome: "Idraulica e Termoidraulica",
-                children: [
-                    { nome: "Tubi e Raccordi" },
-                    { nome: "Rubinetteria e Sanitari" },
-                    { nome: "Caldaie e Scaldabagni" },
-                    { nome: "Climatizzazione e Pompe di Calore" },
-                    { nome: "Pompe e Disgorgatrici" },
-                    { nome: "Radiatori e Valvole" },
-                    { nome: "Addolcitori e Filtri Acqua" },
-                ],
-            },
-            {
-                nome: "Elettricità e Illuminazione",
-                children: [
-                    { nome: "Cavi e Canalizzazioni" },
-                    { nome: "Quadri e Interruttori" },
-                    { nome: "Illuminazione LED" },
-                    { nome: "Domotica e Sicurezza" },
-                    { nome: "Strumenti di misura" },
-                    { nome: "Fotovoltaico e Inverter" },
-                    { nome: "Prese, Placche e Serie Civili" },
-                ],
-            },
+            { nome: "Riscaldatori e generatori di aria calda" },
+            { nome: "Condizionatori e raffrescatori portatili" },
+            { nome: "Deumidificatori ed essiccatori da cantiere" },
+            { nome: "Ventilatori ed estrattori d'aria" },
+            { nome: "Gazebo, tendoni e coperture eventi" },
+            { nome: "Tavoli, sedie, transenne e allestimenti" },
         ],
     },
     {
-        nome: "Macchine, Utensili e Giardinaggio",
+        nome: "Illuminazione e generatori",
         children: [
-            {
-                nome: "Mezzi e Attrezzature",
-                children: [
-                    { nome: "Escavatori e Miniescavatori" },
-                    { nome: "Piattaforme aeree" },
-                    { nome: "Carrelli elevatori e Transpallet" },
-                    { nome: "Generatori e Compressori" },
-                    { nome: "Idropulitrici e Pulizia industriale" },
-                    { nome: "Furgoni e Mezzi da trasporto" },
-                ],
-            },
-            {
-                nome: "Ferramenta e Fissaggi",
-                children: [
-                    { nome: "Viteria e Bulloneria" },
-                    { nome: "Tasselli e Ancoraggi" },
-                    { nome: "Serrature e Cerniere" },
-                    { nome: "Colle e Sigillanti" },
-                    { nome: "Dischi e Punte" },
-                    { nome: "Scale, Scaffali e Bancali" },
-                ],
-            },
-            {
-                nome: "Utensileria Professionale",
-                children: [
-                    { nome: "Trapani e Avvitatori" },
-                    { nome: "Smerigliatrici e Troncatrici" },
-                    { nome: "Seghe e Fresatrici" },
-                    { nome: "Saldatrici e Compressori" },
-                    { nome: "Strumenti di misurazione laser" },
-                ],
-            },
-            {
-                nome: "Giardinaggio e Esterni",
-                children: [
-                    { nome: "Tagliaerba e Decespugliatori" },
-                    { nome: "Potatura e Motoseghe" },
-                    { nome: "Irrigazione" },
-                    { nome: "Arredo e Recinzioni" },
-                    { nome: "Terricci e Concimi" },
-                    { nome: "Idropulitrici da esterno" },
-                    { nome: "Piscine e Spa da giardino" },
-                ],
-            },
+            { nome: "Torri faro e fari da cantiere LED" },
+            { nome: "Gruppi elettrogeni silenziati e portatili" },
+            { nome: "Caricabatterie, avviatori e power station" },
+            { nome: "Quadri elettrici da cantiere e prolunghe industriali" },
+            { nome: "Compressori d'aria e utensili pneumatici" },
         ],
     },
     {
-        nome: "Sport e Tempo Libero",
+        nome: "Pulizia",
         children: [
-            {
-                nome: "Sci e Sport Invernali",
-                children: [
-                    { nome: "Sci" },
-                    { nome: "Scarponi da sci" },
-                    { nome: "Attacchi e Bastoncini" },
-                    { nome: "Snowboard" },
-                    { nome: "Caschi, Maschere e Protezioni" },
-                    { nome: "Abbigliamento da sci" },
-                ],
-            },
-            {
-                nome: "Ciclismo e Mobilità",
-                children: [
-                    { nome: "Biciclette da corsa e MTB" },
-                    { nome: "E-bike e Bici elettriche" },
-                    { nome: "Monopattini elettrici" },
-                    { nome: "Caschi, Ricambi e Accessori bici" },
-                ],
-            },
-            {
-                nome: "Fitness e Palestra",
-                children: [
-                    { nome: "Pesi, Manubri e Bilancieri" },
-                    { nome: "Tapis roulant e Cyclette" },
-                    { nome: "Panche e Rack" },
-                    { nome: "Yoga e Pilates" },
-                ],
-            },
-            {
-                nome: "Sport Acquatici, Campeggio e Outdoor",
-                children: [
-                    { nome: "Campeggio e Trekking" },
-                    { nome: "SUP, Kayak e Vela" },
-                    { nome: "Calcio, Tennis e Padel" },
-                    { nome: "Caccia, Pesca e Subacquea" },
-                ],
-            },
-            {
-                nome: "Strumenti Musicali e Tempo Libero",
-                children: [
-                    { nome: "Chitarre, Bassi e Amplificatori" },
-                    { nome: "Pianoforti e Tastiere" },
-                    { nome: "Batterie e Percussioni" },
-                    { nome: "Audio DJ e Strumentazione studio" },
-                ],
-            },
+            { nome: "Idropulitrici ad acqua fredda e calda" },
+            { nome: "Lavasciuga pavimenti" },
+            { nome: "Monospazzole e lucidatrici" },
+            { nome: "Aspiratori industriali" },
+            { nome: "Spazzatrici meccaniche e motorizzate" },
+            { nome: "Generatori di vapore e sanificazione" },
         ],
     },
     {
-        nome: "Giochi, LEGO e Collezionismo",
+        nome: "Autonoleggio",
         children: [
-            {
-                nome: "LEGO e Costruzioni",
-                children: [
-                    { nome: "Set LEGO nuovi e sigillati" },
-                    { nome: "Set LEGO usati e completi" },
-                    { nome: "Minifigure e Pezzi sfusi" },
-                    { nome: "Costruzioni e Mattoncini compatibili" },
-                ],
-            },
-            {
-                nome: "Giochi e Giocattoli",
-                children: [
-                    { nome: "Giochi da tavolo e di società" },
-                    { nome: "Puzzle" },
-                    { nome: "Bambole, Peluche e Action Figure" },
-                    { nome: "Modellismo e Droni giocattolo" },
-                ],
-            },
-            {
-                nome: "Videogiochi e Console",
-                children: [
-                    { nome: "Console PlayStation, Xbox e Nintendo" },
-                    { nome: "Giochi per console e PC" },
-                    { nome: "Accessori Gaming e Volanti" },
-                ],
-            },
-            {
-                nome: "Collezionismo e Vintage",
-                children: [
-                    { nome: "Carte collezionabili" },
-                    { nome: "Monete, Francobolli e Cartoline" },
-                    { nome: "Fumetti e Manga" },
-                    { nome: "Antiquariato e Modernariato" },
-                ],
-            },
+            { nome: "Furgoni chiusi" },
+            { nome: "Furgoni cassonati e ribaltabili" },
+            { nome: "Furgoni con sponda idraulica" },
+            { nome: "Pulmini 9 posti" },
+            { nome: "Autovetture e veicoli commerciali" },
+            { nome: "Rimorchi e carrelli appendice" },
         ],
     },
     {
-        nome: "Casa, Arredo e Elettrodomestici",
+        nome: "Vendita & Usato",
         children: [
-            {
-                nome: "Mobili e Arredamento",
-                children: [
-                    { nome: "Divani, Poltrone e Salotto" },
-                    { nome: "Tavoli, Sedie e Cucina" },
-                    { nome: "Letti, Armadi e Camera" },
-                    { nome: "Scrivanie e Arredo Ufficio" },
-                ],
-            },
-            {
-                nome: "Elettrodomestici",
-                children: [
-                    { nome: "Grandi elettrodomestici" },
-                    { nome: "Piccoli elettrodomestici cucina" },
-                    { nome: "Aspirapolvere e Pulizia casa" },
-                    { nome: "Climatizzatori e Stufe" },
-                ],
-            },
-            {
-                nome: "Casalinghi e Tessili",
-                children: [
-                    { nome: "Lampadari, Applique e Lampade" },
-                    { nome: "Tende, Tappeti e Biancheria" },
-                    { nome: "Pentole, Stoviglie e Servizio tavola" },
-                    { nome: "Organizzazione casa e Cantina" },
-                ],
-            },
-        ],
-    },
-    {
-        nome: "Informatica, Telefonia e Foto",
-        children: [
-            {
-                nome: "Informatica e Computer",
-                children: [
-                    { nome: "Notebook e Portatili" },
-                    { nome: "PC Desktop e Workstation" },
-                    { nome: "Monitor, Stampanti e Scanner" },
-                    { nome: "Componenti PC e Rete" },
-                ],
-            },
-            {
-                nome: "Telefonia e Tablet",
-                children: [
-                    { nome: "Smartphone" },
-                    { nome: "Tablet e iPad" },
-                    { nome: "Smartwatch e Wearable" },
-                    { nome: "Cover, Caricatori e Accessori" },
-                ],
-            },
-            {
-                nome: "Foto, Video e Audio Hi-Fi",
-                children: [
-                    { nome: "Fotocamere e Obiettivi" },
-                    { nome: "Videocamere e Droni" },
-                    { nome: "TV, Soundbar e Home Cinema" },
-                    { nome: "Cuffie, Casse e Giradischi" },
-                ],
-            },
-        ],
-    },
-    {
-        nome: "Abbigliamento, Accessori e Infanzia",
-        children: [
-            {
-                nome: "Abbigliamento e Calzature",
-                children: [
-                    { nome: "Abbigliamento Uomo" },
-                    { nome: "Abbigliamento Donna" },
-                    { nome: "Scarpe e Sneakers" },
-                    { nome: "Abbigliamento da Lavoro e Antinfortunistica" },
-                ],
-            },
-            {
-                nome: "Borse, Orologi e Accessori",
-                children: [
-                    { nome: "Borse, Zaini e Valigie" },
-                    { nome: "Orologi e Gioielli" },
-                    { nome: "Occhiali e Pelletteria" },
-                ],
-            },
-            {
-                nome: "Infanzia e Premaman",
-                children: [
-                    { nome: "Passeggini, Trio e Seggiolini auto" },
-                    { nome: "Lettini, Culle e Fasciatoi" },
-                    { nome: "Abbigliamento Bimbi" },
-                    { nome: "Giochi prima infanzia" },
-                ],
-            },
-        ],
-    },
-    {
-        nome: "Veicoli, Ricambi e Altro",
-        children: [
-            {
-                nome: "Auto, Moto e Veicoli Commerciali",
-                children: [
-                    { nome: "Auto" },
-                    { nome: "Moto e Scooter" },
-                    { nome: "Furgoni e Veicoli da lavoro" },
-                    { nome: "Camper, Rimorchi e Barche" },
-                ],
-            },
-            {
-                nome: "Ricambi e Accessori Veicoli",
-                children: [
-                    { nome: "Cerchi e Pneumatici" },
-                    { nome: "Ricambi Auto e Moto" },
-                    { nome: "Autoradio, Navigatori e Box tetto" },
-                    { nome: "Caschi e Abbigliamento moto" },
-                ],
-            },
-            {
-                nome: "Altro",
-                children: [
-                    { nome: "Attrezzature varie" },
-                    { nome: "Materiali vari" },
-                    { nome: "Libri, Riviste e Ufficio" },
-                    { nome: "Altro" },
-                ],
-            },
+            { nome: "Mezzi e macchinari ex-noleggio" },
+            { nome: "Attrezzature edili usate e nuove" },
+            { nome: "Macchine movimento terra e sollevamento in vendita" },
+            { nome: "Attrezzature giardinaggio e pulizia in vendita" },
+            { nome: "Veicoli commerciali e furgoni usati" },
+            { nome: "Ricambi, accessori e stock materiali" },
         ],
     },
 ];
@@ -724,25 +398,36 @@ export function flattenProductCategoryTree(nodes = PRODUCT_CATEGORY_TREE) {
 export const PRODUCT_CATEGORY_FLAT = flattenProductCategoryTree(PRODUCT_CATEGORY_TREE);
 
 const LEGACY_ANNUNCIO_TO_MACRO = {
-    "movimento terra": "Macchine, Utensili e Giardinaggio",
-    "edilizia e betoniere": "Edilizia, Materiali e Finiture",
-    "ponteggi e facciate": "Edilizia, Materiali e Finiture",
-    "lavori in quota": "Edilizia, Materiali e Finiture",
-    elettroutensili: "Edilizia, Materiali e Finiture",
-    giardinaggio: "Macchine, Utensili e Giardinaggio",
-    "idraulica e riscaldamento": "Edilizia, Materiali e Finiture",
-    "trasporto e sollevamento": "Macchine, Utensili e Giardinaggio",
-    "pulizia industriale": "Macchine, Utensili e Giardinaggio",
-    "edilizia e cantiere": "Edilizia, Materiali e Finiture",
-    "colori e vernici": "Edilizia, Materiali e Finiture",
-    "idraulica e termoidraulica": "Edilizia, Materiali e Finiture",
-    "elettricita e illuminazione": "Edilizia, Materiali e Finiture",
-    "serramenti e infissi": "Edilizia, Materiali e Finiture",
-    "pavimenti e rivestimenti": "Edilizia, Materiali e Finiture",
-    "ferramenta e fissaggi": "Macchine, Utensili e Giardinaggio",
-    "giardinaggio e esterni": "Macchine, Utensili e Giardinaggio",
-    "mezzi e attrezzature": "Macchine, Utensili e Giardinaggio",
-    altro: "Veicoli, Ricambi e Altro",
+    "movimento terra": "Movimentazione",
+    "piattaforme aeree": "Movimentazione",
+    "trasporto e sollevamento": "Movimentazione",
+    "lavori in quota": "Movimentazione",
+    "edilizia e betoniere": "Edilizia",
+    "ponteggi e facciate": "Edilizia",
+    elettroutensili: "Edilizia",
+    "edilizia e cantiere": "Edilizia",
+    "edilizia, materiali e finiture": "Edilizia",
+    "colori e vernici": "Edilizia",
+    "pavimenti e rivestimenti": "Edilizia",
+    "serramenti e infissi": "Edilizia",
+    "idraulica e termoidraulica": "Edilizia",
+    "idraulica e riscaldamento": "Climatizzazione ed eventi",
+    "elettricita e illuminazione": "Illuminazione e generatori",
+    "macchine, utensili e giardinaggio": "Giardinaggio",
+    "giardinaggio e esterni": "Giardinaggio",
+    "ferramenta e fissaggi": "Edilizia",
+    "mezzi e attrezzature": "Movimentazione",
+    "pulizia industriale": "Pulizia",
+    "veicoli, ricambi e altro": "Autonoleggio",
+    bagno: "Vendita & Usato",
+    contract: "Vendita & Usato",
+    decor: "Vendita & Usato",
+    "sport e tempo libero": "Vendita & Usato",
+    "giochi, lego e collezionismo": "Vendita & Usato",
+    "casa, arredo e elettrodomestici": "Vendita & Usato",
+    "informatica, telefonia e foto": "Vendita & Usato",
+    "abbigliamento, accessori e infanzia": "Vendita & Usato",
+    altro: "Vendita & Usato",
 };
 
 function cloneProductTreeNode(node) {
@@ -753,23 +438,26 @@ function cloneProductTreeNode(node) {
 }
 
 function mergeProductTrees(primaryNodes, fallbackNodes = PRODUCT_CATEGORY_TREE) {
-    const base = Array.isArray(primaryNodes) ? primaryNodes.map(cloneProductTreeNode) : [];
-    const bySlug = new Map();
-    for (const node of base) {
-        if (node?.slug) bySlug.set(String(node.slug).toLowerCase(), node);
+    const primaryList = Array.isArray(primaryNodes) ? primaryNodes : [];
+    const primaryBySlug = new Map();
+    const primaryByName = new Map();
+    for (const node of primaryList) {
+        if (node?.slug) primaryBySlug.set(String(node.slug).toLowerCase(), node);
+        if (node?.nome) primaryByName.set(normStr(node.nome), node);
     }
-    for (const seed of Array.isArray(fallbackNodes) ? fallbackNodes : []) {
+
+    return (Array.isArray(fallbackNodes) ? fallbackNodes : []).map((seed) => {
         const key = String(seed?.slug || "").toLowerCase();
-        const existing = bySlug.get(key);
+        const nameKey = normStr(seed?.nome);
+        const existing = primaryBySlug.get(key) || primaryByName.get(nameKey);
+        const merged = cloneProductTreeNode(seed);
         if (existing) {
-            existing.children = mergeProductTrees(existing.children || [], seed.children || []);
-        } else {
-            const cloned = cloneProductTreeNode(seed);
-            base.push(cloned);
-            if (key) bySlug.set(key, cloned);
+            if (existing.id !== undefined) merged.id = existing.id;
+            if (existing.parent_id !== undefined) merged.parent_id = existing.parent_id;
         }
-    }
-    return base;
+        merged.children = mergeProductTrees(existing?.children || [], seed.children || []);
+        return merged;
+    });
 }
 
 export function getProductTreeFromMeta(metaOrTree) {
@@ -984,131 +672,6 @@ const ORDERED_PRODUCT_ANNUNCI_CATALOG = PRODUCT_CATEGORY_TREE.map((root) => ({
         .filter(Boolean),
 }));
 
-const LEGACY_ANNUNCI_CATEGORY_CATALOG = [
-    {
-        id: "edilizia-e-cantiere",
-        name: "Edilizia e Cantiere",
-        subcategories: [
-            "Utensili manuali",
-            "Elettroutensili",
-            "Ponteggi e Scale",
-            "Sicurezza e DPI",
-            "Materiali edili",
-            "Betoniere e Impastatrici",
-            "Casseforme e Puntelli",
-            "Malte, Cementi e Premiscelati",
-        ],
-    },
-    {
-        id: "colori-e-vernici",
-        name: "Colori e Vernici",
-        subcategories: [
-            "Idropitture",
-            "Smalti e Lacche",
-            "Fondi e Primer",
-            "Stucchi e Rasanti",
-            "Pennelli e Rulli",
-            "Nastri e Coperture",
-            "Sverniciatori e Solventi",
-            "Resine e Protettivi",
-        ],
-    },
-    {
-        id: "idraulica-e-termoidraulica",
-        name: "Idraulica e Termoidraulica",
-        subcategories: [
-            "Tubi e Raccordi",
-            "Rubinetteria e Sanitari",
-            "Caldaie e Scaldabagni",
-            "Climatizzazione e Pompe di Calore",
-            "Pompe e Disgorgatrici",
-            "Radiatori e Valvole",
-            "Addolcitori e Filtri Acqua",
-        ],
-    },
-    {
-        id: "elettricita-e-illuminazione",
-        name: "Elettricità e Illuminazione",
-        subcategories: [
-            "Cavi e Canalizzazioni",
-            "Quadri e Interruttori",
-            "Illuminazione LED",
-            "Domotica e Sicurezza",
-            "Strumenti di misura",
-            "Fotovoltaico e Inverter",
-            "Prese, Placche e Serie Civili",
-        ],
-    },
-    {
-        id: "serramenti-e-infissi",
-        name: "Serramenti e Infissi",
-        subcategories: [
-            "Finestre e Portefinestre",
-            "Porte interne e Blindate",
-            "Tapparelle e Persiane",
-            "Zanzariere e Tende",
-            "Accessori e Maniglie",
-            "Vetri e Guarnizioni",
-        ],
-    },
-    {
-        id: "ferramenta-e-fissaggi",
-        name: "Ferramenta e Fissaggi",
-        subcategories: [
-            "Viteria e Bulloneria",
-            "Tasselli e Ancoraggi",
-            "Serrature e Cerniere",
-            "Colle e Sigillanti",
-            "Dischi e Punte",
-            "Scale, Scaffali e Bancali",
-        ],
-    },
-    {
-        id: "giardinaggio-e-esterni",
-        name: "Giardinaggio e Esterni",
-        subcategories: [
-            "Tagliaerba e Decespugliatori",
-            "Potatura e Motoseghe",
-            "Irrigazione",
-            "Arredo e Recinzioni",
-            "Terricci e Concimi",
-            "Idropulitrici da esterno",
-        ],
-    },
-    {
-        id: "mezzi-e-attrezzature",
-        name: "Mezzi e Attrezzature",
-        subcategories: [
-            "Escavatori e Miniescavatori",
-            "Piattaforme aeree",
-            "Carrelli elevatori e Transpallet",
-            "Generatori e Compressori",
-            "Idropulitrici e Pulizia industriale",
-            "Furgoni e Mezzi da trasporto",
-        ],
-    },
-    {
-        id: "pavimenti-e-rivestimenti",
-        name: "Pavimenti e Rivestimenti",
-        subcategories: [
-            "Piastrelle e Gres Porcellanato",
-            "Parquet e Laminati",
-            "Resine e Microcemento",
-            "Colle, Stucchi e Distanziatori",
-            "Battiscopa e Profili",
-        ],
-    },
-    {
-        id: "altro",
-        name: "Altro",
-        subcategories: [
-            "Attrezzature varie",
-            "Materiali vari",
-            "Altro",
-        ],
-    },
-];
-
 export const ANNUNCI_CATEGORY_CATALOG = [...ORDERED_PRODUCT_ANNUNCI_CATALOG];
 
 export const ANNUNCI_CATEGORIES = ANNUNCI_CATEGORY_CATALOG.map((c) => c.name);
@@ -1117,7 +680,7 @@ export const ANNUNCI_SUBCATEGORIES_MAP = Object.fromEntries(
     ANNUNCI_CATEGORY_CATALOG.map((c) => [c.name, c.subcategories])
 );
 
-export const ANNUNCI_UNITA_DEFAULT = ["giorno", "settimana", "mese", "fisso"];
+export const ANNUNCI_UNITA_DEFAULT = ["giorno", "ora", "settimana", "mese", "fisso"];
 export const ANNUNCI_STATI_USATO_DEFAULT = ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"];
 
 export const DEFAULT_ANNUNCI_META = {
@@ -1164,12 +727,14 @@ export function getAnnunciSubcategoriesFor(categoryName, extraMap = null) {
             }
         }
     };
-    if (extraMap && typeof extraMap === "object") {
-        add(extraMap[raw]);
-        add(extraMap[canonical]);
-    }
     add(ANNUNCI_SUBCATEGORIES_MAP[canonical]);
     add(ANNUNCI_SUBCATEGORIES_MAP[raw]);
+    if (extraMap && typeof extraMap === "object" && ANNUNCI_SUBCATEGORIES_MAP[canonical]) {
+        const allowedKeys = new Set(ANNUNCI_SUBCATEGORIES_MAP[canonical].map((x) => normStr(x)));
+        const filteredRemote = (Array.isArray(extraMap[canonical]) ? extraMap[canonical] : [])
+            .filter((x) => allowedKeys.has(normStr(x)));
+        add(filteredRemote);
+    }
     return out;
 }
 
@@ -1187,65 +752,15 @@ export function mergeAnnunciMeta(remoteMeta) {
             .filter(Boolean);
     }
 
-    for (const [k, v] of Object.entries(ANNUNCI_SUBCATEGORIES_MAP)) {
-        if (!mergedSubMap[k]) {
-            mergedSubMap[k] = [...v];
-        } else {
-            const seen = new Set(mergedSubMap[k].map((x) => normStr(x)));
-            for (const sub of v) {
-                if (!seen.has(normStr(sub))) {
-                    seen.add(normStr(sub));
-                    mergedSubMap[k].push(sub);
-                }
-            }
-        }
-    }
-
-    const remoteSubs = remoteMeta?.sottocategorie;
-    if (remoteSubs && typeof remoteSubs === "object") {
-        for (const [cat, list] of Object.entries(remoteSubs)) {
-            const cleanCat = String(cat || "").trim();
-            if (!cleanCat) continue;
-            const base = Array.isArray(mergedSubMap[cleanCat]) ? mergedSubMap[cleanCat] : [];
-            const extra = Array.isArray(list) ? list.map((x) => String(x || "").trim()).filter(Boolean) : [];
-            const seen = new Set(base.map((x) => normStr(x)));
-            const combined = [...base];
-            for (const sub of extra) {
-                if (!seen.has(normStr(sub))) {
-                    seen.add(normStr(sub));
-                    combined.push(sub);
-                }
-            }
-            mergedSubMap[cleanCat] = combined;
-        }
-    }
-
-    const catSeen = new Set();
-    const mergedCats = [];
-    const addCat = (c) => {
-        const clean = String(c || "").trim();
-        if (!clean) return;
-        const k = normStr(clean);
-        if (!catSeen.has(k)) {
-            catSeen.add(k);
-            mergedCats.push(clean);
-        }
-    };
-
-    remoteTree.forEach((root) => addCat(root?.nome));
-    if (Array.isArray(remoteMeta?.categorie)) {
-        remoteMeta.categorie.forEach(addCat);
-    }
-    ANNUNCI_CATEGORIES.forEach(addCat);
+    const mergedCats = remoteTree.map((root) => root.nome).filter(Boolean);
+    const remoteUnita = Array.isArray(remoteMeta?.unita) ? remoteMeta.unita : [];
+    const unitaSet = new Set(["giorno", "ora", "settimana", "mese", "fisso", ...remoteUnita]);
 
     return {
-        categorie: mergedCats,
-        sottocategorie: mergedSubMap,
+        categorie: mergedCats.length > 0 ? mergedCats : ANNUNCI_CATEGORIES,
+        sottocategorie: Object.keys(mergedSubMap).length > 0 ? mergedSubMap : ANNUNCI_SUBCATEGORIES_MAP,
         albero_categorie_prodotti: remoteTree,
-        unita:
-            Array.isArray(remoteMeta?.unita) && remoteMeta.unita.length > 0
-                ? remoteMeta.unita
-                : ANNUNCI_UNITA_DEFAULT,
+        unita: Array.from(unitaSet),
         stati_usato:
             Array.isArray(remoteMeta?.stati_usato) && remoteMeta.stati_usato.length > 0
                 ? remoteMeta.stati_usato
@@ -1256,3 +771,84 @@ export function mergeAnnunciMeta(remoteMeta) {
                 : ["nuovo", "usato"],
     };
 }
+
+export function formatAnnuncioPrice(item) {
+    if (!item) {
+        return { hasNumericPrice: false, isChiediInfo: true, text: "Chiedi info", priceLabel: "Chiedi info", unitLabel: "" };
+    }
+    const tipo = String(item.tipo || "").trim().toLowerCase();
+    const modalita = String(item.modalita_prezzo || "").trim().toLowerCase();
+    const hasRawValue = item.prezzo !== null && item.prezzo !== undefined && String(item.prezzo).trim() !== "";
+    const rawNum = hasRawValue ? Number(item.prezzo) : NaN;
+    const isChiediInfo =
+        Boolean(item.chiedi_info) ||
+        modalita === "chiedi_info" ||
+        (tipo === "noleggio" && (!hasRawValue || !Number.isFinite(rawNum) || rawNum <= 0));
+
+    if (isChiediInfo) {
+        return { hasNumericPrice: false, isChiediInfo: true, text: "Chiedi info", priceLabel: "Chiedi info", unitLabel: "" };
+    }
+
+    const numeric = Number.isFinite(rawNum) && rawNum >= 0 ? rawNum : 0;
+    const formatted = `€ ${numeric.toLocaleString("it-IT", {
+        minimumFractionDigits: numeric % 1 === 0 ? 0 : 2,
+        maximumFractionDigits: 2,
+    })}`;
+
+    if (tipo === "noleggio") {
+        const rawUnit = modalita === "ora" ? "ora" : modalita === "giorno" ? "giorno" : String(item.unita || "giorno").trim().toLowerCase() || "giorno";
+        const unit = rawUnit === "fisso" ? "giorno" : rawUnit;
+        return {
+            hasNumericPrice: true,
+            isChiediInfo: false,
+            text: `${formatted} / ${unit}`,
+            priceLabel: formatted,
+            unitLabel: `/ ${unit}`,
+            unit,
+        };
+    }
+
+    return {
+        hasNumericPrice: true,
+        isChiediInfo: false,
+        text: formatted,
+        priceLabel: formatted,
+        unitLabel: "",
+        unit: "fisso",
+    };
+}
+
+export function normalizeItalianPhoneForWhatsApp(rawPhone) {
+    const clean = String(rawPhone || "").trim();
+    if (!clean) return "";
+    let digits = clean.replace(/[^\d+]/g, "");
+    if (digits.startsWith("+")) digits = digits.slice(1);
+    else if (digits.startsWith("00")) digits = digits.slice(2);
+    digits = digits.replace(/\D/g, "");
+    if (!digits || digits.length < 6) return "";
+    if (!digits.startsWith("39") && digits.length >= 9 && digits.length <= 10) {
+        return `39${digits}`;
+    }
+    return digits;
+}
+
+export function buildQuickWhatsAppUrl(phone, toolTitle, aziendaNome = "") {
+    const waDigits = normalizeItalianPhoneForWhatsApp(phone);
+    if (!waDigits) return "";
+    const titlePart = String(toolTitle || "questa attrezzatura").trim();
+    const companyPart = String(aziendaNome || "").trim();
+    const text = companyPart
+        ? `Ciao ${companyPart}, vorrei informazioni su "${titlePart}" visto su CasaLavoroPRO.`
+        : `Ciao, vorrei informazioni su "${titlePart}" visto su CasaLavoroPRO.`;
+    return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+}
+
+export function buildQuickMailtoUrl(email, toolTitle) {
+    const cleanEmail = String(email || "").trim();
+    if (!cleanEmail || !cleanEmail.includes("@")) return "";
+    const titlePart = String(toolTitle || "Attrezzatura").trim();
+    const subject = `Richiesta info noleggio: ${titlePart}`;
+    const body = `Ciao,\nvorrei ricevere maggiori informazioni su "${titlePart}" visto su CasaLavoroPRO.`;
+    return `mailto:${cleanEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+

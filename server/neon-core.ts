@@ -380,420 +380,94 @@ interface RawProductTreeDef {
 
 const RAW_PRODUCT_CATEGORY_TREE: readonly RawProductTreeDef[] = [
   {
-    nome: "Bagno",
+    nome: "Edilizia",
     children: [
-      {
-        nome: "Vasche e docce",
-        children: [{ nome: "Box doccia" }],
-      },
-      {
-        nome: "Arredo bagno",
-        children: [
-          { nome: "Mobili lavabo" },
-          { nome: "Specchi bagno" },
-          { nome: "Mensole bagno" },
-          { nome: "Sgabelli per bagno" },
-        ],
-      },
-      {
-        nome: "Accessori per bagno",
-        children: [
-          { nome: "Porta asciugamani" },
-          { nome: "Portasapone" },
-          { nome: "Dispenser sapone" },
-          { nome: "Portaspazzolino" },
-          { nome: "Porta accappatoio" },
-          { nome: "Portarotolo" },
-          { nome: "Scopini" },
-          { nome: "Pattumiere per bagno" },
-        ],
-      },
-      {
-        nome: "Bagni per disabili",
-        children: [
-          { nome: "Maniglioni bagno per disabili" },
-          { nome: "Sedili doccia" },
-        ],
-      },
+      { nome: "Betoniere e impastatrici" },
+      { nome: "Demolizione e martelli demolitori" },
+      { nome: "Levigatrici, scanalatrici e carteggiatrici" },
+      { nome: "Taglio, carotaggio e troncatrici" },
+      { nome: "Compattazione, vibrazione e costipatori" },
+      { nome: "Ponteggi, puntelli e casseforme" },
+      { nome: "Misurazione, livelle laser e tracciatori" },
+      { nome: "Attrezzatura manuale e accessori cantiere" },
     ],
   },
   {
-    nome: "Contract",
+    nome: "Movimentazione",
     children: [
-      {
-        nome: "Arredo strutture pubbliche",
-        children: [
-          { nome: "Arredi per bagni pubblici" },
-          {
-            nome: "Bagni disabili",
-            children: [
-              { nome: "Maniglioni bagno per disabili" },
-              { nome: "Sedili doccia" },
-            ],
-          },
-        ],
-      },
-      {
-        nome: "Arredo hotel",
-        children: [{ nome: "Accessori bagno hotel" }],
-      },
+      { nome: "Piattaforme aeree" },
+      { nome: "Trabatelli e scale professionali" },
+      { nome: "Transpallet manuali ed elettrici" },
+      { nome: "Carrelli elevatori e sollevatori telescopici" },
+      { nome: "Movimento terra (miniescavatori, minipale, dumper)" },
+      { nome: "Argani, paranchi e sollevamento carichi" },
+      { nome: "Rampe di carico e carrelli trasporto" },
     ],
   },
   {
-    nome: "Decor",
+    nome: "Giardinaggio",
     children: [
-      {
-        nome: "Decorazioni per la casa",
-        children: [{ nome: "Posacenere" }],
-      },
-      {
-        nome: "Contenitori ed organizzazione dello spazio",
-        children: [{ nome: "Fermaporta" }],
-      },
+      { nome: "Motoseghe e potatori" },
+      { nome: "Biotrituratori e cippatrici" },
+      { nome: "Rasaerba, trattorini e decespugliatori" },
+      { nome: "Tagliasiepi e soffiatori" },
+      { nome: "Trivelle, motozappe e motocoltivatori" },
+      { nome: "Sementi, terricci e concimi" },
+      { nome: "Irrigazione, pompe e accessori giardino" },
     ],
   },
   {
-    nome: "Edilizia, Materiali e Finiture",
+    nome: "Climatizzazione ed eventi",
     children: [
-      {
-        nome: "Edilizia e Cantiere",
-        children: [
-          { nome: "Utensili manuali" },
-          { nome: "Elettroutensili" },
-          { nome: "Ponteggi e Scale" },
-          { nome: "Sicurezza e DPI" },
-          { nome: "Materiali edili" },
-          { nome: "Betoniere e Impastatrici" },
-          { nome: "Casseforme e Puntelli" },
-          { nome: "Malte, Cementi e Premiscelati" },
-        ],
-      },
-      {
-        nome: "Colori e Vernici",
-        children: [
-          { nome: "Idropitture" },
-          { nome: "Smalti e Lacche" },
-          { nome: "Fondi e Primer" },
-          { nome: "Stucchi e Rasanti" },
-          { nome: "Pennelli e Rulli" },
-          { nome: "Nastri e Coperture" },
-          { nome: "Sverniciatori e Solventi" },
-          { nome: "Resine e Protettivi" },
-        ],
-      },
-      {
-        nome: "Pavimenti e Rivestimenti",
-        children: [
-          { nome: "Piastrelle e Gres Porcellanato" },
-          { nome: "Parquet e Laminati" },
-          { nome: "Resine e Microcemento" },
-          { nome: "Colle, Stucchi e Distanziatori" },
-          { nome: "Battiscopa e Profili" },
-        ],
-      },
-      {
-        nome: "Serramenti e Infissi",
-        children: [
-          { nome: "Finestre e Portefinestre" },
-          { nome: "Porte interne e Blindate" },
-          { nome: "Tapparelle e Persiane" },
-          { nome: "Zanzariere e Tende" },
-          { nome: "Accessori e Maniglie" },
-          { nome: "Vetri e Guarnizioni" },
-        ],
-      },
-      {
-        nome: "Idraulica e Termoidraulica",
-        children: [
-          { nome: "Tubi e Raccordi" },
-          { nome: "Rubinetteria e Sanitari" },
-          { nome: "Caldaie e Scaldabagni" },
-          { nome: "Climatizzazione e Pompe di Calore" },
-          { nome: "Pompe e Disgorgatrici" },
-          { nome: "Radiatori e Valvole" },
-          { nome: "Addolcitori e Filtri Acqua" },
-        ],
-      },
-      {
-        nome: "Elettricità e Illuminazione",
-        children: [
-          { nome: "Cavi e Canalizzazioni" },
-          { nome: "Quadri e Interruttori" },
-          { nome: "Illuminazione LED" },
-          { nome: "Domotica e Sicurezza" },
-          { nome: "Strumenti di misura" },
-          { nome: "Fotovoltaico e Inverter" },
-          { nome: "Prese, Placche e Serie Civili" },
-        ],
-      },
+      { nome: "Riscaldatori e generatori di aria calda" },
+      { nome: "Condizionatori e raffrescatori portatili" },
+      { nome: "Deumidificatori ed essiccatori da cantiere" },
+      { nome: "Ventilatori ed estrattori d'aria" },
+      { nome: "Gazebo, tendoni e coperture eventi" },
+      { nome: "Tavoli, sedie, transenne e allestimenti" },
     ],
   },
   {
-    nome: "Macchine, Utensili e Giardinaggio",
+    nome: "Illuminazione e generatori",
     children: [
-      {
-        nome: "Mezzi e Attrezzature",
-        children: [
-          { nome: "Escavatori e Miniescavatori" },
-          { nome: "Piattaforme aeree" },
-          { nome: "Carrelli elevatori e Transpallet" },
-          { nome: "Generatori e Compressori" },
-          { nome: "Idropulitrici e Pulizia industriale" },
-          { nome: "Furgoni e Mezzi da trasporto" },
-        ],
-      },
-      {
-        nome: "Ferramenta e Fissaggi",
-        children: [
-          { nome: "Viteria e Bulloneria" },
-          { nome: "Tasselli e Ancoraggi" },
-          { nome: "Serrature e Cerniere" },
-          { nome: "Colle e Sigillanti" },
-          { nome: "Dischi e Punte" },
-          { nome: "Scale, Scaffali e Bancali" },
-        ],
-      },
-      {
-        nome: "Utensileria Professionale",
-        children: [
-          { nome: "Trapani e Avvitatori" },
-          { nome: "Smerigliatrici e Troncatrici" },
-          { nome: "Seghe e Fresatrici" },
-          { nome: "Saldatrici e Compressori" },
-          { nome: "Strumenti di misurazione laser" },
-        ],
-      },
-      {
-        nome: "Giardinaggio e Esterni",
-        children: [
-          { nome: "Tagliaerba e Decespugliatori" },
-          { nome: "Potatura e Motoseghe" },
-          { nome: "Irrigazione" },
-          { nome: "Arredo e Recinzioni" },
-          { nome: "Terricci e Concimi" },
-          { nome: "Idropulitrici da esterno" },
-          { nome: "Piscine e Spa da giardino" },
-        ],
-      },
+      { nome: "Torri faro e fari da cantiere LED" },
+      { nome: "Gruppi elettrogeni silenziati e portatili" },
+      { nome: "Caricabatterie, avviatori e power station" },
+      { nome: "Quadri elettrici da cantiere e prolunghe industriali" },
+      { nome: "Compressori d'aria e utensili pneumatici" },
     ],
   },
   {
-    nome: "Sport e Tempo Libero",
+    nome: "Pulizia",
     children: [
-      {
-        nome: "Sci e Sport Invernali",
-        children: [
-          { nome: "Sci" },
-          { nome: "Scarponi da sci" },
-          { nome: "Attacchi e Bastoncini" },
-          { nome: "Snowboard" },
-          { nome: "Caschi, Maschere e Protezioni" },
-          { nome: "Abbigliamento da sci" },
-        ],
-      },
-      {
-        nome: "Ciclismo e Mobilità",
-        children: [
-          { nome: "Biciclette da corsa e MTB" },
-          { nome: "E-bike e Bici elettriche" },
-          { nome: "Monopattini elettrici" },
-          { nome: "Caschi, Ricambi e Accessori bici" },
-        ],
-      },
-      {
-        nome: "Fitness e Palestra",
-        children: [
-          { nome: "Pesi, Manubri e Bilancieri" },
-          { nome: "Tapis roulant e Cyclette" },
-          { nome: "Panche e Rack" },
-          { nome: "Yoga e Pilates" },
-        ],
-      },
-      {
-        nome: "Sport Acquatici, Campeggio e Outdoor",
-        children: [
-          { nome: "Campeggio e Trekking" },
-          { nome: "SUP, Kayak e Vela" },
-          { nome: "Calcio, Tennis e Padel" },
-          { nome: "Caccia, Pesca e Subacquea" },
-        ],
-      },
-      {
-        nome: "Strumenti Musicali e Tempo Libero",
-        children: [
-          { nome: "Chitarre, Bassi e Amplificatori" },
-          { nome: "Pianoforti e Tastiere" },
-          { nome: "Batterie e Percussioni" },
-          { nome: "Audio DJ e Strumentazione studio" },
-        ],
-      },
+      { nome: "Idropulitrici ad acqua fredda e calda" },
+      { nome: "Lavasciuga pavimenti" },
+      { nome: "Monospazzole e lucidatrici" },
+      { nome: "Aspiratori industriali" },
+      { nome: "Spazzatrici meccaniche e motorizzate" },
+      { nome: "Generatori di vapore e sanificazione" },
     ],
   },
   {
-    nome: "Giochi, LEGO e Collezionismo",
+    nome: "Autonoleggio",
     children: [
-      {
-        nome: "LEGO e Costruzioni",
-        children: [
-          { nome: "Set LEGO nuovi e sigillati" },
-          { nome: "Set LEGO usati e completi" },
-          { nome: "Minifigure e Pezzi sfusi" },
-          { nome: "Costruzioni e Mattoncini compatibili" },
-        ],
-      },
-      {
-        nome: "Giochi e Giocattoli",
-        children: [
-          { nome: "Giochi da tavolo e di società" },
-          { nome: "Puzzle" },
-          { nome: "Bambole, Peluche e Action Figure" },
-          { nome: "Modellismo e Droni giocattolo" },
-        ],
-      },
-      {
-        nome: "Videogiochi e Console",
-        children: [
-          { nome: "Console PlayStation, Xbox e Nintendo" },
-          { nome: "Giochi per console e PC" },
-          { nome: "Accessori Gaming e Volanti" },
-        ],
-      },
-      {
-        nome: "Collezionismo e Vintage",
-        children: [
-          { nome: "Carte collezionabili" },
-          { nome: "Monete, Francobolli e Cartoline" },
-          { nome: "Fumetti e Manga" },
-          { nome: "Antiquariato e Modernariato" },
-        ],
-      },
+      { nome: "Furgoni chiusi" },
+      { nome: "Furgoni cassonati e ribaltabili" },
+      { nome: "Furgoni con sponda idraulica" },
+      { nome: "Pulmini 9 posti" },
+      { nome: "Autovetture e veicoli commerciali" },
+      { nome: "Rimorchi e carrelli appendice" },
     ],
   },
   {
-    nome: "Casa, Arredo e Elettrodomestici",
+    nome: "Vendita & Usato",
     children: [
-      {
-        nome: "Mobili e Arredamento",
-        children: [
-          { nome: "Divani, Poltrone e Salotto" },
-          { nome: "Tavoli, Sedie e Cucina" },
-          { nome: "Letti, Armadi e Camera" },
-          { nome: "Scrivanie e Arredo Ufficio" },
-        ],
-      },
-      {
-        nome: "Elettrodomestici",
-        children: [
-          { nome: "Grandi elettrodomestici" },
-          { nome: "Piccoli elettrodomestici cucina" },
-          { nome: "Aspirapolvere e Pulizia casa" },
-          { nome: "Climatizzatori e Stufe" },
-        ],
-      },
-      {
-        nome: "Casalinghi e Tessili",
-        children: [
-          { nome: "Lampadari, Applique e Lampade" },
-          { nome: "Tende, Tappeti e Biancheria" },
-          { nome: "Pentole, Stoviglie e Servizio tavola" },
-          { nome: "Organizzazione casa e Cantina" },
-        ],
-      },
-    ],
-  },
-  {
-    nome: "Informatica, Telefonia e Foto",
-    children: [
-      {
-        nome: "Informatica e Computer",
-        children: [
-          { nome: "Notebook e Portatili" },
-          { nome: "PC Desktop e Workstation" },
-          { nome: "Monitor, Stampanti e Scanner" },
-          { nome: "Componenti PC e Rete" },
-        ],
-      },
-      {
-        nome: "Telefonia e Tablet",
-        children: [
-          { nome: "Smartphone" },
-          { nome: "Tablet e iPad" },
-          { nome: "Smartwatch e Wearable" },
-          { nome: "Cover, Caricatori e Accessori" },
-        ],
-      },
-      {
-        nome: "Foto, Video e Audio Hi-Fi",
-        children: [
-          { nome: "Fotocamere e Obiettivi" },
-          { nome: "Videocamere e Droni" },
-          { nome: "TV, Soundbar e Home Cinema" },
-          { nome: "Cuffie, Casse e Giradischi" },
-        ],
-      },
-    ],
-  },
-  {
-    nome: "Abbigliamento, Accessori e Infanzia",
-    children: [
-      {
-        nome: "Abbigliamento e Calzature",
-        children: [
-          { nome: "Abbigliamento Uomo" },
-          { nome: "Abbigliamento Donna" },
-          { nome: "Scarpe e Sneakers" },
-          { nome: "Abbigliamento da Lavoro e Antinfortunistica" },
-        ],
-      },
-      {
-        nome: "Borse, Orologi e Accessori",
-        children: [
-          { nome: "Borse, Zaini e Valigie" },
-          { nome: "Orologi e Gioielli" },
-          { nome: "Occhiali e Pelletteria" },
-        ],
-      },
-      {
-        nome: "Infanzia e Premaman",
-        children: [
-          { nome: "Passeggini, Trio e Seggiolini auto" },
-          { nome: "Lettini, Culle e Fasciatoi" },
-          { nome: "Abbigliamento Bimbi" },
-          { nome: "Giochi prima infanzia" },
-        ],
-      },
-    ],
-  },
-  {
-    nome: "Veicoli, Ricambi e Altro",
-    children: [
-      {
-        nome: "Auto, Moto e Veicoli Commerciali",
-        children: [
-          { nome: "Auto" },
-          { nome: "Moto e Scooter" },
-          { nome: "Furgoni e Veicoli da lavoro" },
-          { nome: "Camper, Rimorchi e Barche" },
-        ],
-      },
-      {
-        nome: "Ricambi e Accessori Veicoli",
-        children: [
-          { nome: "Cerchi e Pneumatici" },
-          { nome: "Ricambi Auto e Moto" },
-          { nome: "Autoradio, Navigatori e Box tetto" },
-          { nome: "Caschi e Abbigliamento moto" },
-        ],
-      },
-      {
-        nome: "Altro",
-        children: [
-          { nome: "Attrezzature varie" },
-          { nome: "Materiali vari" },
-          { nome: "Libri, Riviste e Ufficio" },
-          { nome: "Altro" },
-        ],
-      },
+      { nome: "Mezzi e macchinari ex-noleggio" },
+      { nome: "Attrezzature edili usate e nuove" },
+      { nome: "Macchine movimento terra e sollevamento in vendita" },
+      { nome: "Attrezzature giardinaggio e pulizia in vendita" },
+      { nome: "Veicoli commerciali e furgoni usati" },
+      { nome: "Ricambi, accessori e stock materiali" },
     ],
   },
 ];
@@ -891,77 +565,28 @@ function mergeProductTreeWithSeedCore(
 }
 
 export function buildProductTreeFromRowsCore(rows: any[]): ProductCategorySeedNode[] {
-  if (!Array.isArray(rows) || rows.length === 0) {
-    return PRODUCT_CATEGORY_TREE_CORE.map(cloneProductTreeNodeCore);
-  }
-  const sorted = [...rows].sort((a, b) => {
-    const da = Number(a.depth || 1);
-    const db = Number(b.depth || 1);
-    if (da !== db) return da - db;
-    const sa = Number(a.sort_order || 0);
-    const sb = Number(b.sort_order || 0);
-    if (sa !== sb) return sa - sb;
-    return Number(a.id || 0) - Number(b.id || 0);
-  });
-
-  const byId = new Map<string, any>();
-  const childrenByParent = new Map<string, any[]>();
-  const roots: any[] = [];
-
-  for (const r of sorted) {
-    const idStr = String(r.id);
-    const item = {
-      id: Number(r.id),
-      parent_id: r.parent_id !== null && r.parent_id !== undefined ? Number(r.parent_id) : null,
-      slug: String(r.slug || ""),
-      nome: String(r.nome || ""),
-      sort_order: Number(r.sort_order || 0),
-      depth: Number(r.depth || 1),
-      path: String(r.path || r.nome || ""),
-      sub_path: "",
-      root_nome: "",
-      parent_slug: null as string | null,
-      children: [] as any[],
-    };
-    byId.set(idStr, item);
-  }
-
-  for (const r of sorted) {
-    const item = byId.get(String(r.id));
-    if (!item) continue;
-    if (item.parent_id !== null && byId.has(String(item.parent_id))) {
-      const parent = byId.get(String(item.parent_id));
-      item.parent_slug = parent.slug;
-      const list = childrenByParent.get(String(item.parent_id)) || [];
-      list.push(item);
-      childrenByParent.set(String(item.parent_id), list);
-    } else {
-      roots.push(item);
+  const dbIdBySlug = new Map<string, number>();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const slug = String(r?.slug || "").trim().toLowerCase();
+    const id = Number(r?.id);
+    if (slug && Number.isFinite(id) && id > 0) {
+      dbIdBySlug.set(slug, id);
     }
   }
-
-  const finalize = (node: any, rootName: string) => {
-    const currentRoot = rootName || node.nome;
-    node.root_nome = currentRoot;
-    node.sub_path =
-      node.depth <= 1
-        ? ""
-        : node.path.startsWith(`${currentRoot} > `)
-          ? node.path.slice(currentRoot.length + 3)
-          : node.path;
-    const kids = (childrenByParent.get(String(node.id)) || []).sort((a, b) =>
-      a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id
-    );
-    node.children = kids;
-    kids.forEach((k: any) => finalize(k, currentRoot));
+  const attachDbIds = (node: ProductCategorySeedNode): ProductCategorySeedNode => {
+    const dbId = dbIdBySlug.get(String(node.slug || "").toLowerCase());
+    const parentDbId = node.parent_slug
+      ? dbIdBySlug.get(String(node.parent_slug).toLowerCase()) ?? null
+      : null;
+    const out: any = {
+      ...node,
+      children: Array.isArray(node.children) ? node.children.map(attachDbIds) : [],
+    };
+    if (dbId !== undefined) out.id = dbId;
+    if (parentDbId !== null) out.parent_id = parentDbId;
+    return out;
   };
-
-  roots.sort((a, b) => (a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id));
-  roots.forEach((r) => finalize(r, ""));
-  if (roots.length === 0) {
-    return PRODUCT_CATEGORY_TREE_CORE.map(cloneProductTreeNodeCore);
-  }
-  return mergeProductTreeWithSeedCore(roots, PRODUCT_CATEGORY_TREE_CORE);
+  return PRODUCT_CATEGORY_TREE_CORE.map(attachDbIds);
 }
 
 const PRODUCT_FLAT_SUBS_BY_ROOT: Record<string, string[]> = Object.fromEntries(
@@ -978,6 +603,17 @@ export const CATEGORIE_ANNUNCI_CORE: Record<string, string[]> = {
 };
 
 export const LEGACY_CATEGORIE_ANNUNCI_KEYS: readonly string[] = [
+  "Bagno",
+  "Contract",
+  "Decor",
+  "Edilizia, Materiali e Finiture",
+  "Macchine, Utensili e Giardinaggio",
+  "Sport e Tempo Libero",
+  "Giochi, LEGO e Collezionismo",
+  "Casa, Arredo e Elettrodomestici",
+  "Informatica, Telefonia e Foto",
+  "Abbigliamento, Accessori e Infanzia",
+  "Veicoli, Ricambi e Altro",
   "Edilizia e Cantiere",
   "Colori e Vernici",
   "Idraulica e Termoidraulica",
@@ -993,32 +629,41 @@ export const LEGACY_CATEGORIE_ANNUNCI_KEYS: readonly string[] = [
   "Ponteggi e facciate",
   "Lavori in quota",
   "Elettroutensili",
-  "Giardinaggio",
   "Idraulica e riscaldamento",
   "Trasporto e sollevamento",
   "Pulizia industriale",
 ] as const;
 
 const LEGACY_ANNUNCIO_TO_MACRO_CORE: Record<string, string> = {
-  "movimento terra": "Macchine, Utensili e Giardinaggio",
-  "edilizia e betoniere": "Edilizia, Materiali e Finiture",
-  "ponteggi e facciate": "Edilizia, Materiali e Finiture",
-  "lavori in quota": "Edilizia, Materiali e Finiture",
-  elettroutensili: "Edilizia, Materiali e Finiture",
-  giardinaggio: "Macchine, Utensili e Giardinaggio",
-  "idraulica e riscaldamento": "Edilizia, Materiali e Finiture",
-  "trasporto e sollevamento": "Macchine, Utensili e Giardinaggio",
-  "pulizia industriale": "Macchine, Utensili e Giardinaggio",
-  "edilizia e cantiere": "Edilizia, Materiali e Finiture",
-  "colori e vernici": "Edilizia, Materiali e Finiture",
-  "idraulica e termoidraulica": "Edilizia, Materiali e Finiture",
-  "elettricita e illuminazione": "Edilizia, Materiali e Finiture",
-  "serramenti e infissi": "Edilizia, Materiali e Finiture",
-  "pavimenti e rivestimenti": "Edilizia, Materiali e Finiture",
-  "ferramenta e fissaggi": "Macchine, Utensili e Giardinaggio",
-  "giardinaggio e esterni": "Macchine, Utensili e Giardinaggio",
-  "mezzi e attrezzature": "Macchine, Utensili e Giardinaggio",
-  altro: "Veicoli, Ricambi e Altro",
+  "movimento terra": "Movimentazione",
+  "trasporto e sollevamento": "Movimentazione",
+  "mezzi e attrezzature": "Movimentazione",
+  "macchine, utensili e giardinaggio": "Movimentazione",
+  "edilizia e betoniere": "Edilizia",
+  "ponteggi e facciate": "Edilizia",
+  "lavori in quota": "Movimentazione",
+  elettroutensili: "Edilizia",
+  "edilizia e cantiere": "Edilizia",
+  "edilizia, materiali e finiture": "Edilizia",
+  "colori e vernici": "Edilizia",
+  "idraulica e riscaldamento": "Edilizia",
+  "idraulica e termoidraulica": "Edilizia",
+  "elettricita e illuminazione": "Illuminazione e generatori",
+  "serramenti e infissi": "Edilizia",
+  "pavimenti e rivestimenti": "Edilizia",
+  "ferramenta e fissaggi": "Edilizia",
+  "giardinaggio e esterni": "Giardinaggio",
+  "pulizia industriale": "Pulizia",
+  bagno: "Vendita & Usato",
+  contract: "Vendita & Usato",
+  decor: "Vendita & Usato",
+  "sport e tempo libero": "Vendita & Usato",
+  "giochi, lego e collezionismo": "Vendita & Usato",
+  "casa, arredo e elettrodomestici": "Vendita & Usato",
+  "informatica, telefonia e foto": "Vendita & Usato",
+  "abbigliamento, accessori e infanzia": "Vendita & Usato",
+  "veicoli, ricambi e altro": "Autonoleggio",
+  altro: "Vendita & Usato",
 };
 
 function normAnnuncioKeyCore(val: unknown): string {
@@ -1232,7 +877,7 @@ export function normalizeProductCondizione(raw: unknown, fallback: "nuovo" | "us
 }
 
 export const TIPI_ANNUNCI_CORE = ["noleggio", "usato", "nuovo", "marketplace"] as const;
-export const UNITA_ANNUNCI_CORE = ["giorno", "settimana", "mese", "fisso"] as const;
+export const UNITA_ANNUNCI_CORE = ["giorno", "ora", "settimana", "mese", "fisso"] as const;
 export const STATI_USATO_CORE = ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"] as const;
 
 export function haversineKmCore(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -1490,6 +1135,7 @@ ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine,
 
 const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
   const esc = (v: string) => v.replace(/'/g, "''");
+  const allSlugs = PRODUCT_CATEGORY_FLAT_CORE.map((n) => `'${esc(n.slug)}'`).join(", ");
   const statements = PRODUCT_CATEGORY_FLAT_CORE.map((node) => {
     const parentExpr = node.parent_slug
       ? `(SELECT id FROM categorie_prodotti WHERE slug = '${esc(node.parent_slug)}' LIMIT 1)`
@@ -1497,8 +1143,17 @@ const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
     return `INSERT INTO categorie_prodotti (parent_id, slug, nome, sort_order, depth, path, attiva)
 SELECT ${parentExpr}, '${esc(node.slug)}', '${esc(node.nome)}', ${node.sort_order}, ${node.depth}, '${esc(node.path)}', TRUE
 WHERE ${node.parent_slug ? `${parentExpr} IS NOT NULL` : "TRUE"}
-ON CONFLICT (slug) DO NOTHING`;
+ON CONFLICT (slug) DO UPDATE SET
+  parent_id = EXCLUDED.parent_id,
+  nome = EXCLUDED.nome,
+  sort_order = EXCLUDED.sort_order,
+  depth = EXCLUDED.depth,
+  path = EXCLUDED.path,
+  attiva = TRUE`;
   });
+  if (allSlugs) {
+    statements.push(`UPDATE categorie_prodotti SET attiva = FALSE WHERE slug NOT IN (${allSlugs})`);
+  }
   return statements.join(";\n");
 })();
 
@@ -1506,6 +1161,8 @@ const LEGACY_CLEANUP_BLOCK_BODY = `DECLARE r RECORD;
 BEGIN
   BEGIN ALTER TABLE mercatino ALTER COLUMN azienda_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
   BEGIN ALTER TABLE mercatino ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+  BEGIN ALTER TABLE mercatino ALTER COLUMN prezzo DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
+  BEGIN ALTER TABLE mercatino ALTER COLUMN prezzo SET DEFAULT NULL; EXCEPTION WHEN others THEN NULL; END;
   BEGIN ALTER TABLE offerte_lavoro ALTER COLUMN owner_id DROP NOT NULL; EXCEPTION WHEN others THEN NULL; END;
   FOR r IN
     SELECT tc.table_name, tc.constraint_name
@@ -1527,7 +1184,7 @@ BEGIN
       AND table_name IN ('profili', 'aziende', 'mercatino')
       AND is_nullable = 'NO'
       AND column_default IS NULL
-      AND column_name NOT IN ('id', 'email', 'password_hash', 'name', 'nome', 'titolo', 'prezzo')
+      AND column_name NOT IN ('id', 'email', 'password_hash', 'name', 'nome', 'titolo')
   LOOP
     EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
   END LOOP;
@@ -1593,6 +1250,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     telefono TEXT DEFAULT '',
     tipo_telefono TEXT DEFAULT '',
     email TEXT DEFAULT '',
+    pec TEXT DEFAULT '',
     indirizzo TEXT DEFAULT '',
     indirizzo_2 TEXT DEFAULT '',
     indirizzo_3 TEXT DEFAULT '',
@@ -1639,6 +1297,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS tipo_telefono TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS pec TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS indirizzo TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS indirizzo_2 TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS indirizzo_3 TEXT DEFAULT '',
@@ -1680,13 +1339,15 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     tipo TEXT NOT NULL DEFAULT 'noleggio',
     titolo TEXT NOT NULL,
     descrizione TEXT DEFAULT '',
-    categoria TEXT NOT NULL DEFAULT 'Altro',
+    categoria TEXT NOT NULL DEFAULT 'Edilizia',
     sottocategoria TEXT,
     comune TEXT DEFAULT '',
     zona TEXT DEFAULT '',
-    prezzo NUMERIC(12,2) NOT NULL DEFAULT 0,
+    prezzo NUMERIC(12,2) DEFAULT NULL,
     unita TEXT NOT NULL DEFAULT 'giorno',
     unita_misura TEXT NOT NULL DEFAULT 'giorno',
+    modalita_prezzo TEXT DEFAULT 'giorno',
+    chiedi_info BOOLEAN NOT NULL DEFAULT FALSE,
     stato TEXT,
     condizione TEXT,
     cauzione NUMERIC(12,2),
@@ -1698,6 +1359,8 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     azienda_verified BOOLEAN NOT NULL DEFAULT FALSE,
     azienda_telefono TEXT DEFAULT '',
     contatto_telefono TEXT DEFAULT '',
+    telefono_whatsapp TEXT DEFAULT '',
+    email_contatto TEXT DEFAULT '',
     venditore_privato BOOLEAN NOT NULL DEFAULT FALSE,
     owner_id TEXT,
     immagine_url TEXT,
@@ -1714,13 +1377,15 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'noleggio',
     ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS descrizione TEXT DEFAULT '',
-    ADD COLUMN IF NOT EXISTS categoria TEXT NOT NULL DEFAULT 'Altro',
+    ADD COLUMN IF NOT EXISTS categoria TEXT NOT NULL DEFAULT 'Edilizia',
     ADD COLUMN IF NOT EXISTS sottocategoria TEXT,
     ADD COLUMN IF NOT EXISTS comune TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS zona TEXT DEFAULT '',
-    ADD COLUMN IF NOT EXISTS prezzo NUMERIC(12,2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS prezzo NUMERIC(12,2) DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS unita TEXT NOT NULL DEFAULT 'giorno',
     ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno',
+    ADD COLUMN IF NOT EXISTS modalita_prezzo TEXT DEFAULT 'giorno',
+    ADD COLUMN IF NOT EXISTS chiedi_info BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS stato TEXT,
     ADD COLUMN IF NOT EXISTS condizione TEXT,
     ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2),
@@ -1732,6 +1397,8 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS azienda_verified BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS azienda_telefono TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS contatto_telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS telefono_whatsapp TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS email_contatto TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS venditore_privato BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS owner_id TEXT,
     ADD COLUMN IF NOT EXISTS immagine_url TEXT,
@@ -1873,6 +1540,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     id SERIAL PRIMARY KEY,
     nome_ditta TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
+    pec TEXT DEFAULT '',
     password_hash TEXT,
     categoria TEXT,
     citta TEXT,
@@ -1885,6 +1553,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `ALTER TABLE artigiani
     ADD COLUMN IF NOT EXISTS nome_ditta TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS email TEXT,
+    ADD COLUMN IF NOT EXISTS pec TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS password_hash TEXT,
     ADD COLUMN IF NOT EXISTS categoria TEXT,
     ADD COLUMN IF NOT EXISTS citta TEXT,
@@ -1911,7 +1580,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     artigiano_id INTEGER REFERENCES artigiani(id) ON DELETE CASCADE,
     azienda_id TEXT,
     titolo TEXT NOT NULL,
-    categoria TEXT DEFAULT 'Bagno',
+    categoria TEXT DEFAULT 'Vendita & Usato',
     sottocategoria TEXT,
     categoria_id INTEGER REFERENCES categorie_prodotti(id) ON DELETE SET NULL,
     categoria_slug TEXT,
@@ -1928,7 +1597,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS artigiano_id INTEGER,
     ADD COLUMN IF NOT EXISTS azienda_id TEXT,
     ADD COLUMN IF NOT EXISTS titolo TEXT NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Colori e Vernici',
+    ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Vendita & Usato',
     ADD COLUMN IF NOT EXISTS sottocategoria TEXT,
     ADD COLUMN IF NOT EXISTS categoria_id INTEGER,
     ADD COLUMN IF NOT EXISTS categoria_slug TEXT,
@@ -2303,6 +1972,7 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     telefono: r.telefono || "",
     tipo_telefono: r.tipo_telefono || "",
     email: r.email || "",
+    pec: r.pec ? String(r.pec).trim() : "",
     indirizzo: r.indirizzo || "",
     indirizzo_2: r.indirizzo_2 || "",
     indirizzo_3: r.indirizzo_3 || "",
@@ -2387,6 +2057,7 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
     telefono: String(p.telefono || ""),
     tipo_telefono: String(p.tipo_telefono || ""),
     email: String(p.email || ""),
+    pec: String(p.pec || "").trim(),
     indirizzo: String(p.indirizzo || ""),
     indirizzo_2: String(p.indirizzo_2 || ""),
     indirizzo_3: String(p.indirizzo_3 || ""),
@@ -2579,6 +2250,83 @@ export function filterAndSortAziendeCore(
     .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
 }
 
+export type NoleggioModalitaPrezzo = "giorno" | "ora" | "chiedi_info" | "fisso";
+
+export function normalizeNoleggioPricingCore(
+  raw: {
+    tipo?: unknown;
+    prezzo?: unknown;
+    unita?: unknown;
+    unita_misura?: unknown;
+    modalita_prezzo?: unknown;
+    chiedi_info?: unknown;
+  },
+  fallbackModalita: "giorno" | "ora" | "chiedi_info" = "giorno"
+): {
+  prezzo: number | null;
+  unita: string;
+  modalita_prezzo: NoleggioModalitaPrezzo;
+  chiedi_info: boolean;
+} {
+  const tipo = String(raw.tipo || "noleggio").trim().toLowerCase();
+  if (tipo !== "noleggio") {
+    const num = normalizeNumber(raw.prezzo, 0);
+    return {
+      prezzo: num !== null && Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : 0,
+      unita: String(raw.unita || raw.unita_misura || "fisso").trim() || "fisso",
+      modalita_prezzo: "fisso",
+      chiedi_info: false,
+    };
+  }
+
+  const rawMod = String(raw.modalita_prezzo || "").trim().toLowerCase();
+  const rawUnita = String(raw.unita || raw.unita_misura || "").trim().toLowerCase();
+  const rawPriceStr = raw.prezzo === null || raw.prezzo === undefined ? "" : String(raw.prezzo).trim().toLowerCase();
+  const explicitChiediInfo =
+    normalizeBoolean(raw.chiedi_info, false) ||
+    rawMod === "chiedi_info" ||
+    rawMod === "richiesta" ||
+    rawMod === "su richiesta" ||
+    rawMod === "info" ||
+    rawUnita === "chiedi_info" ||
+    rawUnita === "su richiesta" ||
+    ["chiedi info", "chiedi_info", "su richiesta", "info", "da concordare", "n/d"].includes(rawPriceStr);
+
+  if (explicitChiediInfo || rawPriceStr === "") {
+    return {
+      prezzo: null,
+      unita: rawUnita === "ora" ? "ora" : "giorno",
+      modalita_prezzo: "chiedi_info",
+      chiedi_info: true,
+    };
+  }
+
+  const parsedPrice = normalizeNumber(raw.prezzo, null);
+  if (parsedPrice === null || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    return {
+      prezzo: null,
+      unita: rawUnita === "ora" ? "ora" : "giorno",
+      modalita_prezzo: "chiedi_info",
+      chiedi_info: true,
+    };
+  }
+
+  const isOra = rawMod === "ora" || (rawMod === "" && rawUnita === "ora") || (fallbackModalita === "ora" && rawMod === "" && rawUnita === "");
+  const modalita_prezzo: "giorno" | "ora" = isOra ? "ora" : "giorno";
+  const unita = isOra
+    ? "ora"
+    : ["giorno", "settimana", "mese"].includes(rawUnita)
+      ? rawUnita
+      : "giorno";
+
+  return {
+    prezzo: Math.round(parsedPrice * 100) / 100,
+    unita,
+    modalita_prezzo,
+    chiedi_info: false,
+  };
+}
+
 export function mapMercatinoRow(r: any, dropOwner = true) {
   if (!r) return null;
   const matchedNode = resolveProductCategoryNodeCore(r.categoria, r.sottocategoria, r.categoria_slug);
@@ -2590,27 +2338,53 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
       : typeof fotoList[0] === "string"
         ? String(fotoList[0]).trim()
         : "";
+  const tipo = String(r.tipo || "noleggio");
+  const isNoleggio = tipo.toLowerCase() === "noleggio";
+  const rawPrice = r.prezzo === null || r.prezzo === undefined || r.prezzo === "" ? null : Number(r.prezzo);
+  const numericPrice = rawPrice !== null && Number.isFinite(rawPrice) ? rawPrice : null;
+  const rawModalita = String(r.modalita_prezzo || "").trim().toLowerCase();
+  const rawUnita = String(r.unita || r.unita_misura || (isNoleggio ? "giorno" : "fisso")).trim();
+  const chiediInfo = isNoleggio
+    ? Boolean(r.chiedi_info) ||
+      rawModalita === "chiedi_info" ||
+      numericPrice === null ||
+      numericPrice <= 0
+    : false;
+  const modalitaPrezzo: NoleggioModalitaPrezzo = !isNoleggio
+    ? "fisso"
+    : chiediInfo
+      ? "chiedi_info"
+      : rawModalita === "ora" || rawUnita.toLowerCase() === "ora"
+        ? "ora"
+        : "giorno";
+  const resolvedUnita = isNoleggio && modalitaPrezzo === "ora" ? "ora" : rawUnita || (isNoleggio ? "giorno" : "fisso");
+  const resolvedWhatsapp = String(r.telefono_whatsapp || r.contatto_telefono || r.azienda_telefono || "").trim();
+  const resolvedEmail = String(r.email_contatto || r.azienda_email || "").trim();
+  const resolvedTel = String(r.azienda_telefono || r.contatto_telefono || r.telefono_whatsapp || "").trim();
+
   const out: any = {
     id: String(r.id),
-    tipo: String(r.tipo || "noleggio"),
+    tipo,
     titolo: String(r.titolo || ""),
     descrizione: r.descrizione || "",
-    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Altro"),
+    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Edilizia"),
     sottocategoria: r.sottocategoria || (matchedNode?.sub_path || null),
     categoria_id: r.categoria_id !== null && r.categoria_id !== undefined ? Number(r.categoria_id) : null,
     categoria_slug: r.categoria_slug ? String(r.categoria_slug).trim() : matchedNode?.slug || null,
     categoria_path: r.categoria_path ? String(r.categoria_path).trim() : matchedNode?.path || null,
     comune: r.comune || r.zona || "",
     zona: r.zona || r.comune || "",
-    prezzo: Number(r.prezzo) || 0,
-    unita: r.unita || r.unita_misura || "giorno",
-    unita_misura: r.unita_misura || r.unita || "giorno",
+    prezzo: chiediInfo ? null : numericPrice,
+    unita: resolvedUnita,
+    unita_misura: resolvedUnita,
+    modalita_prezzo: modalitaPrezzo,
+    chiedi_info: chiediInfo,
     stato: r.stato || null,
     condizione:
       r.condizione ||
-      (String(r.tipo || "").toLowerCase() === "nuovo" || String(r.stato || "").toLowerCase() === "nuovo"
+      (tipo.toLowerCase() === "nuovo" || String(r.stato || "").toLowerCase() === "nuovo"
         ? "nuovo"
-        : String(r.tipo || "").toLowerCase() === "noleggio"
+        : isNoleggio
           ? null
           : "usato"),
     cauzione: r.cauzione !== null && r.cauzione !== undefined ? Number(r.cauzione) : null,
@@ -2620,9 +2394,11 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     azienda_id: r.azienda_id || "",
     azienda_nome: r.azienda_nome || "",
     azienda_verified: Boolean(r.azienda_verified),
-    azienda_telefono: r.azienda_telefono || r.contatto_telefono || "",
-    contatto_telefono: r.contatto_telefono || r.azienda_telefono || "",
-    azienda_email: r.azienda_email || "",
+    azienda_telefono: resolvedTel,
+    contatto_telefono: String(r.contatto_telefono || resolvedWhatsapp || resolvedTel).trim(),
+    telefono_whatsapp: resolvedWhatsapp,
+    email_contatto: resolvedEmail,
+    azienda_email: resolvedEmail,
     venditore_privato: Boolean(r.venditore_privato),
     immagine_url: r.immagine_url || firstFotoPath || null,
     foto: fotoList,
@@ -2666,7 +2442,7 @@ export function normalizeMarketplaceProductInput(
   ).trim();
   if (!titolo) return null;
 
-  const fallbackCat = String(defaults.categoria || "").trim() || "Colori e Vernici";
+  const fallbackCat = String(defaults.categoria || "").trim() || "Vendita & Usato";
   const rawCat = String(raw.categoria ?? raw.category ?? raw.reparto ?? "").trim() || fallbackCat;
   const fallbackSub = String(defaults.sottocategoria || "").trim() || null;
   const rawSub =
@@ -2757,7 +2533,7 @@ export function mapProdottoMarketplaceRow(r: any) {
     tipo: condizione === "usato" ? "usato" : "nuovo",
     titolo: String(r.titolo || ""),
     descrizione: r.descrizione || "",
-    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Colori e Vernici"),
+    categoria: matchedNode ? matchedNode.root_nome : String(r.categoria || "Vendita & Usato"),
     sottocategoria: r.sottocategoria
       ? String(r.sottocategoria).trim()
       : matchedNode?.sub_path || null,
@@ -2769,6 +2545,8 @@ export function mapProdottoMarketplaceRow(r: any) {
     prezzo: r.prezzo !== null && r.prezzo !== undefined ? Number(r.prezzo) : null,
     unita: "fisso",
     unita_misura: "fisso",
+    modalita_prezzo: "fisso",
+    chiedi_info: false,
     stato: condizione === "usato" ? "Buono" : "Nuovo",
     condizione,
     stato_prodotto: condizione,
@@ -2781,7 +2559,9 @@ export function mapProdottoMarketplaceRow(r: any) {
     azienda_verified: r.azienda_verified !== undefined ? Boolean(r.azienda_verified) : true,
     azienda_telefono: r.azienda_telefono || r.contatto_telefono || "",
     contatto_telefono: r.contatto_telefono || r.azienda_telefono || "",
-    azienda_email: r.azienda_email || r.email || "",
+    telefono_whatsapp: r.telefono_whatsapp || r.azienda_whatsapp || r.contatto_telefono || r.azienda_telefono || "",
+    email_contatto: r.email_contatto || r.azienda_email || r.email || "",
+    azienda_email: r.azienda_email || r.email_contatto || r.email || "",
     venditore_privato: false,
     immagine_url: img,
     foto: img ? [{ id: `${id}-img`, path: img, filename: "prodotto.jpg" }] : [],
@@ -3091,6 +2871,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "descrizione",
     "telefono",
     "email",
+    "pec",
     "indirizzo",
     "indirizzo_2",
     "indirizzo_3",
@@ -3124,12 +2905,18 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "prezzo",
     "unita",
     "unita_misura",
+    "modalita_prezzo",
+    "chiedi_info",
     "stato",
     "condizione",
     "disponibile",
     "attivo",
     "venduto",
     "azienda_id",
+    "azienda_telefono",
+    "contatto_telefono",
+    "telefono_whatsapp",
+    "email_contatto",
     "venditore_privato",
     "owner_id",
     "immagine_url",
@@ -3758,6 +3545,69 @@ export function isAllowedImportTable(table: string): table is AllowedImportTable
   return (ALLOWED_IMPORT_TABLES as readonly string[]).includes(table);
 }
 
+export function isValidOptionalEmailCore(raw: unknown): boolean {
+  const s = String(raw ?? "").trim();
+  if (!s) return true;
+  if (s.length > 254 || /[\r\n]/.test(s)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+
+export function isLikelyPecAddress(raw: unknown): boolean {
+  const addr = String(raw ?? "").trim().toLowerCase();
+  if (!addr || !addr.includes("@")) return false;
+  const domain = addr.split("@").pop() || "";
+  if (!domain) return false;
+  return (
+    domain === "pec.it" ||
+    domain.startsWith("pec.") ||
+    domain.includes(".pec.") ||
+    domain.includes("arubapec") ||
+    domain.includes("legalmail") ||
+    domain.includes("postacert") ||
+    domain.includes("telecompost") ||
+    domain.includes("registerpec") ||
+    domain.includes("sicurezzapostale") ||
+    domain.includes("cert.legalmail") ||
+    domain.includes("namirial") ||
+    domain.includes("pec-email") ||
+    domain.includes("actalis") ||
+    domain.includes("postecert") ||
+    domain.includes("mypec") ||
+    domain.includes("gigapec") ||
+    domain.includes("kpnqwest") ||
+    domain.includes("infocert")
+  );
+}
+
+export function normalizeCompanyEmailAndPec(
+  rawEmail: unknown,
+  rawPec: unknown,
+  options: { autoClassifyFromEmail?: boolean } = {}
+): { email: string; pec: string } {
+  let email = String(rawEmail ?? "").trim().toLowerCase();
+  let pec = String(rawPec ?? "").trim().toLowerCase();
+
+  if (options.autoClassifyFromEmail !== false) {
+    if (email && !pec && /[,\s;/]/.test(email) && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      const tokens = email
+        .split(/[,;/\s]+/)
+        .map((t) => t.trim().toLowerCase())
+        .filter((t) => t.includes("@"));
+      const detectedPec = tokens.find((t) => isLikelyPecAddress(t)) || "";
+      const detectedOrd = tokens.find((t) => !isLikelyPecAddress(t)) || "";
+      if (detectedPec || detectedOrd) {
+        email = detectedOrd;
+        pec = detectedPec;
+      }
+    } else if (!pec && email && isLikelyPecAddress(email)) {
+      pec = email;
+      email = "";
+    }
+  }
+
+  return { email, pec };
+}
+
 export function normalizeImportRow(table: AllowedImportTable, raw: Record<string, any>): Record<string, any> {
   const now = nowIsoCore();
   if (table === "aziende") {
@@ -3782,6 +3632,18 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const nome = String(raw.nome || raw.name || "").trim();
     if (!nome) throw new Error("Ogni riga della tabella 'aziende' deve avere il campo 'nome'.");
 
+    const { email, pec } = normalizeCompanyEmailAndPec(
+      raw.email ?? raw.mail ?? raw.e_mail ?? raw.email_ordinaria ?? "",
+      raw.pec ?? raw.email_pec ?? raw.pec_email ?? raw.posta_certificata ?? raw.posta_elettronica_certificata ?? "",
+      { autoClassifyFromEmail: true }
+    );
+    if (!isValidOptionalEmailCore(email)) {
+      throw new Error(`Email ordinaria non valida: "${email}".`);
+    }
+    if (!isValidOptionalEmailCore(pec)) {
+      throw new Error(`Email PEC non valida: "${pec}".`);
+    }
+
     return {
       id,
       owner_id: normalizeNullableId(raw.owner_id),
@@ -3793,7 +3655,8 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       descrizione: String(raw.descrizione || "").trim(),
       telefono: String(raw.telefono || "").trim(),
       tipo_telefono: String(raw.tipo_telefono || "").trim(),
-      email: String(raw.email || "").trim().toLowerCase(),
+      email,
+      pec,
       indirizzo: String(raw.indirizzo || "").trim(),
       indirizzo_2: String(raw.indirizzo_2 || "").trim(),
       indirizzo_3: String(raw.indirizzo_3 || "").trim(),
@@ -3845,18 +3708,27 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
             : "noleggio";
     const isNoleggio = tipo === "noleggio";
     const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(raw.condizione ?? raw.stato, "usato");
-    const unita = String(raw.unita || raw.unita_misura || (isNoleggio ? "giorno" : "fisso")).trim();
+    const pricing = normalizeNoleggioPricingCore({
+      tipo,
+      prezzo: raw.prezzo ?? raw.tariffa ?? raw.price,
+      unita: raw.unita,
+      unita_misura: raw.unita_misura,
+      modalita_prezzo: raw.modalita_prezzo ?? raw.modalita,
+      chiedi_info: raw.chiedi_info,
+    });
+    const unita = pricing.unita;
     const stato = isNoleggio
       ? (statoRaw || null)
       : condizione === "nuovo"
         ? "Nuovo"
         : (statoRaw || "Buono");
+    const defaultCat = isNoleggio ? "Edilizia" : "Vendita & Usato";
     const matchedNode = resolveProductCategoryNodeCore(
-      raw.categoria || "Bagno",
+      raw.categoria || defaultCat,
       raw.sottocategoria || "",
       raw.categoria_slug || raw.slug || ""
     );
-    const categoria = matchedNode ? matchedNode.root_nome : String(raw.categoria || "Altro").trim();
+    const categoria = matchedNode ? matchedNode.root_nome : String(raw.categoria || defaultCat).trim();
     const sottocategoria = matchedNode
       ? (matchedNode.sub_path || (raw.sottocategoria ? String(raw.sottocategoria).trim() : null))
       : (raw.sottocategoria ? String(raw.sottocategoria).trim() : null);
@@ -3872,6 +3744,9 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const zona = String(raw.zona || raw.comune || "").trim();
     const disponibile = normalizeBoolean(raw.disponibile ?? raw.attivo, true);
     const venduto = normalizeBoolean(raw.venduto, false);
+    const rawWa = String(raw.telefono_whatsapp ?? raw.whatsapp ?? raw.contatto_telefono ?? raw.azienda_telefono ?? raw.telefono ?? "").trim();
+    const rawTel = String(raw.azienda_telefono ?? raw.contatto_telefono ?? raw.telefono ?? rawWa).trim();
+    const rawEmailContatto = String(raw.email_contatto ?? raw.email ?? raw.azienda_email ?? "").trim().toLowerCase();
 
     return {
       id,
@@ -3885,9 +3760,11 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       categoria_path,
       comune,
       zona,
-      prezzo: normalizeNumber(raw.prezzo, 0) ?? 0,
+      prezzo: pricing.prezzo,
       unita,
       unita_misura: unita,
+      modalita_prezzo: pricing.modalita_prezzo,
+      chiedi_info: pricing.chiedi_info,
       stato,
       condizione,
       cauzione: normalizeNumber(raw.cauzione, null),
@@ -3897,8 +3774,10 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       azienda_id: normalizeNullableId(raw.azienda_id),
       azienda_nome: String(raw.azienda_nome || "").trim(),
       azienda_verified: normalizeBoolean(raw.azienda_verified, false),
-      azienda_telefono: String(raw.azienda_telefono || raw.contatto_telefono || raw.telefono || "").trim(),
-      contatto_telefono: String(raw.contatto_telefono || raw.azienda_telefono || raw.telefono || "").trim(),
+      azienda_telefono: rawTel,
+      contatto_telefono: String(raw.contatto_telefono || rawWa || rawTel).trim(),
+      telefono_whatsapp: rawWa,
+      email_contatto: rawEmailContatto,
       venditore_privato: normalizeBoolean(raw.venditore_privato, false),
       owner_id: normalizeNullableId(raw.owner_id),
       immagine_url: raw.immagine_url ? String(raw.immagine_url).trim() : null,
@@ -4046,6 +3925,7 @@ export function buildImportStatement(
              telefono = EXCLUDED.telefono,
              tipo_telefono = EXCLUDED.tipo_telefono,
              email = EXCLUDED.email,
+             pec = EXCLUDED.pec,
              indirizzo = EXCLUDED.indirizzo,
              indirizzo_2 = EXCLUDED.indirizzo_2,
              indirizzo_3 = EXCLUDED.indirizzo_3,
@@ -4078,18 +3958,18 @@ export function buildImportStatement(
     return {
       text: `INSERT INTO aziende (
          id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
-         email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
+         email, pec, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
          verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status,
          plan, piano, subscription_status, founder50, trial_used,
          emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
          location, rating, recensioni_count, attivo, suspended, created_by_admin, created_at
        ) VALUES (
          $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-         $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19::jsonb,
-         $20, $21, $22, $23, $24, $25, $26,
-         $27, $28, $29, $30, $31,
-         $32, $33, $34, $35,
-         $36::jsonb, $37, $38, $39, $40, $41, $42::timestamptz
+         $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, $20::jsonb,
+         $21, $22, $23, $24, $25, $26, $27,
+         $28, $29, $30, $31, $32,
+         $33, $34, $35, $36,
+         $37::jsonb, $38, $39, $40, $41, $42, $43::timestamptz
        ) ${conflictSql}`,
       params: [
         azIdVal,
@@ -4102,7 +3982,8 @@ export function buildImportStatement(
         row.descrizione,
         row.telefono,
         row.tipo_telefono,
-        row.email,
+        row.email || "",
+        row.pec || "",
         row.indirizzo,
         row.indirizzo_2 || "",
         row.indirizzo_3 || "",
@@ -4158,6 +4039,8 @@ export function buildImportStatement(
              prezzo = EXCLUDED.prezzo,
              unita = EXCLUDED.unita,
              unita_misura = EXCLUDED.unita_misura,
+             modalita_prezzo = EXCLUDED.modalita_prezzo,
+             chiedi_info = EXCLUDED.chiedi_info,
              stato = EXCLUDED.stato,
              condizione = EXCLUDED.condizione,
              cauzione = EXCLUDED.cauzione,
@@ -4169,6 +4052,8 @@ export function buildImportStatement(
              azienda_verified = EXCLUDED.azienda_verified,
              azienda_telefono = EXCLUDED.azienda_telefono,
              contatto_telefono = EXCLUDED.contatto_telefono,
+             telefono_whatsapp = EXCLUDED.telefono_whatsapp,
+             email_contatto = EXCLUDED.email_contatto,
              venditore_privato = EXCLUDED.venditore_privato,
              owner_id = EXCLUDED.owner_id,
              immagine_url = COALESCE(EXCLUDED.immagine_url, mercatino.immagine_url),
@@ -4181,17 +4066,21 @@ export function buildImportStatement(
       text: `INSERT INTO mercatino (
          id, tipo, titolo, descrizione, categoria, sottocategoria,
          categoria_id, categoria_slug, categoria_path, comune, zona,
-         prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
+         prezzo, unita, unita_misura, modalita_prezzo, chiedi_info,
+         stato, condizione, cauzione, disponibile, attivo, venduto,
          azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+         telefono_whatsapp, email_contatto,
          venditore_privato, owner_id, immagine_url, foto, rating, recensioni,
          created_by_admin, created_at
        ) VALUES (
          $1, $2, $3, $4, $5, $6,
          $7, $8, $9, $10, $11,
-         $12, $13, $14, $15, $16, $17, $18, $19, $20,
-         $21, $22, $23, $24, $25,
-         $26, $27, $28, $29::jsonb, $30, $31,
-         $32, $33::timestamptz
+         $12, $13, $14, $15, $16,
+         $17, $18, $19, $20, $21, $22,
+         $23, $24, $25, $26, $27,
+         $28, $29,
+         $30, $31, $32, $33::jsonb, $34, $35,
+         $36, $37::timestamptz
        ) ${conflictSql}`,
       params: [
         mercIdVal,
@@ -4205,9 +4094,11 @@ export function buildImportStatement(
         row.categoria_path ?? null,
         row.comune,
         row.zona,
-        row.prezzo,
+        row.prezzo ?? null,
         row.unita,
         row.unita_misura,
+        row.modalita_prezzo || (row.chiedi_info ? "chiedi_info" : row.tipo === "noleggio" ? "giorno" : "fisso"),
+        Boolean(row.chiedi_info),
         row.stato,
         row.condizione ?? null,
         row.cauzione,
@@ -4219,6 +4110,8 @@ export function buildImportStatement(
         row.azienda_verified,
         row.azienda_telefono,
         row.contatto_telefono,
+        row.telefono_whatsapp || "",
+        row.email_contatto || "",
         row.venditore_privato,
         mercOwnerVal,
         row.immagine_url,

@@ -5,7 +5,8 @@ import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
-import { annuncioImg, prezzoLabel, ContattoAzienda, resolveFotoPath, waLink } from "@/components/AnnuncioCard";
+import { annuncioImg, prezzoLabel, ContattoAzienda, resolveFotoPath } from "@/components/AnnuncioCard";
+import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl } from "@/lib/serviceCategories";
 import { BlurImage } from "@/components/BlurImage";
 import { NoleggioCalendar } from "@/components/NoleggioCalendar";
 
@@ -38,8 +39,11 @@ export default function AnnuncioDettaglio() {
     const images = a ? (a.foto?.length ? a.foto.map((f) => resolveFotoPath(f.path)).filter(Boolean) : [annuncioImg(a)]) : [];
     const noleggio = !!a && !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
     const isNuovo = !!a && !noleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
-    const telefono = a ? (a.contatto_telefono || a.azienda_telefono || a.telefono) : null;
-    const emailVenditore = a ? (a.azienda_email || a.email || "") : "";
+    const telefono = a ? (a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "") : "";
+    const emailVenditore = a ? (a.email_contatto || a.azienda_email || a.email || "") : "";
+    const waHref = a ? buildQuickWhatsAppUrl(telefono, a.titolo, a.azienda_nome) : "";
+    const mailHref = a ? buildQuickMailtoUrl(emailVenditore, a.titolo) : "";
+    const priceInfo = a ? formatAnnuncioPrice(a) : null;
     const comuneRitiro = a ? (a.comune || a.zona) : null;
     const privato = !!a && (a.venditore_privato || (!a.azienda_id && !a.azienda_nome));
     const back = noleggio ? "/noleggio" : "/marketplace";
@@ -72,7 +76,7 @@ export default function AnnuncioDettaglio() {
                 <Link to={back} data-testid="annuncio-back-link" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-brand transition-colors">
                     <ArrowLeft className="h-4 w-4" /> {noleggio ? "Tutti i mezzi a noleggio" : "Tutto il Marketplace"}
                 </Link>
-                {error && <p className="mt-10 text-red-400" data-testid="annuncio-error">{error}</p>}
+                {error && <p className="mt-10 text-brand" data-testid="annuncio-error">{error}</p>}
                 {!a && !error && <p className="mt-10 text-slate-400">Caricamento annuncio…</p>}
 
                 {a && (
@@ -126,20 +130,20 @@ export default function AnnuncioDettaglio() {
 
                         <aside className="lg:col-span-5">
                             <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8">
-                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : isNuovo ? "bg-sky-400 text-navy" : "bg-emerald-500 text-navy"}`}>
+                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : isNuovo ? "bg-white text-navy" : "bg-navy/90 text-slate-100 border border-white/25"}`}>
                                     {noleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
                                     {noleggio ? "Noleggio" : isNuovo ? "Nuovo · Marketplace" : `Usato · ${a.stato || "Buono"}`}
                                 </span>
                                 {a.venduto && (
-                                    <span data-testid="annuncio-venduto-badge" className="ml-2 inline-flex items-center gap-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/40 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
+                                    <span data-testid="annuncio-venduto-badge" className="ml-2 inline-flex items-center gap-1 rounded-full bg-navy/95 text-brand border border-brand/50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
                                         Venduto
                                     </span>
                                 )}
                                 <h1 className="mt-3 font-display font-black text-2xl sm:text-3xl text-white tracking-tight" data-testid="annuncio-titolo">{a.titolo}</h1>
-                                <p className="mt-3 font-display font-black text-3xl text-brand" data-testid="annuncio-prezzo">{prezzoLabel(a)}</p>
+                                <p className="mt-3 font-display font-black text-3xl text-brand" data-testid="annuncio-prezzo">{priceInfo ? priceInfo.text : prezzoLabel(a)}</p>
                                 {a.recensioni > 0 && (
-                                    <p className="mt-2 flex items-center gap-1.5 text-sm text-brand-amber" data-testid="annuncio-detail-rating">
-                                        <Star className="h-4 w-4 fill-current" />
+                                    <p className="mt-2 flex items-center gap-1.5 text-sm text-slate-300" data-testid="annuncio-detail-rating">
+                                        <Star className="h-4 w-4 fill-current text-brand" />
                                         <span className="font-semibold text-white">{Number(a.rating).toFixed(1)}</span>
                                         <span className="text-slate-400">· {a.recensioni} {a.recensioni === 1 ? "recensione" : "recensioni"}</span>
                                     </p>
@@ -155,8 +159,8 @@ export default function AnnuncioDettaglio() {
                                         </span>
                                     )}
                                     {a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0 && (
-                                        <span className="flex items-center gap-1.5 text-amber-300 font-medium">
-                                            <ShieldAlert className="h-4 w-4 text-amber-400" /> Cauzione: {Number(a.cauzione).toLocaleString("it-IT")} €
+                                        <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+                                            <ShieldAlert className="h-4 w-4 text-brand" /> Cauzione: {Number(a.cauzione).toLocaleString("it-IT")} €
                                         </span>
                                     )}
                                 </div>
@@ -165,36 +169,36 @@ export default function AnnuncioDettaglio() {
                                     <ContattoAzienda a={a} />
                                 </div>
                                 {a.venduto ? (
-                                    <div data-testid="annuncio-venduto-note" className="mt-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-center">
-                                        <p className="font-display font-bold text-red-400">Prodotto non più disponibile</p>
+                                    <div data-testid="annuncio-venduto-note" className="mt-6 rounded-xl border border-brand/30 bg-brand/10 p-4 text-center">
+                                        <p className="font-display font-bold text-brand">Prodotto non più disponibile</p>
                                         <p className="mt-1 text-xs text-slate-400">Questo articolo è stato segnalato come venduto dal venditore.</p>
                                     </div>
                                 ) : (
                                     <>
                                         <Button onClick={richiedi} data-testid="annuncio-richiedi-button"
-                                            className="mt-6 w-full rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white shadow-lg shadow-orange-500/25 font-semibold">
+                                            className="mt-6 w-full rounded-xl bg-brand hover:bg-brand-dark text-white shadow-lg shadow-brand/25 font-semibold">
                                             <MessageSquare className="h-4 w-4 mr-2" /> {noleggio ? "Scegli le date e prenota" : "Contatta il venditore"}
                                         </Button>
-                                        {telefono && (
-                                            <Button asChild data-testid="annuncio-chiama-button"
-                                                className="mt-3 w-full rounded-xl bg-white/5 border border-brand/40 text-brand hover:bg-brand hover:text-white font-semibold">
-                                                <a href={`tel:${telefono.replace(/\s/g, "")}`}><Phone className="h-4 w-4 mr-2" /> Chiama {telefono}</a>
-                                            </Button>
-                                        )}
-                                        {telefono && (
+                                        {waHref && (
                                             <Button asChild data-testid="annuncio-whatsapp-button"
-                                                className="mt-3 w-full rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500 hover:text-white font-semibold">
-                                                <a href={waLink(telefono, `Ciao, ho visto il tuo annuncio "${a.titolo}" su CasaLavoroPRO e sono interessato.`)} target="_blank" rel="noopener noreferrer">
-                                                    <MessageCircle className="h-4 w-4 mr-2" /> Scrivi su WhatsApp
+                                                className="mt-3 w-full rounded-xl bg-brand/15 border border-brand/50 text-brand hover:bg-brand hover:text-white font-semibold">
+                                                <a href={waHref} target="_blank" rel="noopener noreferrer">
+                                                    <MessageCircle className="h-4 w-4 mr-2" /> Contatta su WhatsApp
                                                 </a>
                                             </Button>
                                         )}
-                                        {emailVenditore && (
+                                        {mailHref && (
                                             <Button asChild data-testid="annuncio-email-button"
                                                 className="mt-3 w-full rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold">
-                                                <a href={`mailto:${emailVenditore}?subject=${encodeURIComponent(`Richiesta informazioni: ${a.titolo}`)}`}>
-                                                    <Mail className="h-4 w-4 mr-2" /> Scrivi a {emailVenditore}
+                                                <a href={mailHref}>
+                                                    <Mail className="h-4 w-4 mr-2" /> Invia Email a {emailVenditore}
                                                 </a>
+                                            </Button>
+                                        )}
+                                        {telefono && (
+                                            <Button asChild data-testid="annuncio-chiama-button"
+                                                className="mt-3 w-full rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold">
+                                                <a href={`tel:${telefono.replace(/\s/g, "")}`}><Phone className="h-4 w-4 mr-2" /> Chiama {telefono}</a>
                                             </Button>
                                         )}
                                         <p className="mt-3 text-xs text-slate-500 flex items-center gap-1.5">

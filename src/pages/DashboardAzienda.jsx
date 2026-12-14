@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, MapPin, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,6 +193,8 @@ export default function DashboardAzienda() {
         try {
             const body = {
                 nome: mine.nome, descrizione: mine.descrizione, telefono: mine.telefono || "",
+                email: (mine.email || "").trim().toLowerCase(),
+                pec: (mine.pec || "").trim().toLowerCase(),
                 sito: mine.sito || "", piva: mine.piva || "",
                 categorie: mine.categorie || [],
                 sottocategorie: mine.sottocategorie || [],
@@ -388,6 +390,23 @@ export default function DashboardAzienda() {
                     <div>
                         <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Area aziende</p>
                         <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">{mine?.nome}</h1>
+                        {(mine?.email || mine?.pec) && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                                {mine?.email && (
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-navy-700/70 px-2.5 py-1">
+                                        <Mail className="h-3.5 w-3.5 text-brand" />
+                                        <span className="text-slate-400">Email:</span>
+                                        <span className="text-slate-100">{mine.email}</span>
+                                    </span>
+                                )}
+                                {mine?.pec && (
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1">
+                                        <span className="font-bold uppercase tracking-wider text-brand text-[10px]">PEC</span>
+                                        <span className="text-slate-100">{mine.pec}</span>
+                                    </span>
+                                )}
+                            </div>
+                        )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${verStyle[0]}`}>
@@ -495,6 +514,21 @@ export default function DashboardAzienda() {
                                             <Input value={mine.sito || ""} onChange={(e) => setMine((m) => ({ ...m, sito: e.target.value }))} data-testid="profile-website-input" placeholder="https://…" className={inputCls} />
                                         </div>
                                         <div className="space-y-2">
+                                            <Label className="text-slate-300">Email (ordinaria)</Label>
+                                            <Input type="email" value={mine.email || ""} onChange={(e) => setMine((m) => ({ ...m, email: e.target.value }))} data-testid="profile-email-input" placeholder="info@azienda.it" className={inputCls} />
+                                            <p className="text-[11px] text-slate-400">Recapito pubblico visibile sulla scheda azienda (facoltativo).</p>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-300 flex items-center gap-1.5">
+                                                <span>Email PEC</span>
+                                                <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand">
+                                                    PEC
+                                                </span>
+                                            </Label>
+                                            <Input type="email" value={mine.pec || ""} onChange={(e) => setMine((m) => ({ ...m, pec: e.target.value }))} data-testid="profile-pec-input" placeholder="azienda@pec.it" className={inputCls} />
+                                            <p className="text-[11px] text-slate-400">Posta Elettronica Certificata aziendale (facoltativa).</p>
+                                        </div>
+                                        <div className="space-y-2 sm:col-span-2">
                                             <Label className="text-slate-300">Zone di servizio (separate da virgola)</Label>
                                             <Input value={(mine.zone || []).join(", ")} onChange={(e) => setMine((m) => ({ ...m, zone: e.target.value.split(",").map((z) => z.trim()).filter(Boolean) }))} data-testid="profile-zone-input" className={inputCls} />
                                         </div>

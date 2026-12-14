@@ -7,6 +7,9 @@ import {
     ShieldCheck,
     Phone,
     Globe,
+    Mail,
+    Copy,
+    Check,
     FileText,
     Building2,
     Siren,
@@ -49,7 +52,19 @@ export default function AziendaDettaglio() {
     const [offerte, setOfferte] = useState([]);
     const [error, setError] = useState("");
     const [lightboxIdx, setLightboxIdx] = useState(null);
+    const [copiedContact, setCopiedContact] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
+
+    const handleCopyContact = (key, value) => {
+        if (!value) return;
+        try {
+            navigator.clipboard?.writeText(String(value));
+            setCopiedContact(key);
+            setTimeout(() => {
+                setCopiedContact((cur) => (cur === key ? "" : cur));
+            }, 1800);
+        } catch {}
+    };
 
     useEffect(() => {
         setError("");
@@ -338,10 +353,80 @@ export default function AziendaDettaglio() {
                                         </p>
                                     )}
                                     {a.telefono && (
-                                        <p className="flex items-center gap-2 text-slate-400"><Phone className="h-4 w-4 text-brand" /> {a.telefono}</p>
+                                        <p className="flex items-center gap-2 text-slate-400"><Phone className="h-4 w-4 text-brand shrink-0" /> <span>{a.telefono}</span></p>
+                                    )}
+                                    {a.email && (
+                                        <div className="flex items-start justify-between gap-2 pt-0.5" data-testid="company-detail-email">
+                                            <div className="flex items-start gap-2 min-w-0">
+                                                <Mail className="h-4 w-4 text-brand shrink-0 mt-0.5" />
+                                                <div className="min-w-0">
+                                                    <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block leading-none mb-1">
+                                                        Email
+                                                    </span>
+                                                    <a
+                                                        href={`mailto:${a.email}`}
+                                                        className="text-slate-200 hover:text-brand break-all transition-colors"
+                                                    >
+                                                        {a.email}
+                                                    </a>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopyContact("email", a.email)}
+                                                aria-label="Copia email ordinaria"
+                                                title="Copia email"
+                                                className="shrink-0 rounded-lg border border-white/10 bg-white/5 hover:border-brand/40 hover:bg-brand/15 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-brand inline-flex items-center gap-1 transition-colors"
+                                            >
+                                                {copiedContact === "email" ? (
+                                                    <>
+                                                        <Check className="h-3 w-3 text-brand" />
+                                                        <span className="text-brand">Copiato</span>
+                                                    </>
+                                                ) : (
+                                                    <Copy className="h-3 w-3" />
+                                                )}
+                                            </button>
+                                        </div>
+                                    )}
+                                    {a.pec && (
+                                        <div className="flex items-start justify-between gap-2 pt-0.5" data-testid="company-detail-pec">
+                                            <div className="flex items-start gap-2 min-w-0">
+                                                <span className="inline-flex items-center justify-center rounded border border-brand/40 bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand shrink-0 mt-0.5">
+                                                    PEC
+                                                </span>
+                                                <div className="min-w-0">
+                                                    <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block leading-none mb-1">
+                                                        Email PEC
+                                                    </span>
+                                                    <a
+                                                        href={`mailto:${a.pec}`}
+                                                        className="text-slate-200 hover:text-brand break-all transition-colors"
+                                                    >
+                                                        {a.pec}
+                                                    </a>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopyContact("pec", a.pec)}
+                                                aria-label="Copia email PEC"
+                                                title="Copia PEC"
+                                                className="shrink-0 rounded-lg border border-white/10 bg-white/5 hover:border-brand/40 hover:bg-brand/15 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-brand inline-flex items-center gap-1 transition-colors"
+                                            >
+                                                {copiedContact === "pec" ? (
+                                                    <>
+                                                        <Check className="h-3 w-3 text-brand" />
+                                                        <span className="text-brand">Copiato</span>
+                                                    </>
+                                                ) : (
+                                                    <Copy className="h-3 w-3" />
+                                                )}
+                                            </button>
+                                        </div>
                                     )}
                                     {sitoDisplay && (
-                                        <p className="flex items-center gap-2 text-slate-400"><Globe className="h-4 w-4 text-brand" /> {sitoDisplay}</p>
+                                        <p className="flex items-center gap-2 text-slate-400"><Globe className="h-4 w-4 text-brand shrink-0" /> <span className="break-all">{sitoDisplay}</span></p>
                                     )}
                                 </div>
                             </div>

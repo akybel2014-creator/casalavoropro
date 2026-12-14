@@ -5,6 +5,8 @@ import { VerifiedBadge } from "@/components/AziendaUi";
 import { BlurImage } from "@/components/BlurImage";
 import { optimizeRemoteImg } from "@/lib/img";
 
+import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl, normalizeItalianPhoneForWhatsApp } from "@/lib/serviceCategories";
+
 export const FILES_BASE = "/api/files/";
 const PLACEHOLDER = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?crop=entropy&cs=srgb&auto=format&q=70&w=700";
 
@@ -40,25 +42,12 @@ export function annuncioImg(a) {
 }
 
 export function prezzoLabel(a) {
-    if (!a || a.prezzo === undefined || a.prezzo === null) return "Trattativa privata";
-    const n = Number(a.prezzo);
-    const nStr = isNaN(n) ? "0" : n.toLocaleString("it-IT", { maximumFractionDigits: 2 });
-    const isVendita = ["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
-    const unita = a.unita_misura || a.unita;
-
-    if (isVendita || unita === "fisso" || (!unita && isVendita)) {
-        return `${nStr} €`;
-    }
-    return `da ${nStr} €/${unita || "giorno"}`;
+    return formatAnnuncioPrice(a).text;
 }
 
 // Costruisce un link WhatsApp wa.me dal numero (assume Italia se manca il prefisso internazionale).
 export function waLink(phone, text) {
-    if (!phone) return null;
-    let d = String(phone).replace(/[^\d]/g, "");
-    if (d.startsWith("00")) d = d.slice(2);
-    if (d.startsWith("0")) d = d.slice(1);
-    if (!d.startsWith("39") && d.length <= 10) d = "39" + d;
+    const d = normalizeItalianPhoneForWhatsApp(phone);
     if (!d) return null;
     const q = text ? `?text=${encodeURIComponent(text)}` : "";
     return `https://wa.me/${d}${q}`;
@@ -68,8 +57,11 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
     if (!a) return null;
     const isNoleggio = !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
     const isNuovo = !isNoleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
-    const telefono = a.contatto_telefono || a.azienda_telefono || a.telefono;
-    const emailVenditore = a.azienda_email || a.email || "";
+    const telefono = a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "";
+    const emailVenditore = a.email_contatto || a.azienda_email || a.email || "";
+    const waHref = buildQuickWhatsAppUrl(telefono, a.titolo, a.azienda_nome);
+    const mailHref = buildQuickMailtoUrl(emailVenditore, a.titolo);
+    const priceInfo = formatAnnuncioPrice(a);
     const comuneRitiro = a.comune || a.zona;
     const haCauzione = a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0;
     const itemId = a.id || `item-${index}`;
@@ -96,7 +88,11 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 {/* Badge tipologia / condizione */}
                 <span
                     className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-md ${
-                        isNoleggio ? "bg-brand text-white" : isNuovo ? "bg-sky-400 text-navy" : "bg-emerald-500 text-navy"
+                        isNoleggio
+                            ? "bg-brand text-white"
+                            : isNuovo
+                              ? "bg-white text-navy"
+                              : "bg-navy/90 text-slate-100 border border-white/25"
                     }`}
                 >
                     {isNoleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
@@ -131,7 +127,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 {a.disponibile === false && (
                     <span
                         data-testid={`annuncio-non-disponibile-${a.id}`}
-                        className="absolute bottom-3 left-3 inline-flex items-center rounded-full bg-red-500/90 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg"
+                        className="absolute bottom-3 left-3 inline-flex items-center rounded-full bg-navy/95 border border-brand/50 text-brand px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg"
                     >
                         Non disponibile
                     </span>
@@ -139,7 +135,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 {a.venduto && (
                     <span
                         data-testid={`annuncio-venduto-${a.id}`}
-                        className="absolute bottom-3 left-3 inline-flex items-center rounded-full bg-red-500 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg"
+                        className="absolute bottom-3 left-3 inline-flex items-center rounded-full bg-navy/95 border border-brand text-brand px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg"
                     >
                         Venduto
                     </span>
@@ -193,10 +189,10 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
 
                     {haCauzione && (
                         <span
-                            className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+                            className="inline-flex items-center gap-1 rounded-full bg-brand/10 border border-brand/30 px-2 py-0.5 text-[11px] font-semibold text-slate-200"
                             title="Cauzione richiesta al ritiro"
                         >
-                            <ShieldAlert className="h-3 w-3 text-amber-400" />
+                            <ShieldAlert className="h-3 w-3 text-brand" />
                             Cauzione: {Number(a.cauzione).toLocaleString("it-IT")} €
                         </span>
                     )}
@@ -222,85 +218,91 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
 
                 {/* Prezzo e Pulsanti Rapidi di Contatto */}
                 <div className="mt-auto pt-4 flex flex-col gap-3 border-t border-white/5">
-                    <div className="flex items-baseline justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2">
                         <div>
                             <span className="text-[10px] uppercase font-bold text-slate-500 block">
                                 {isNoleggio ? "Tariffa" : "Prezzo"}
                             </span>
-                            <span
-                                className="font-display font-black text-brand text-lg whitespace-nowrap"
-                                data-testid={`annuncio-price-${a.id}`}
-                            >
-                                {prezzoLabel(a)}
-                            </span>
+                            {priceInfo.isChiediInfo ? (
+                                <span
+                                    className="inline-flex items-center rounded-lg border border-brand/40 bg-brand/15 px-2.5 py-0.5 font-display font-bold text-brand text-sm whitespace-nowrap mt-0.5"
+                                    data-testid={`annuncio-price-${a.id}`}
+                                >
+                                    Chiedi info
+                                </span>
+                            ) : (
+                                <span
+                                    className="font-display font-black text-brand text-lg whitespace-nowrap"
+                                    data-testid={`annuncio-price-${a.id}`}
+                                >
+                                    {priceInfo.text}
+                                </span>
+                            )}
                         </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
                         <Button
                             asChild
                             size="sm"
-                            className="flex-1 rounded-full bg-white/5 border border-white/10 text-white hover:bg-brand hover:border-brand font-semibold text-xs"
+                            className="rounded-full bg-white/5 border border-white/10 text-white hover:bg-brand hover:border-brand font-semibold text-xs px-3.5"
                         >
                             <Link to={`/annunci/${a.id}`} data-testid={`annuncio-cta-${a.id}`}>
-                                {isNoleggio ? "Scheda attrezzo" : "Dettagli"} <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                                {isNoleggio ? "Scheda" : "Dettagli"} <ArrowRight className="h-3.5 w-3.5 ml-1" />
                             </Link>
                         </Button>
-
-                        {/* Pulsante rapido Chiama (tel:) */}
-                        {telefono && (
-                            <a
-                                href={`tel:${telefono.replace(/\s/g, "")}`}
-                                data-testid={`annuncio-call-${a.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                title={`Chiama subito: ${telefono}`}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
-                            >
-                                <Phone className="h-3.5 w-3.5" /> Chiama
-                            </a>
-                        )}
-
-                        {/* Pulsante rapido WhatsApp */}
-                        {telefono && (
-                            <a
-                                href={waLink(
-                                    telefono,
-                                    `Ciao, ho visto l'annuncio "${a.titolo}" su CasaLavoroPRO (${comuneRitiro ? `ritiro a ${comuneRitiro}` : ""}) e vorrei informazioni sulla disponibilità.`
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                data-testid={`annuncio-whatsapp-${a.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                aria-label="Contatta su WhatsApp"
-                                title="Scrivi su WhatsApp"
-                                className="inline-flex items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors"
-                            >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                            </a>
-                        )}
-                        {/* Pulsante rapido Email o Profilo se manca il telefono */}
-                        {!telefono && emailVenditore && (
-                            <a
-                                href={`mailto:${emailVenditore}`}
-                                data-testid={`annuncio-email-${a.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                title={`Scrivi a ${emailVenditore}`}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
-                            >
-                                <Mail className="h-3.5 w-3.5" /> Email
-                            </a>
-                        )}
-                        {!telefono && !emailVenditore && a.azienda_id && (
-                            <Link
-                                to={`/aziende/${a.azienda_id}`}
-                                data-testid={`annuncio-profile-cta-${a.id}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-brand/40 hover:text-brand transition-colors whitespace-nowrap"
-                            >
-                                <Building2 className="h-3.5 w-3.5" /> Profilo
-                            </Link>
-                        )}
                     </div>
+
+                    {(waHref || mailHref || telefono || a.azienda_id) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            {waHref && (
+                                <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid={`annuncio-whatsapp-${a.id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label="Contatta su WhatsApp"
+                                    title="Scrivi su WhatsApp"
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-brand/40 bg-brand/15 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
+                                >
+                                    <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                                </a>
+                            )}
+
+                            {mailHref && (
+                                <a
+                                    href={mailHref}
+                                    data-testid={`annuncio-email-${a.id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`Scrivi a ${emailVenditore}`}
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-brand/50 hover:text-brand transition-colors whitespace-nowrap"
+                                >
+                                    <Mail className="h-3.5 w-3.5" /> Email
+                                </a>
+                            )}
+
+                            {!waHref && telefono && (
+                                <a
+                                    href={`tel:${telefono.replace(/\s/g, "")}`}
+                                    data-testid={`annuncio-call-${a.id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`Chiama subito: ${telefono}`}
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-brand/40 bg-brand/15 px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors whitespace-nowrap"
+                                >
+                                    <Phone className="h-3.5 w-3.5" /> Chiama
+                                </a>
+                            )}
+
+                            {!waHref && !mailHref && !telefono && a.azienda_id && (
+                                <Link
+                                    to={`/aziende/${a.azienda_id}`}
+                                    data-testid={`annuncio-profile-cta-${a.id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-brand/40 hover:text-brand transition-colors whitespace-nowrap"
+                                >
+                                    <Building2 className="h-3.5 w-3.5" /> Profilo azienda
+                                </Link>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
         </article>
@@ -308,8 +310,8 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
 }
 
 export function ContattoAzienda({ a }) {
-    const telefono = a.contatto_telefono || a.azienda_telefono || a.telefono;
-    const emailVenditore = a.azienda_email || a.email || "";
+    const telefono = a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "";
+    const emailVenditore = a.email_contatto || a.azienda_email || a.email || "";
     const comuneRitiro = a.comune || a.zona;
     const privato = a.venditore_privato || (!a.azienda_id && !a.azienda_nome);
 

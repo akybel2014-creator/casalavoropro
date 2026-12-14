@@ -75,8 +75,8 @@ const TABLE_LABELS = {
 };
 
 const TABLE_HINTS = {
-    aziende: "Converte categorie e zone in text[] (da JSON array, {a,b} o valori separati da virgola/pipe) e foto/docs/location in jsonb.",
-    mercatino: "Supporta nuovo, usato e noleggio con l'albero categorie Marketplace (Bagno, Contract, Decor, Edilizia, Macchine, Sport, Giochi/LEGO, Casa, Informatica, Abbigliamento, Veicoli) salvando categoria_id, categoria_slug, categoria_path e azienda_id.",
+    aziende: "Converte categorie e zone in text[] (da JSON array, {a,b} o valori separati da virgola/pipe), foto/docs/location in jsonb e separa email ordinaria ed email PEC con auto-rilevamento modificabile in anteprima.",
+    mercatino: "Supporta nuovo, usato e noleggio con le 8 macro-categorie ufficiali (Edilizia, Movimentazione, Giardinaggio, Climatizzazione ed eventi, Illuminazione e generatori, Pulizia, Autonoleggio, Vendita & Usato), modalità prezzo noleggio (giorno, ora, chiedi_info) e contatti WhatsApp/Email.",
     profili: "Importa utenti nella tabella profili. Se manca password_hash viene generato un hash sicuro casuale.",
     statistiche_sito: "Aggiorna contatori come homepage_visits convertendo count in bigint e metadata in jsonb.",
     recensioni: "Importa recensioni collegate ad azienda_id con voto numerico (1–5).",
@@ -94,6 +94,7 @@ const JSON_SAMPLES = {
                 descrizione: "Interventi rapidi su caldaie, perdite e impianti termosanitari.",
                 telefono: "+39 02 5550192",
                 email: "info@idraulicamilano.example",
+                pec: "idraulicamilano@pec.it",
                 indirizzo: "Via Torino 45, Milano",
                 emergenze: true,
                 verificata: false,
@@ -113,17 +114,40 @@ const JSON_SAMPLES = {
                 id: "merc-demo-1",
                 tipo: "nuovo",
                 condizione: "nuovo",
-                titolo: "Porta asciugamani a parete cromato",
-                descrizione: "Accessorio bagno nuovo con fissaggio a tasselli incluso.",
-                categoria: "Bagno",
-                sottocategoria: "Accessori per bagno > Porta asciugamani",
-                categoria_slug: "bagno/accessori-per-bagno/porta-asciugamani",
+                titolo: "Betoniera silenziata 140L monofase",
+                descrizione: "Betoniera professionale da cantiere nuova con motore protetto.",
+                categoria: "Edilizia",
+                sottocategoria: "Betoniere e impastatrici",
+                categoria_slug: "edilizia/betoniere-e-impastatrici",
                 comune: "Rossano Veneto",
-                prezzo: 49.9,
+                prezzo: 389,
                 unita_misura: "fisso",
+                modalita_prezzo: "fisso",
+                chiedi_info: false,
                 disponibile: true,
-                azienda_nome: "Rebellato Vasco S.r.l.",
-                foto: [{ id: "m1", path: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=800", filename: "accessorio.jpg" }],
+                azienda_nome: "Edilizia Nord S.r.l.",
+                telefono_whatsapp: "+39 333 1234567",
+                email_contatto: "info@edilizianord.example",
+                foto: [{ id: "m1", path: "https://images.unsplash.com/photo-1581578731548-c64645cc6952?w=800", filename: "betoniera.jpg" }],
+            },
+            {
+                id: "merc-demo-2",
+                tipo: "noleggio",
+                titolo: "Piattaforma aerea articolata 14m",
+                descrizione: "Noleggio piattaforma con operatore su richiesta, pronta in cantiere.",
+                categoria: "Movimentazione",
+                sottocategoria: "Piattaforme aeree",
+                categoria_slug: "movimentazione/piattaforme-aeree",
+                comune: "Vicenza",
+                prezzo: null,
+                unita_misura: "giorno",
+                modalita_prezzo: "chiedi_info",
+                chiedi_info: true,
+                disponibile: true,
+                azienda_nome: "Noleggi Veneto S.r.l.",
+                telefono_whatsapp: "+39 333 7654321",
+                email_contatto: "noleggio@veneto.example",
+                foto: [],
             },
         ],
         null,
@@ -200,10 +224,10 @@ const JSON_SAMPLES = {
 };
 
 const CSV_SAMPLES = {
-    aziende: `id,nome,categorie,zone,telefono,indirizzo,emergenze,verificata,foto
-az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","Corso Francia 120, Torino",true,false,"[]"`,
-    mercatino: `id,tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,comune,prezzo,unita_misura,disponibile,foto
-merc-csv-1,nuovo,nuovo,"Sedile doccia ribaltabile acciaio inox",Bagno,"Bagni per disabili > Sedili doccia",bagno/bagni-per-disabili/sedili-doccia,Vicenza,185,fisso,true,"[]"`,
+    aziende: `id,nome,categorie,zone,telefono,email,pec,indirizzo,emergenze,verificata,foto
+az-csv-1,"Termoidraulica Rossi Srl","Idraulica|Termoidraulica","Torino, Collegno","+39 011 987654","info@termorossi.it","termorossi@pec.it","Corso Francia 120, Torino",true,false,"[]"`,
+    mercatino: `id,tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,comune,prezzo,unita_misura,modalita_prezzo,chiedi_info,telefono_whatsapp,email_contatto,disponibile,foto
+merc-csv-1,noleggio,,"Piattaforma aerea pantografo 10m",Movimentazione,"Piattaforme aeree",movimentazione/piattaforme-aeree,Vicenza,35,ora,ora,false,+39 333 1234567,noleggi@example.it,true,"[]"`,
     profili: `id,email,nome,cognome,role,telefono,citta,provincia,cap,indirizzo,verificato,attivo
 prof-csv-1,mario.verdi@example.it,Mario,Verdi,privato,+39 340 0001112,Torino,TO,10121,"Via Roma 22",false,true`,
     statistiche_sito: `id,count,metadata
@@ -237,14 +261,14 @@ function renderPreviewValue(val) {
             );
         }
         return (
-            <code className="block max-w-xs truncate text-[11px] text-emerald-300 font-mono">
+            <code className="block max-w-xs truncate text-[11px] text-slate-300 font-mono">
                 {JSON.stringify(val)}
             </code>
         );
     }
     if (typeof val === "object") {
         return (
-            <code className="block max-w-xs truncate text-[11px] text-cyan-300 font-mono">
+            <code className="block max-w-xs truncate text-[11px] text-slate-300 font-mono">
                 {JSON.stringify(val)}
             </code>
         );
@@ -253,7 +277,7 @@ function renderPreviewValue(val) {
         return (
             <span
                 className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                    val ? "bg-emerald-500/15 text-emerald-400" : "bg-white/5 text-slate-400"
+                    val ? "bg-brand/15 text-brand" : "bg-white/5 text-slate-400"
                 }`}
             >
                 {val ? "true" : "false"}
@@ -402,7 +426,7 @@ function parseProductsCatalogFile(text, fileName = "") {
             continue;
         }
         const sku = String(entries.sku ?? entries.codice ?? entries.code ?? entries.id ?? "").trim();
-        const rawCategoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Bagno";
+        const rawCategoria = String(entries.categoria ?? entries.category ?? entries.reparto ?? "").trim() || "Vendita & Usato";
         const rawSottocategoria = String(
             entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? ""
         ).trim() || null;
@@ -466,6 +490,7 @@ export default function AdminImport() {
     const [rawData, setRawData] = useState("");
 
     const [preview, setPreview] = useState(null);
+    const [bulkRowOverrides, setBulkRowOverrides] = useState({});
     const [previewBusy, setPreviewBusy] = useState(false);
     const [importBusy, setImportBusy] = useState(false);
     const [initBusy, setInitBusy] = useState(false);
@@ -477,6 +502,7 @@ export default function AdminImport() {
     const [artisanForm, setArtisanForm] = useState({
         nome_ditta: "",
         email: "",
+        pec: "",
         categoria: "",
         citta: "",
         recensioniText: "",
@@ -632,6 +658,7 @@ export default function AdminImport() {
             await api.post("/admin/logout", {}, { headers: adminHeaders() });
             setStoredAdminToken("");
             setPreview(null);
+            setBulkRowOverrides({});
             setLastResult(null);
             setUploadedFileName("");
             await loadStatus();
@@ -665,6 +692,27 @@ export default function AdminImport() {
         }
     };
 
+    const handleBulkPreviewContactChange = (rowIdx, field, nextVal) => {
+        setPreview((prev) => {
+            if (!prev || !Array.isArray(prev.preview)) return prev;
+            return {
+                ...prev,
+                preview: prev.preview.map((row, idx) => (idx === rowIdx ? { ...row, [field]: nextVal } : row)),
+            };
+        });
+        setBulkRowOverrides((prev) => {
+            const currentRow = preview?.preview?.[rowIdx] || {};
+            const existingOverride = prev[rowIdx] || {};
+            return {
+                ...prev,
+                [rowIdx]: {
+                    email: field === "email" ? nextVal : (existingOverride.email ?? currentRow.email ?? ""),
+                    pec: field === "pec" ? nextVal : (existingOverride.pec ?? currentRow.pec ?? ""),
+                },
+            };
+        });
+    };
+
     const handlePreview = async () => {
         if (!rawData.trim()) {
             toast.error("Incolla prima i dati JSON o CSV nell'area di testo.");
@@ -672,6 +720,7 @@ export default function AdminImport() {
         }
         setPreviewBusy(true);
         setLastResult(null);
+        setBulkRowOverrides({});
         try {
             const { data } = await api.post(
                 "/admin/preview",
@@ -708,14 +757,18 @@ export default function AdminImport() {
         setImportBusy(true);
         setLastResult(null);
         try {
+            const importPayload = {
+                table,
+                format,
+                mode,
+                data: rawData,
+            };
+            if (table === "aziende" && Object.keys(bulkRowOverrides).length > 0) {
+                importPayload.row_overrides = bulkRowOverrides;
+            }
             const { data } = await api.post(
                 "/admin/import",
-                {
-                    table,
-                    format,
-                    mode,
-                    data: rawData,
-                },
+                importPayload,
                 { headers: adminHeaders() }
             );
             setLastResult(data);
@@ -747,6 +800,7 @@ export default function AdminImport() {
             setRawData(text);
             setUploadedFileName(file.name);
             setPreview(null);
+            setBulkRowOverrides({});
             setLastResult(null);
             toast.success(`File "${file.name}" caricato. Esegui l'anteprima prima di importare (max 500 righe per invio).`);
         } catch {
@@ -758,6 +812,7 @@ export default function AdminImport() {
 
     const loadSample = (kind) => {
         setPreview(null);
+        setBulkRowOverrides({});
         setLastResult(null);
         setUploadedFileName("");
         if (kind === "json") {
@@ -770,7 +825,7 @@ export default function AdminImport() {
     };
 
     const handleArtisanTestEmail = async () => {
-        const target = (artisanTestEmail || artisanForm.email || "").trim().toLowerCase();
+        const target = (artisanTestEmail || artisanForm.email || artisanForm.pec || "").trim().toLowerCase();
         if (!target || !target.includes("@")) {
             const msg = "Inserisci un indirizzo email valido per l'email di prova.";
             setArtisanTestResult({ ok: false, message: msg });
@@ -805,8 +860,19 @@ export default function AdminImport() {
             return;
         }
         const cleanEmail = artisanForm.email.trim().toLowerCase();
-        if (!cleanEmail || !cleanEmail.includes("@")) {
-            toast.error("Inserisci un indirizzo email valido per l'artigiano.");
+        const cleanPec = (artisanForm.pec || "").trim().toLowerCase();
+        const basicEmailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (cleanEmail && !basicEmailRe.test(cleanEmail)) {
+            toast.error("Formato Email ordinaria non valido.");
+            return;
+        }
+        if (cleanPec && !basicEmailRe.test(cleanPec)) {
+            toast.error("Formato Email PEC non valido.");
+            return;
+        }
+        const activationTarget = cleanEmail || cleanPec;
+        if (!activationTarget || !basicEmailRe.test(activationTarget)) {
+            toast.error("Inserisci almeno un'Email ordinaria o Email PEC valida per l'artigiano.");
             return;
         }
 
@@ -841,6 +907,7 @@ export default function AdminImport() {
             const payload = {
                 nome_ditta: artisanForm.nome_ditta.trim(),
                 email: cleanEmail,
+                pec: cleanPec,
                 categoria: artisanForm.categoria.trim(),
                 citta: artisanForm.citta.trim(),
                 recensioni: parsedRecensioni,
@@ -858,8 +925,8 @@ export default function AdminImport() {
             if (data?.email_sent) {
                 toast.success(
                     importedProductsCount > 0
-                        ? `Artigiano e ${importedProductsCount} prodotti salvati su Neon; link inviato a ${cleanEmail}.`
-                        : `Artigiano salvato su Neon e link attivazione inviato a ${cleanEmail}.`
+                        ? `Artigiano e ${importedProductsCount} prodotti salvati su Neon; link inviato a ${activationTarget}.`
+                        : `Artigiano salvato su Neon e link attivazione inviato a ${activationTarget}.`
                 );
             } else {
                 toast.warning(data?.email_error || "Artigiano salvato su Neon, ma invio email Resend non riuscito.");
@@ -1135,15 +1202,31 @@ export default function AdminImport() {
                                             />
                                         </div>
                                         <div className="space-y-1.5">
-                                            <Label htmlFor="art-email" className="text-slate-300">Email Artigiano *</Label>
+                                            <Label htmlFor="art-email" className="text-slate-300">Email (ordinaria)</Label>
                                             <Input
                                                 id="art-email"
                                                 type="email"
-                                                required
                                                 value={artisanForm.email}
                                                 onChange={(e) => setArtisanForm((p) => ({ ...p, email: e.target.value }))}
-                                                placeholder="artigiano@ditta.it"
+                                                placeholder="info@ditta.it"
                                                 data-testid="artisan-email-input"
+                                                className="bg-navy/80 border-white/10 text-white"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="art-pec" className="text-slate-300 flex items-center gap-1.5">
+                                                <span>Email PEC</span>
+                                                <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand">
+                                                    PEC
+                                                </span>
+                                            </Label>
+                                            <Input
+                                                id="art-pec"
+                                                type="email"
+                                                value={artisanForm.pec || ""}
+                                                onChange={(e) => setArtisanForm((p) => ({ ...p, pec: e.target.value }))}
+                                                placeholder="ditta@pec.it"
+                                                data-testid="artisan-pec-input"
                                                 className="bg-navy/80 border-white/10 text-white"
                                             />
                                         </div>
@@ -1158,7 +1241,7 @@ export default function AdminImport() {
                                                 className="bg-navy/80 border-white/10 text-white"
                                             />
                                         </div>
-                                        <div className="space-y-1.5">
+                                        <div className="space-y-1.5 sm:col-span-2">
                                             <Label htmlFor="art-citta" className="text-slate-300">Città</Label>
                                             <Input
                                                 id="art-citta"
@@ -1170,6 +1253,9 @@ export default function AdminImport() {
                                             />
                                         </div>
                                     </div>
+                                    <p className="text-[11px] text-slate-400">
+                                        Indica almeno uno tra Email (ordinaria) ed Email PEC per inviare il link di attivazione.
+                                    </p>
 
                                     <div className="space-y-2">
                                         <Label htmlFor="art-recensioni" className="text-slate-300">
@@ -1437,7 +1523,7 @@ export default function AdminImport() {
                                         <div className="flex flex-wrap items-center gap-2">
                                             <Input
                                                 type="email"
-                                                value={artisanTestEmail || artisanForm.email}
+                                                value={artisanTestEmail || artisanForm.email || artisanForm.pec || ""}
                                                 onChange={(e) => setArtisanTestEmail(e.target.value)}
                                                 placeholder="Email destinatario per test (es. tua@email.it)"
                                                 data-testid="artisan-test-email-input"
@@ -1582,6 +1668,7 @@ export default function AdminImport() {
                                                     onClick={() => {
                                                         setTable(tbl);
                                                         setPreview(null);
+                                                        setBulkRowOverrides({});
                                                         setLastResult(null);
                                                     }}
                                                     className={`text-left rounded-2xl border p-3.5 transition-all ${
@@ -1615,6 +1702,7 @@ export default function AdminImport() {
                                                 onValueChange={(v) => {
                                                     setTable(v);
                                                     setPreview(null);
+                                                    setBulkRowOverrides({});
                                                     setLastResult(null);
                                                 }}
                                             >
@@ -1699,7 +1787,7 @@ export default function AdminImport() {
                                                 onClick={() => loadSample("csv")}
                                                 className="rounded-lg border-white/15 text-slate-200 hover:bg-white/5 h-8 text-xs gap-1.5"
                                             >
-                                                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> Esempio CSV
+                                                <FileSpreadsheet className="h-3.5 w-3.5 text-brand" /> Esempio CSV
                                             </Button>
                                         </div>
                                     </div>
@@ -1719,7 +1807,11 @@ export default function AdminImport() {
                                             id="import-payload"
                                             rows={12}
                                             value={rawData}
-                                            onChange={(e) => setRawData(e.target.value)}
+                                            onChange={(e) => {
+                                                setRawData(e.target.value);
+                                                if (preview) setPreview(null);
+                                                if (Object.keys(bulkRowOverrides).length > 0) setBulkRowOverrides({});
+                                            }}
                                             data-testid="admin-payload-textarea"
                                             placeholder="Incolla qui un array JSON [...], righe NDJSON oppure un CSV con intestazione, oppure carica un file…"
                                             className="bg-navy/80 border-white/10 text-slate-100 placeholder:text-slate-500 font-mono text-xs leading-relaxed"
@@ -1754,16 +1846,16 @@ export default function AdminImport() {
                                 {/* Risultato ultima importazione */}
                                 {lastResult && (
                                     <div
-                                        className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-sm text-emerald-200 flex items-center justify-between gap-4"
+                                        className="rounded-2xl border border-brand/30 bg-brand/10 p-5 text-sm text-slate-200 flex items-center justify-between gap-4"
                                         data-testid="admin-import-result"
                                     >
                                         <div className="flex items-center gap-3">
-                                            <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+                                            <CheckCircle2 className="h-5 w-5 text-brand shrink-0" />
                                             <div>
                                                 <p className="font-semibold text-white">
-                                                    Importazione completata su <code className="text-emerald-300">{lastResult.table}</code>
+                                                    Importazione completata su <code className="text-brand">{lastResult.table}</code>
                                                 </p>
-                                                <p className="text-xs text-emerald-200/80 mt-0.5">
+                                                <p className="text-xs text-slate-300 mt-0.5">
                                                     Righe ricevute: {lastResult.total} · Salvate/Aggiornate: {lastResult.imported} · Saltate:{" "}
                                                     {lastResult.skipped}
                                                 </p>
@@ -1775,7 +1867,7 @@ export default function AdminImport() {
                                                 size="sm"
                                                 variant="outline"
                                                 onClick={() => setActiveTab("aziende")}
-                                                className="rounded-xl border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20"
+                                                className="rounded-xl border-brand/40 text-brand hover:bg-brand/20"
                                             >
                                                 Gestisci aziende →
                                             </Button>
@@ -1786,7 +1878,7 @@ export default function AdminImport() {
                                                 size="sm"
                                                 variant="outline"
                                                 onClick={() => setActiveTab("mercatino")}
-                                                className="rounded-xl border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20"
+                                                className="rounded-xl border-brand/40 text-brand hover:bg-brand/20"
                                             >
                                                 Gestisci prodotti →
                                             </Button>
@@ -1805,7 +1897,7 @@ export default function AdminImport() {
                                                 Anteprima conversione ({preview.preview.length} su {preview.total_detected} righe rilevate)
                                             </h2>
                                             <span className="text-xs text-slate-400">
-                                                I badge arancioni indicano array <code className="text-slate-200">text[]</code>; il codice ciano/verde indica campi{" "}
+                                                I badge arancioni indicano array <code className="text-slate-200">text[]</code>; i blocchi monospazio indicano campi{" "}
                                                 <code className="text-slate-200">jsonb</code>.
                                             </span>
                                         </div>
@@ -1815,7 +1907,11 @@ export default function AdminImport() {
                                                     <tr className="border-b border-white/10 text-slate-400">
                                                         {previewKeys.map((k) => (
                                                             <th key={k} className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                                                                {k}
+                                                                {table === "aziende" && k === "email"
+                                                                    ? "Email (ordinaria)"
+                                                                    : table === "aziende" && k === "pec"
+                                                                    ? "Email PEC"
+                                                                    : k}
                                                             </th>
                                                         ))}
                                                     </tr>
@@ -1825,7 +1921,20 @@ export default function AdminImport() {
                                                         <tr key={rIdx} className="hover:bg-white/[0.02]">
                                                             {previewKeys.map((k) => (
                                                                 <td key={k} className="py-2.5 px-3 align-top">
-                                                                    {renderPreviewValue(row[k])}
+                                                                    {table === "aziende" && (k === "email" || k === "pec") ? (
+                                                                        <Input
+                                                                            type="email"
+                                                                            value={row[k] || ""}
+                                                                            onChange={(e) =>
+                                                                                handleBulkPreviewContactChange(rIdx, k, e.target.value)
+                                                                            }
+                                                                            placeholder={k === "pec" ? "azienda@pec.it" : "info@azienda.it"}
+                                                                            data-testid={`preview-${k}-${rIdx}`}
+                                                                            className="min-w-[190px] h-8 bg-navy/80 border-white/15 text-slate-100 text-xs"
+                                                                        />
+                                                                    ) : (
+                                                                        renderPreviewValue(row[k])
+                                                                    )}
                                                                 </td>
                                                             ))}
                                                         </tr>

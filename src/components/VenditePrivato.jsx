@@ -398,7 +398,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                                 <div key={p.id} className="relative">
                                     <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-cover border border-white/10" />
                                     <button type="button" onClick={() => delFoto(p.id)} data-testid={`vendi-foto-del-${p.id}`}
-                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-red-500 text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
+                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
                                 </div>
                             ))}
                             {safeStaged.map((s) => (
@@ -406,7 +406,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                                     <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-cover border border-brand/40" />
                                     <span className="absolute bottom-0 inset-x-0 bg-brand/80 text-white text-[8px] text-center font-semibold rounded-b-lg">IN CODA</span>
                                     <button type="button" onClick={() => removeStaged(s.id)} data-testid={`vendi-staged-del-${s.id}`}
-                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-red-500 text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
+                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
                                 </div>
                             ))}
                             {total < MAX && (
@@ -524,15 +524,15 @@ export function VenditePrivato() {
             </div>
 
             {loadError && (
-                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="dashboard-vendite-error">
-                    <div className="flex items-start gap-2.5 text-sm text-red-200">
-                        <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                <div className="rounded-2xl border border-brand/40 bg-brand/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="dashboard-vendite-error">
+                    <div className="flex items-start gap-2.5 text-sm text-slate-200">
+                        <AlertCircle className="h-5 w-5 text-brand shrink-0 mt-0.5" />
                         <div>
                             <p className="font-semibold text-white">Impossibile caricare i tuoi annunci</p>
-                            <p className="text-xs text-red-200/80 mt-0.5">{loadError}</p>
+                            <p className="text-xs text-slate-300 mt-0.5">{loadError}</p>
                         </div>
                     </div>
-                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-red-400/40 text-white hover:bg-red-500/20">
+                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-brand/40 text-white hover:bg-brand/20">
                         Riprova
                     </Button>
                 </div>
@@ -560,13 +560,13 @@ export function VenditePrivato() {
                             <div className="relative">
                                 <img src={annuncioImg(a)} alt={a.titolo} className={`h-36 w-full object-cover ${a.venduto || isHidden ? "opacity-50" : ""}`} />
                                 {a.venduto ? (
-                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-red-500 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
+                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-navy-900/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
                                 ) : isHidden ? (
-                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-amber-500 text-navy font-bold px-2.5 py-1 text-[11px] uppercase tracking-wide shadow-lg">
+                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-navy-900/90 border border-white/15 text-slate-300 font-bold px-2.5 py-1 text-[11px] uppercase tracking-wide shadow-lg">
                                         <EyeOff className="h-3 w-3" /> Nascosto
                                     </span>
                                 ) : (
-                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-emerald-600/90 text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">
+                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-brand text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">
                                         <Eye className="h-3 w-3" /> Pubblicato
                                     </span>
                                 )}
@@ -580,7 +580,7 @@ export function VenditePrivato() {
                                 <p className="mt-2 font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
                                 <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
                                     <Button size="sm" variant="outline" onClick={() => toggleVenduto(a)} data-testid={`vendita-venduto-${a.id}`}
-                                        className={`rounded-full ${a.venduto ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10" : "border-white/20 text-white hover:bg-white/10"}`}>
+                                        className={`rounded-full ${a.venduto ? "border-brand/40 text-brand hover:bg-brand/10" : "border-white/20 text-white hover:bg-white/10"}`}>
                                         {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> Rimetti in vendita</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Venduto</>}
                                     </Button>
                                     <VendiDialog meta={meta} record={a} onSaved={load} trigger={
@@ -589,7 +589,7 @@ export function VenditePrivato() {
                                         </Button>
                                     } />
                                     <Button size="sm" variant="outline" onClick={() => elimina(a.id, a.titolo)} data-testid={`vendita-delete-${a.id}`}
-                                        className="rounded-full border-red-500/30 text-red-400 hover:bg-red-500/10">
+                                        className="rounded-full border-white/20 text-slate-300 hover:text-white hover:bg-white/10">
                                         <Trash2 className="h-3.5 w-3.5 mr-1" /> Elimina
                                     </Button>
                                 </div>

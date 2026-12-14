@@ -36,7 +36,7 @@ const COPY = {
         eyebrow: "Noleggio Attrezzi",
         icon: Truck,
         title: "Macchinari e attrezzature a noleggio",
-        text: "Catalogo aggiornato su PostgreSQL: attrezzature professionali verificate, noleggio a giornata e tariffe trasparenti.",
+        text: "Catalogo aggiornato su PostgreSQL: attrezzature professionali verificate, noleggio a giornata o a ore e tariffe trasparenti.",
         empty: "Nessun attrezzo disponibile con i filtri selezionati.",
     },
     usato: {
@@ -237,29 +237,14 @@ export default function Annunci({ tipo = "noleggio" }) {
         setPage(0);
     }, [params]);
 
-    // Categorie dinamiche in ordine esatto dal backend / albero prodotti
+    // Categorie dinamiche in ordine esatto dalle 8 macro-categorie ufficiali
     const availableCategories = useMemo(() => {
-        const set = new Set();
-        const listaSicura = Array.isArray(items) ? items : [];
-        listaSicura.forEach((item) => {
-            if (item?.categoria && typeof item.categoria === "string") {
-                const cTrim = item.categoria.trim();
-                if (cTrim) set.add(cTrim);
-            }
-        });
-
         const baseOrdered =
             Array.isArray(metaInfo?.categorie) && metaInfo.categorie.length > 0
                 ? metaInfo.categorie
                 : ANNUNCI_CATEGORIES;
-        const list = ["Tutti", ...baseOrdered];
-        set.forEach((cat) => {
-            if (!list.some((p) => p.toLowerCase() === cat.toLowerCase())) {
-                list.push(cat);
-            }
-        });
-        return list;
-    }, [metaInfo, items]);
+        return ["Tutti", ...baseOrdered];
+    }, [metaInfo]);
 
     const cascadeState = useMemo(
         () =>
@@ -284,17 +269,8 @@ export default function Annunci({ tipo = "noleggio" }) {
                 if (s) set.add(s);
             });
         }
-        const listaSicura = Array.isArray(items) ? items : [];
-        listaSicura.forEach((item) => {
-            if (item?.sottocategoria && typeof item.sottocategoria === "string") {
-                const sTrim = item.sottocategoria.trim();
-                if (sTrim && (categoria === "Tutti" || String(item.categoria || "").toLowerCase().includes(categoria.toLowerCase()))) {
-                    set.add(sTrim);
-                }
-            }
-        });
         return ["Tutti", ...Array.from(set)];
-    }, [cascadeState.isTreeRoot, metaInfo, items, categoria]);
+    }, [cascadeState.isTreeRoot, metaInfo, categoria]);
 
     // Filtraggio dinamico degli elementi
     const filteredItems = useMemo(() => {
@@ -355,7 +331,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             // Filtro prezzo min
             if (min) {
                 const minVal = parseFloat(min);
-                if (!isNaN(minVal) && Number(item.prezzo || 0) < minVal) {
+                if (!isNaN(minVal) && (item.chiedi_info || item.prezzo === null || item.prezzo === undefined || Number(item.prezzo) < minVal)) {
                     return false;
                 }
             }
@@ -363,7 +339,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             // Filtro prezzo max
             if (max) {
                 const maxVal = parseFloat(max);
-                if (!isNaN(maxVal) && Number(item.prezzo || 0) > maxVal) {
+                if (!isNaN(maxVal) && (item.chiedi_info || item.prezzo === null || item.prezzo === undefined || Number(item.prezzo) > maxVal)) {
                     return false;
                 }
             }
@@ -536,7 +512,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     data-testid={`condizione-filter-${opt.v}`}
                                     className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation ${
                                         condizione === opt.v
-                                            ? "bg-sky-400 text-navy border-sky-400 shadow-md shadow-sky-400/20"
+                                            ? "bg-brand text-white border-brand shadow-md shadow-brand/20"
                                             : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
                                     }`}
                                 >

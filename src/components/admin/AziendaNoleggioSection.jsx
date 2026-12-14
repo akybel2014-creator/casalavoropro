@@ -29,17 +29,16 @@ import {
 } from "@/lib/serviceCategories";
 
 const LEVEL_NONE_VALUE = "__none__";
-const DEFAULT_NOLEGGIO_CATEGORY = "Macchine, Utensili e Giardinaggio";
-const DEFAULT_NOLEGGIO_SUBCATEGORY = "Mezzi e Attrezzature";
+const DEFAULT_NOLEGGIO_CATEGORY = "Movimentazione";
+const DEFAULT_NOLEGGIO_SUBCATEGORY = "Movimento terra (miniescavatori, minipale, dumper)";
 
 export const NOLEGGIO_UNITA_OPTIONS = [
-    { value: "giorno", label: "al giorno" },
-    { value: "ora", label: "all'ora" },
-    { value: "settimana", label: "a settimana" },
-    { value: "mese", label: "al mese" },
+    { value: "giorno", label: "Prezzo al giorno" },
+    { value: "ora", label: "Prezzo all'ora" },
+    { value: "chiedi_info", label: "Chiedi info (prezzo su richiesta)" },
 ];
 
-export function createEmptyNoleggioDraft(defaultZone = "") {
+export function createEmptyNoleggioDraft(defaultZone = "", defaultWhatsapp = "", defaultEmail = "") {
     const defaultNode = resolveProductCategoryNode(
         DEFAULT_ANNUNCI_META,
         DEFAULT_NOLEGGIO_CATEGORY,
@@ -55,10 +54,14 @@ export function createEmptyNoleggioDraft(defaultZone = "") {
         categoria: rootCat,
         sottocategoria: subPath,
         categoria_slug: slug,
+        modalita_prezzo: "giorno",
+        chiedi_info: false,
         prezzo: "",
         unita_misura: "giorno",
         cauzione: "",
         comune: String(defaultZone || "").trim(),
+        telefono_whatsapp: String(defaultWhatsapp || "").trim(),
+        email_contatto: String(defaultEmail || "").trim(),
         descrizione: "",
         pendingFiles: [],
         urlPhotos: [],
@@ -260,11 +263,16 @@ function NoleggioDraftCard({
         })),
     ];
 
+    const modalitaPrezzo =
+        draft.modalita_prezzo ||
+        (draft.chiedi_info ? "chiedi_info" : draft.unita_misura === "ora" ? "ora" : "giorno");
+    const isChiediInfo = modalitaPrezzo === "chiedi_info";
+
     return (
         <div
             data-testid={`admin-azienda-noleggio-draft-${index}`}
             className={`rounded-2xl border p-4 space-y-3 bg-navy-800/75 ${
-                draft.error ? "border-red-500/45" : "border-white/10"
+                draft.error ? "border-brand" : "border-white/10"
             }`}
         >
             <div className="flex items-center justify-between gap-2">
@@ -282,15 +290,15 @@ function NoleggioDraftCard({
                     variant="ghost"
                     onClick={() => onRemove(draft.draftId)}
                     data-testid={`admin-azienda-noleggio-remove-${index}`}
-                    className="h-7 px-2 rounded-lg text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 gap-1"
+                    className="h-7 px-2 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-white/10 gap-1"
                 >
                     <Trash2 className="h-3.5 w-3.5" /> Rimuovi
                 </Button>
             </div>
 
             {draft.error && (
-                <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200 flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
+                <div className="rounded-xl border border-brand/40 bg-brand/10 px-3 py-2 text-xs text-slate-100 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-brand shrink-0" />
                     <span>{draft.error}</span>
                 </div>
             )}
@@ -320,23 +328,17 @@ function NoleggioDraftCard({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
-                    <Label className="text-slate-300 text-xs">Prezzo noleggio (€) *</Label>
-                    <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={draft.prezzo}
-                        onChange={(e) => onChange(draft.draftId, { prezzo: e.target.value, error: "" })}
-                        placeholder="es. 120"
-                        data-testid={`admin-azienda-noleggio-prezzo-${index}`}
-                        className="bg-navy/80 border-white/10 text-white h-9 text-xs"
-                    />
-                </div>
-                <div className="space-y-1.5">
-                    <Label className="text-slate-300 text-xs">Unità *</Label>
+                    <Label className="text-slate-300 text-xs">Modalità prezzo *</Label>
                     <Select
-                        value={draft.unita_misura}
-                        onValueChange={(v) => onChange(draft.draftId, { unita_misura: v })}
+                        value={modalitaPrezzo}
+                        onValueChange={(v) =>
+                            onChange(draft.draftId, {
+                                modalita_prezzo: v,
+                                chiedi_info: v === "chiedi_info",
+                                unita_misura: v === "ora" ? "ora" : "giorno",
+                                error: "",
+                            })
+                        }
                     >
                         <SelectTrigger
                             data-testid={`admin-azienda-noleggio-unita-${index}`}
@@ -347,11 +349,27 @@ function NoleggioDraftCard({
                         <SelectContent className="bg-navy-700 border-white/10 text-white">
                             {NOLEGGIO_UNITA_OPTIONS.map((opt) => (
                                 <SelectItem key={opt.value} value={opt.value}>
-                                    {opt.label} ({opt.value})
+                                    {opt.label}
                                 </SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
+                </div>
+                <div className="space-y-1.5">
+                    <Label className="text-slate-300 text-xs">
+                        {isChiediInfo ? "Prezzo (€ opzionale)" : modalitaPrezzo === "ora" ? "Prezzo (€ / ora) *" : "Prezzo (€ / giorno) *"}
+                    </Label>
+                    <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        disabled={isChiediInfo}
+                        value={isChiediInfo ? "" : draft.prezzo}
+                        onChange={(e) => onChange(draft.draftId, { prezzo: e.target.value, error: "" })}
+                        placeholder={isChiediInfo ? "Chiedi info su WhatsApp / Email" : modalitaPrezzo === "ora" ? "es. 25" : "es. 120"}
+                        data-testid={`admin-azienda-noleggio-prezzo-${index}`}
+                        className="bg-navy/80 border-white/10 text-white h-9 text-xs disabled:opacity-60"
+                    />
                 </div>
                 <div className="space-y-1.5">
                     <Label className="text-slate-300 text-xs">Cauzione (€ opzionale)</Label>
@@ -368,6 +386,30 @@ function NoleggioDraftCard({
                 </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                    <Label className="text-slate-300 text-xs">Cellulare / WhatsApp diretto</Label>
+                    <Input
+                        value={draft.telefono_whatsapp || ""}
+                        onChange={(e) => onChange(draft.draftId, { telefono_whatsapp: e.target.value })}
+                        placeholder="es. +39 333 1234567"
+                        data-testid={`admin-azienda-noleggio-whatsapp-${index}`}
+                        className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                    />
+                </div>
+                <div className="space-y-1.5">
+                    <Label className="text-slate-300 text-xs">Email contatti</Label>
+                    <Input
+                        type="email"
+                        value={draft.email_contatto || ""}
+                        onChange={(e) => onChange(draft.draftId, { email_contatto: e.target.value })}
+                        placeholder="es. info@azienda.it"
+                        data-testid={`admin-azienda-noleggio-email-${index}`}
+                        className="bg-navy/80 border-white/10 text-white h-9 text-xs"
+                    />
+                </div>
+            </div>
+
             <div className="rounded-xl border border-white/10 bg-navy/60 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-slate-200 text-xs font-semibold flex items-center gap-1.5">
@@ -375,7 +417,7 @@ function NoleggioDraftCard({
                         Categoria &amp; Sottocategoria Noleggio
                     </Label>
                     {resolvedNode && (
-                        <span className="text-[11px] text-emerald-300 font-mono truncate max-w-full">
+                        <span className="text-[11px] text-brand font-mono truncate max-w-full">
                             {resolvedNode.path}
                         </span>
                     )}
@@ -537,7 +579,7 @@ function NoleggioDraftCard({
                                             : handleRemoveUrlPhoto(pic.id)
                                     }
                                     aria-label="Rimuovi foto mezzo"
-                                    className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-black/75 hover:bg-red-600 text-white flex items-center justify-center transition-colors"
+                                    className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-black/75 hover:bg-brand text-white flex items-center justify-center transition-colors"
                                 >
                                     <X className="h-3.5 w-3.5" />
                                 </button>
@@ -563,6 +605,8 @@ export default function AziendaNoleggioSection({
     existingBusyId = null,
     meta = DEFAULT_ANNUNCI_META,
     defaultZone = "",
+    defaultWhatsapp = "",
+    defaultEmail = "",
 }) {
     const firstZone = String(defaultZone || "")
         .split(",")
@@ -574,7 +618,7 @@ export default function AziendaNoleggioSection({
     }, [meta]);
 
     const handleAddDraft = () => {
-        const next = [...drafts, createEmptyNoleggioDraft(firstZone)];
+        const next = [...drafts, createEmptyNoleggioDraft(firstZone, defaultWhatsapp, defaultEmail)];
         onDraftsChange(next);
         if (!expanded) onToggleExpanded(true);
     };
@@ -613,7 +657,7 @@ export default function AziendaNoleggioSection({
                                 </span>
                             )}
                             {mode === "edit" && existingItems.length > 0 && (
-                                <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                <span className="rounded-full bg-white/10 border border-white/15 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
                                     {existingItems.length} pubblicati
                                 </span>
                             )}
@@ -678,8 +722,8 @@ export default function AziendaNoleggioSection({
                                                             <span
                                                                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                                                                     isActive
-                                                                        ? "bg-emerald-500/15 text-emerald-400"
-                                                                        : "bg-amber-500/15 text-amber-300"
+                                                                        ? "bg-brand/15 text-brand"
+                                                                        : "bg-white/10 text-slate-300"
                                                                 }`}
                                                             >
                                                                 {isActive ? "Attivo" : "Sospeso"}
@@ -720,11 +764,11 @@ export default function AziendaNoleggioSection({
                                                         >
                                                             {isActive ? (
                                                                 <>
-                                                                    <PauseCircle className="h-3 w-3 text-amber-300" /> Sospendi
+                                                                    <PauseCircle className="h-3 w-3 text-slate-300" /> Sospendi
                                                                 </>
                                                             ) : (
                                                                 <>
-                                                                    <PlayCircle className="h-3 w-3 text-emerald-400" /> Attiva
+                                                                    <PlayCircle className="h-3 w-3 text-brand" /> Attiva
                                                                 </>
                                                             )}
                                                         </Button>
@@ -736,7 +780,7 @@ export default function AziendaNoleggioSection({
                                                             variant="ghost"
                                                             disabled={busy}
                                                             onClick={() => onDeleteExistingItem(item)}
-                                                            className="h-7 px-2 rounded-lg text-[11px] text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                                            className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10"
                                                             aria-label="Elimina mezzo a noleggio"
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5" />

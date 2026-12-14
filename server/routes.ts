@@ -58,6 +58,7 @@ import {
   isJsonColumn,
   isNeonConfigured,
   isValidAnnuncioCategory,
+  isValidOptionalEmailCore,
   mapAziendaRow,
   mapCompanyReviewRow,
   mapInterventoRow,
@@ -72,10 +73,12 @@ import {
   mergeAziendeWithProfiliFallback,
   neonQuery,
   newUuidOrHex,
+  normalizeCompanyEmailAndPec,
   normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
+  normalizeNoleggioPricingCore,
   normalizeNullableId,
   normalizeProductCondizione,
   normalizeReviewCreatedAt,
@@ -794,6 +797,11 @@ apiRouter.post("/auth/register", async (req, res) => {
   const azPiva = String(azIn?.piva || req.body?.piva || "").trim();
   const azDesc = String(azIn?.descrizione || req.body?.descrizione || "").trim();
   const azIndirizzo = String(azIn?.indirizzo || req.body?.indirizzo || "").trim();
+  const azPec = String(azIn?.pec ?? req.body?.pec ?? "").trim().toLowerCase();
+  if (ruolo === "azienda" && !isValidOptionalEmailCore(azPec)) {
+    res.status(400).json({ detail: "Indirizzo Email PEC non valido" });
+    return;
+  }
   const telefono = String(azIn?.telefono || req.body?.telefono || "").trim();
   let azLocation = normalizeGeoLocationPoint(
     azIn?.location ?? req.body?.location,
@@ -866,13 +874,13 @@ apiRouter.post("/auth/register", async (req, res) => {
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", azZone);
         const insertedAz = await client.query(
           `INSERT INTO aziende (
-             id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
+             id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
              indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
              plan, piano, subscription_status, founder50, trial_used, trial_ends_at, attivo, suspended, created_at
            ) VALUES (
-             $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-             $11, $12::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
-             'free', 'free', 'none', FALSE, FALSE, NULL, TRUE, FALSE, $13::timestamptz
+             $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+             $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+             'free', 'free', 'none', FALSE, FALSE, NULL, TRUE, FALSE, $14::timestamptz
            ) RETURNING *`,
           [
             azId,
@@ -885,6 +893,7 @@ apiRouter.post("/auth/register", async (req, res) => {
             azDesc,
             telefono,
             email,
+            azPec,
             azIndirizzo,
             azLocation ? JSON.stringify(azLocation) : null,
             createdAt,
@@ -978,6 +987,7 @@ apiRouter.post("/auth/register", async (req, res) => {
       descrizione: azDesc,
       telefono,
       email,
+      pec: azPec,
       sito: "",
       foto: [],
       docs: [],
@@ -1501,18 +1511,28 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
             zone: nextZones,
           }).catch(() => null);
         }
+        const contactEmail = b.email !== undefined && b.email !== null ? String(b.email).trim().toLowerCase() : String(req.user!.email || "").trim().toLowerCase();
+        const contactPec = b.pec !== undefined && b.pec !== null ? String(b.pec).trim().toLowerCase() : "";
+        if (!isValidOptionalEmailCore(contactEmail)) {
+          res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+          return;
+        }
+        if (!isValidOptionalEmailCore(contactPec)) {
+          res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+          return;
+        }
         const createdAt = nowIso();
         const inserted = await neonQuery(
           `INSERT INTO aziende (
-             id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
+             id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
              sito, indirizzo, indirizzo_2, indirizzo_3, emergenze, emergenze_weekend, emergenze_notturno, emergenze_telefono,
              location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
              plan, piano, subscription_status, founder50, attivo, suspended, created_at
            ) VALUES (
-             $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-             $11, $12, $13, $14, $15, $16, $17, $18,
-             $19::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
-             'free', 'free', 'none', FALSE, TRUE, FALSE, $20::timestamptz
+             $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, $19,
+             $20::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+             'free', 'free', 'none', FALSE, TRUE, FALSE, $21::timestamptz
            ) RETURNING *`,
           [
             azId,
@@ -1524,7 +1544,8 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
             String(b.piva || "").trim(),
             String(b.descrizione || ""),
             String(b.telefono ?? req.user!.telefono ?? "").trim(),
-            String(req.user!.email || "").trim().toLowerCase(),
+            contactEmail,
+            contactPec,
             String(b.sito || "").trim(),
             String(b.indirizzo || "").trim(),
             String(b.indirizzo_2 || "").trim(),
@@ -1577,6 +1598,17 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
       const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
       const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
 
+      const nextEmail = b.email !== undefined && b.email !== null ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+      const nextPec = b.pec !== undefined && b.pec !== null ? String(b.pec).trim().toLowerCase() : String(cur.pec || "").trim().toLowerCase();
+      if (!isValidOptionalEmailCore(nextEmail)) {
+        res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+        return;
+      }
+      if (!isValidOptionalEmailCore(nextPec)) {
+        res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+        return;
+      }
+
       const updated = await neonQuery(
         `UPDATE aziende SET
            nome = $1,
@@ -1594,8 +1626,10 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
            location = $13::jsonb,
            indirizzo = $14,
            indirizzo_2 = $15,
-           indirizzo_3 = $16
-         WHERE id::text = $17
+           indirizzo_3 = $16,
+           email = $17,
+           pec = $18
+         WHERE id::text = $19
          RETURNING *`,
         [
           b.nome !== undefined && b.nome !== null ? String(b.nome).trim() : cur.nome,
@@ -1614,6 +1648,8 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
           b.indirizzo !== undefined && b.indirizzo !== null ? String(b.indirizzo).trim() : cur.indirizzo || "",
           b.indirizzo_2 !== undefined && b.indirizzo_2 !== null ? String(b.indirizzo_2).trim() : cur.indirizzo_2 || "",
           b.indirizzo_3 !== undefined && b.indirizzo_3 !== null ? String(b.indirizzo_3).trim() : cur.indirizzo_3 || "",
+          nextEmail,
+          nextPec,
           cur.id,
         ]
       );
@@ -1636,6 +1672,14 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
   }
   if (!az) {
     res.status(404).json({ detail: "Profilo azienda non trovato" });
+    return;
+  }
+  if (b.email !== undefined && b.email !== null && !isValidOptionalEmailCore(b.email)) {
+    res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+    return;
+  }
+  if (b.pec !== undefined && b.pec !== null && !isValidOptionalEmailCore(b.pec)) {
+    res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
     return;
   }
   const fields = [
@@ -1661,6 +1705,8 @@ apiRouter.put("/aziende/mine", requireRoles("azienda"), async (req: AuthedReques
       (az as any)[k] = b[k];
     }
   }
+  if (b.email !== undefined && b.email !== null) az.email = String(b.email).trim().toLowerCase();
+  if (b.pec !== undefined && b.pec !== null) az.pec = String(b.pec).trim().toLowerCase();
   if (typeof b.lat === "number" && typeof b.lng === "number") {
     az.location = { type: "Point", coordinates: [b.lng, b.lat] };
   }
@@ -3554,13 +3600,14 @@ apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
                  COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
                  COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
                  az.telefono AS azienda_telefono,
+                 az.whatsapp AS azienda_whatsapp,
                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                  COALESCE(az.rating, 0) AS rating,
                  COALESCE(az.recensioni_count, 0) AS recensioni
                FROM prodotti_marketplace pm
                LEFT JOIN artigiani a ON a.id = pm.artigiano_id
                LEFT JOIN LATERAL (
-                 SELECT id, nome, telefono, verified, verificata, is_verified, rating, recensioni_count
+                 SELECT id, nome, telefono, whatsapp, verified, verificata, is_verified, rating, recensioni_count
                  FROM aziende
                  WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                     OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -3793,17 +3840,27 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
       const { rows: mercRows } =
         scope.aziendaIds.length > 0
           ? await neonQuery(
-              `SELECT * FROM mercatino
-               WHERE owner_id::text = ANY($1::text[])
-                  OR azienda_id::text = ANY($2::text[])
-               ORDER BY created_at DESC
+              `SELECT m.*,
+                      COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                      COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                      COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+               FROM mercatino m
+               LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+               WHERE m.owner_id::text = ANY($1::text[])
+                  OR m.azienda_id::text = ANY($2::text[])
+               ORDER BY m.created_at DESC
                LIMIT 250`,
               [scope.ownerIds, scope.aziendaIds]
             )
           : await neonQuery(
-              `SELECT * FROM mercatino
-               WHERE owner_id::text = ANY($1::text[])
-               ORDER BY created_at DESC
+              `SELECT m.*,
+                      COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                      COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                      COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+               FROM mercatino m
+               LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+               WHERE m.owner_id::text = ANY($1::text[])
+               ORDER BY m.created_at DESC
                LIMIT 250`,
               [scope.ownerIds]
             );
@@ -3818,10 +3875,11 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
              pm.categoria_id, pm.categoria_slug, pm.categoria_path,
              pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
              pm.immagine_url, pm.creato_il,
-             a.nome_ditta, a.email AS azienda_email, a.citta,
+             a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
              COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
              COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
              az.telefono AS azienda_telefono,
+             az.whatsapp AS azienda_whatsapp,
              az.zone AS azienda_zone,
              COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
              COALESCE(az.rating, 0) AS rating,
@@ -3829,7 +3887,7 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
            FROM prodotti_marketplace pm
            LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
+             SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4004,11 +4062,11 @@ apiRouter.get("/annunci", async (req, res) => {
         pIdx++;
       }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
-        outerConditions.push(`prezzo >= $${pIdx++}`);
+        outerConditions.push(`(prezzo IS NOT NULL AND prezzo >= $${pIdx++})`);
         params.push(prezzoMin);
       }
       if (prezzoMax !== null && !Number.isNaN(prezzoMax)) {
-        outerConditions.push(`prezzo <= $${pIdx++}`);
+        outerConditions.push(`(prezzo IS NOT NULL AND prezzo <= $${pIdx++})`);
         params.push(prezzoMax);
       }
 
@@ -4018,16 +4076,26 @@ apiRouter.get("/annunci", async (req, res) => {
           m.tipo::text AS tipo,
           m.titolo::text AS titolo,
           COALESCE(m.descrizione, '')::text AS descrizione,
-          COALESCE(m.categoria, 'Altro')::text AS categoria,
+          COALESCE(m.categoria, 'Edilizia')::text AS categoria,
           m.sottocategoria::text AS sottocategoria,
           m.categoria_id::int AS categoria_id,
           m.categoria_slug::text AS categoria_slug,
           m.categoria_path::text AS categoria_path,
           COALESCE(m.comune, '')::text AS comune,
           COALESCE(m.zona, '')::text AS zona,
-          COALESCE(m.prezzo, 0)::numeric AS prezzo,
+          m.prezzo::numeric AS prezzo,
           COALESCE(m.unita, 'giorno')::text AS unita,
           COALESCE(m.unita_misura, 'giorno')::text AS unita_misura,
+          COALESCE(
+            NULLIF(BTRIM(m.modalita_prezzo), ''),
+            CASE
+              WHEN m.tipo = 'noleggio' AND COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
+              WHEN m.tipo = 'noleggio' AND LOWER(COALESCE(m.unita, m.unita_misura, '')) = 'ora' THEN 'ora'
+              WHEN m.tipo = 'noleggio' THEN 'giorno'
+              ELSE 'fisso'
+            END
+          )::text AS modalita_prezzo,
+          COALESCE(m.chiedi_info, FALSE) AS chiedi_info,
           m.stato::text AS stato,
           COALESCE(
             NULLIF(BTRIM(m.condizione), ''),
@@ -4045,15 +4113,18 @@ apiRouter.get("/annunci", async (req, res) => {
           COALESCE(m.venduto, FALSE) AS venduto,
           COALESCE(m.contatto_telefono, '')::text AS contatto_telefono,
           COALESCE(m.azienda_telefono, '')::text AS azienda_telefono,
+          COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+          COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
           m.azienda_id::text AS azienda_id,
           COALESCE(m.azienda_nome, '')::text AS azienda_nome,
           COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
           COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
-          ''::text AS azienda_email,
+          COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
           m.created_at AS created_at
         FROM mercatino m
+        LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
         WHERE ${mercConditions.join(" AND ")}
       `;
 
@@ -4068,7 +4139,7 @@ apiRouter.get("/annunci", async (req, res) => {
           END)::text AS tipo,
           pm.titolo::text AS titolo,
           COALESCE(pm.descrizione, '')::text AS descrizione,
-          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Bagno')::text AS categoria,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Vendita & Usato')::text AS categoria,
           NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
           pm.categoria_id::int AS categoria_id,
           pm.categoria_slug::text AS categoria_slug,
@@ -4078,6 +4149,8 @@ apiRouter.get("/annunci", async (req, res) => {
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
+          'fisso'::text AS modalita_prezzo,
+          FALSE AS chiedi_info,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'
@@ -4092,6 +4165,8 @@ apiRouter.get("/annunci", async (req, res) => {
           FALSE AS venduto,
           COALESCE(az.telefono, '')::text AS contatto_telefono,
           COALESCE(az.telefono, '')::text AS azienda_telefono,
+          COALESCE(NULLIF(BTRIM(az.whatsapp), ''), az.telefono, '')::text AS telefono_whatsapp,
+          COALESCE(a.email, az.email, '')::text AS email_contatto,
           COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
           COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
           COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
@@ -4103,7 +4178,7 @@ apiRouter.get("/annunci", async (req, res) => {
         FROM prodotti_marketplace pm
         LEFT JOIN artigiani a ON a.id = pm.artigiano_id
         LEFT JOIN LATERAL (
-          SELECT id, nome, email, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
+          SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
           FROM aziende
           WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
              OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4193,8 +4268,8 @@ apiRouter.get("/annunci", async (req, res) => {
       ) {
         return false;
       }
-      if (prezzoMin !== null && !Number.isNaN(prezzoMin) && a.prezzo < prezzoMin) return false;
-      if (prezzoMax !== null && !Number.isNaN(prezzoMax) && a.prezzo > prezzoMax) return false;
+      if (prezzoMin !== null && !Number.isNaN(prezzoMin) && (a.chiedi_info || a.prezzo === null || a.prezzo === undefined || a.prezzo < prezzoMin)) return false;
+      if (prezzoMax !== null && !Number.isNaN(prezzoMax) && (a.chiedi_info || a.prezzo === null || a.prezzo === undefined || a.prezzo > prezzoMax)) return false;
       return true;
     })
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -4232,34 +4307,59 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     res.status(400).json({ detail: "Inserisci un titolo valido per l'annuncio." });
     return;
   }
-  const prezzo = Number(b.prezzo);
-  if (!Number.isFinite(prezzo) || prezzo < 0) {
-    res.status(400).json({ detail: "Inserisci un prezzo valido." });
-    return;
-  }
   const rawTipo = String(b.tipo || "").trim().toLowerCase();
   if (!(TIPI_ANNUNCI as readonly string[]).includes(rawTipo)) {
     res.status(400).json({ detail: "Tipo annuncio non valido" });
     return;
   }
   const tipo = rawTipo as "noleggio" | "usato" | "nuovo" | "marketplace";
+  const isNoleggio = tipo === "noleggio";
+  if (!isNoleggio) {
+    const numPrezzo = Number(b.prezzo);
+    if (!Number.isFinite(numPrezzo) || numPrezzo < 0) {
+      res.status(400).json({ detail: "Inserisci un prezzo valido." });
+      return;
+    }
+  } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+    const rawNum = Number(b.prezzo);
+    if (Number.isFinite(rawNum) && rawNum < 0) {
+      res.status(400).json({ detail: "Inserisci un prezzo valido." });
+      return;
+    }
+  }
+  const pricing = normalizeNoleggioPricingCore({
+    tipo,
+    prezzo: b.prezzo,
+    unita: b.unita,
+    unita_misura: b.unita_misura,
+    modalita_prezzo: b.modalita_prezzo,
+    chiedi_info: b.chiedi_info,
+  });
   const resolvedCatFields = buildResolvedAnnuncioCategoryFields(b.categoria, b.sottocategoria, b.categoria_slug);
   if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
-  const isNoleggio = tipo === "noleggio";
   const condizione: "nuovo" | "usato" | null = isNoleggio
     ? null
     : tipo === "nuovo"
       ? "nuovo"
       : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-  const unita = isNoleggio ? String(b.unita || "giorno").trim() || "giorno" : "fisso";
+  const unita = pricing.unita;
   const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
   const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
   const incomingFoto = normalizeJsonb(b.foto, [], "foto") as FotoEntry[];
   const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
   const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+  const telefonoWhatsapp = String(
+    b.telefono_whatsapp ?? b.whatsapp ?? b.contatto_telefono ?? b.telefono ?? az.whatsapp ?? az.telefono ?? ""
+  ).trim();
+  const emailContatto = String(
+    b.email_contatto ?? b.azienda_email ?? b.email ?? az.email ?? req.user?.email ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const contattoTelefono = String(b.contatto_telefono ?? b.telefono ?? telefonoWhatsapp ?? az.telefono ?? "").trim();
 
   const doc = {
     id: newUuidOrHex(),
@@ -4272,15 +4372,21 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     categoria_slug: resolvedCatFields.categoria_slug,
     categoria_path: resolvedCatFields.categoria_path,
     zona: String(b.zona || "").trim(),
-    prezzo,
+    prezzo: pricing.prezzo,
     unita,
+    modalita_prezzo: pricing.modalita_prezzo,
+    chiedi_info: pricing.chiedi_info,
     stato,
     condizione,
     attivo: b.attivo !== false,
     azienda_id: az.id,
     azienda_nome: az.nome,
     azienda_verified: az.verified,
-    azienda_telefono: az.telefono || "",
+    azienda_telefono: contattoTelefono || az.telefono || "",
+    azienda_whatsapp: az.whatsapp || telefonoWhatsapp,
+    azienda_email: emailContatto || az.email || "",
+    telefono_whatsapp: telefonoWhatsapp,
+    email_contatto: emailContatto,
     owner_id: req.user!.id,
     immagine_url: immagineUrl || undefined,
     foto: incomingFoto,
@@ -4297,15 +4403,15 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, FALSE,
-           $19, $20, $21, $22, $23,
-           FALSE, $24, $25, $26::jsonb, $27::timestamptz
+           $12, $13, $14, $15, $16, $17, $18, $19, $20, FALSE,
+           $21, $22, $23, $24, $25, $26, $27,
+           FALSE, $28, $29, $30::jsonb, $31::timestamptz
          ) RETURNING *`,
         [
           dbId,
@@ -4322,6 +4428,8 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.prezzo,
           doc.unita,
           doc.unita,
+          doc.modalita_prezzo,
+          doc.chiedi_info,
           doc.stato,
           doc.condizione,
           doc.attivo,
@@ -4330,7 +4438,9 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.azienda_nome,
           doc.azienda_verified,
           doc.azienda_telefono,
-          doc.azienda_telefono,
+          contattoTelefono || az.telefono || "",
+          doc.telefono_whatsapp,
+          doc.email_contatto,
           dbOwnerId,
           immagineUrl,
           JSON.stringify(doc.foto),
@@ -4346,7 +4456,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     }
   }
 
-  db.annunci.unshift(doc);
+  db.annunci.unshift(doc as any);
   const { owner_id, ...out } = doc;
   res.status(201).json(out);
 });
@@ -4385,7 +4495,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     res.status(400).json({ detail: "Categoria predefinita non valida." });
     return;
   }
-  const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Bagno";
+  const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Vendita & Usato";
   const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
   const defaultCategoriaSlug = String(b.default_categoria_slug || "").trim() || null;
 
@@ -4578,6 +4688,9 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     zona: String(b.zona || "").trim(),
     prezzo,
     unita: "fisso",
+    unita_misura: "fisso",
+    modalita_prezzo: "fisso" as const,
+    chiedi_info: false,
     stato: condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono",
     condizione,
     attivo: true,
@@ -4585,6 +4698,10 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     azienda_nome: req.user!.name || "Venditore privato",
     azienda_verified: false,
     azienda_telefono: String(b.telefono || "").trim(),
+    contatto_telefono: String(b.telefono || "").trim(),
+    telefono_whatsapp: String(b.telefono_whatsapp || b.telefono || "").trim(),
+    email_contatto: String(b.email_contatto || req.user!.email || "").trim().toLowerCase(),
+    azienda_email: String(b.email_contatto || req.user!.email || "").trim().toLowerCase(),
     venditore_privato: true,
     owner_id: req.user!.id,
     immagine_url: immagineUrl || undefined,
@@ -4601,15 +4718,15 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, TRUE, TRUE, FALSE,
-           $17, $18, FALSE, $19, $20,
-           TRUE, $21, $22, $23::jsonb, $24::timestamptz
+           $12, $13, $14, 'fisso', FALSE, $15, $16, TRUE, TRUE, FALSE,
+           $17, $18, FALSE, $19, $20, $21, $22,
+           TRUE, $23, $24, $25::jsonb, $26::timestamptz
          ) RETURNING *`,
         [
           dbId,
@@ -4631,7 +4748,9 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
           null,
           doc.azienda_nome,
           doc.azienda_telefono,
-          doc.azienda_telefono,
+          doc.contatto_telefono,
+          doc.telefono_whatsapp,
+          doc.email_contatto,
           dbOwnerId,
           immagineUrl,
           JSON.stringify(doc.foto),
@@ -4669,10 +4788,11 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
              pm.categoria_id, pm.categoria_slug, pm.categoria_path,
              pm.condizione, pm.stato_prodotto, pm.prezzo,
              pm.disponibilita, pm.immagine_url, pm.creato_il,
-             a.nome_ditta, a.email AS azienda_email, a.citta,
+             a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
              COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
              COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
              az.telefono AS azienda_telefono,
+             az.whatsapp AS azienda_whatsapp,
              az.zone AS azienda_zone,
              COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
              COALESCE(az.rating, 0) AS rating,
@@ -4680,7 +4800,7 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
            FROM prodotti_marketplace pm
            LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
+             SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4700,7 +4820,17 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
         return;
       }
 
-      const { rows } = await neonQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [rawId]);
+      const { rows } = await neonQuery(
+        `SELECT m.*,
+                COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+         FROM mercatino m
+         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+         WHERE m.id::text = $1
+         LIMIT 1`,
+        [rawId]
+      );
       if (!rows[0]) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
@@ -4733,14 +4863,14 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           return;
         }
         const { rows: pmRows } = await neonQuery(
-          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
+          `SELECT pm.*, a.nome_ditta, COALESCE(a.email, az.email, '') AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.whatsapp AS az_whatsapp, az.owner_id AS az_owner_id,
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
            LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             SELECT id, nome, email, telefono, whatsapp, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4829,6 +4959,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             azienda_id: curPm.azienda_id || curPm.az_id,
             azienda_nome: curPm.az_nome,
             azienda_telefono: curPm.az_telefono,
+            azienda_whatsapp: curPm.az_whatsapp,
             azienda_verified: curPm.az_verified,
             rating: curPm.rating,
             recensioni: curPm.recensioni,
@@ -4852,8 +4983,37 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
       const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo);
       const nextZona = b.zona !== undefined ? String(b.zona).trim() : cur.zona;
       const nextTel = b.telefono !== undefined ? String(b.telefono).trim() : cur.contatto_telefono;
-      const nextUnita = b.unita !== undefined && cur.tipo === "noleggio" ? String(b.unita) : cur.unita;
-      const isMarketItem = cur.tipo !== "noleggio";
+      const nextWhatsapp =
+        b.telefono_whatsapp !== undefined
+          ? String(b.telefono_whatsapp || "").trim()
+          : b.whatsapp !== undefined
+            ? String(b.whatsapp || "").trim()
+            : String(cur.telefono_whatsapp || nextTel || "").trim();
+      const nextEmailContatto =
+        b.email_contatto !== undefined
+          ? String(b.email_contatto || "").trim().toLowerCase()
+          : String(cur.email_contatto || "").trim().toLowerCase();
+      const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
+      const pricing = isMarketItem
+        ? {
+            prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+            unita: String(cur.unita || "fisso"),
+            modalita_prezzo: "fisso" as const,
+            chiedi_info: false,
+          }
+        : normalizeNoleggioPricingCore({
+            tipo: "noleggio",
+            prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : cur.prezzo,
+            unita: b.unita !== undefined ? b.unita : cur.unita,
+            unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
+            modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
+            chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+          });
+      if (isMarketItem && (!Number.isFinite(pricing.prezzo) || Number(pricing.prezzo) < 0)) {
+        res.status(400).json({ detail: "Prezzo non valido." });
+        return;
+      }
+      const nextUnita = pricing.unita;
       const nextCond = isMarketItem
         ? b.condizione !== undefined || b.stato !== undefined
           ? normalizeProductCondizione(b.condizione ?? b.stato, cur.condizione === "nuovo" || cur.tipo === "nuovo" ? "nuovo" : "usato")
@@ -4894,14 +5054,18 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
            prezzo = $10,
            unita = $11,
            unita_misura = $12,
-           stato = $13,
-           condizione = $14,
-           azienda_telefono = $15,
-           contatto_telefono = $16,
-           attivo = $17,
-           disponibile = $18,
-           venduto = $19
-         WHERE id::text = $20
+           modalita_prezzo = $13,
+           chiedi_info = $14,
+           stato = $15,
+           condizione = $16,
+           azienda_telefono = $17,
+           contatto_telefono = $18,
+           telefono_whatsapp = $19,
+           email_contatto = $20,
+           attivo = $21,
+           disponibile = $22,
+           venduto = $23
+         WHERE id::text = $24
          RETURNING *`,
         [
           b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
@@ -4913,13 +5077,17 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           catFields.categoria_path,
           nextZona,
           nextZona,
-          b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+          pricing.prezzo,
           nextUnita,
           nextUnita,
+          pricing.modalita_prezzo,
+          pricing.chiedi_info,
           nextStato,
           nextCond,
           nextTel,
           nextTel,
+          nextWhatsapp,
+          nextEmailContatto,
           nextAttivo,
           nextAttivo,
           b.venduto !== undefined ? Boolean(b.venduto) : Boolean(cur.venduto),
@@ -4961,13 +5129,36 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
     a.categoria_path = catFields.categoria_path;
   }
   if (b.zona !== undefined) a.zona = String(b.zona).trim();
-  if (b.prezzo !== undefined) a.prezzo = Number(b.prezzo);
-  if (b.unita !== undefined && a.tipo === "noleggio") a.unita = String(b.unita);
-  if (a.tipo !== "noleggio") {
+  if (a.tipo === "noleggio") {
+    const pricing = normalizeNoleggioPricingCore({
+      tipo: "noleggio",
+      prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : a.prezzo,
+      unita: b.unita !== undefined ? b.unita : a.unita,
+      unita_misura: b.unita_misura !== undefined ? b.unita_misura : a.unita_misura,
+      modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : a.modalita_prezzo,
+      chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : a.chiedi_info,
+    });
+    a.prezzo = pricing.prezzo;
+    a.unita = pricing.unita;
+    a.unita_misura = pricing.unita;
+    a.modalita_prezzo = pricing.modalita_prezzo;
+    a.chiedi_info = pricing.chiedi_info;
+  } else {
+    if (b.prezzo !== undefined) a.prezzo = Number(b.prezzo);
     if (b.condizione !== undefined) a.condizione = normalizeProductCondizione(b.condizione, "usato");
     if (b.stato !== undefined) a.stato = b.stato;
   }
-  if (b.telefono !== undefined) a.azienda_telefono = String(b.telefono).trim();
+  if (b.telefono !== undefined) {
+    a.azienda_telefono = String(b.telefono).trim();
+    a.contatto_telefono = String(b.telefono).trim();
+  }
+  if (b.telefono_whatsapp !== undefined || b.whatsapp !== undefined) {
+    a.telefono_whatsapp = String(b.telefono_whatsapp ?? b.whatsapp ?? "").trim();
+  }
+  if (b.email_contatto !== undefined) {
+    a.email_contatto = String(b.email_contatto || "").trim().toLowerCase();
+    a.azienda_email = a.email_contatto;
+  }
   if (b.attivo !== undefined) a.attivo = Boolean(b.attivo);
   if (b.venduto !== undefined) a.venduto = Boolean(b.venduto);
   res.json(a);
@@ -5425,10 +5616,13 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
 
 // ---------- PRENOTAZIONI NOLEGGIO ----------
 
-function calcolaTotale(prezzo: number, unita: string, giorni: number): number {
-  if (unita === "settimana") return Math.round(prezzo * Math.ceil(giorni / 7) * 100) / 100;
-  if (unita === "mese") return Math.round(prezzo * Math.ceil(giorni / 30) * 100) / 100;
-  return Math.round(prezzo * giorni * 100) / 100;
+function calcolaTotale(prezzo: number | null | undefined, unita: string, giorni: number): number {
+  const p = Number(prezzo);
+  if (!Number.isFinite(p) || p <= 0) return 0;
+  if (unita === "ora") return Math.round(p * giorni * 8 * 100) / 100;
+  if (unita === "settimana") return Math.round(p * Math.ceil(giorni / 7) * 100) / 100;
+  if (unita === "mese") return Math.round(p * Math.ceil(giorni / 30) * 100) / 100;
+  return Math.round(p * giorni * 100) / 100;
 }
 
 function calcolaCaparra(totale: number): number {
@@ -5524,7 +5718,8 @@ apiRouter.post("/annunci/:annuncio_id/prenotazioni", requireRoles("privato"), as
         res.status(409).json({ detail: "Il mezzo non è disponibile in queste date: scegli un altro periodo" });
         return;
       }
-      const totale = calcolaTotale(ann.prezzo, ann.unita || "giorno", giorni);
+      const numericAnnPrice = Number(ann.prezzo) || 0;
+      const totale = calcolaTotale(numericAnnPrice, ann.unita || "giorno", giorni);
       const doc = {
         id: newUuidOrHex(),
         annuncio_id: ann.id,
@@ -5537,7 +5732,7 @@ apiRouter.post("/annunci/:annuncio_id/prenotazioni", requireRoles("privato"), as
         dal,
         al,
         giorni,
-        prezzo: ann.prezzo,
+        prezzo: numericAnnPrice,
         unita: ann.unita || "giorno",
         totale,
         nota: String(req.body?.nota || "").trim(),
@@ -5618,7 +5813,7 @@ apiRouter.post("/annunci/:annuncio_id/prenotazioni", requireRoles("privato"), as
     dal,
     al,
     giorni,
-    prezzo: ann.prezzo,
+    prezzo: Number(ann.prezzo) || 0,
     unita: ann.unita || "giorno",
     totale: calcolaTotale(ann.prezzo, ann.unita || "giorno", giorni),
     nota: String(req.body?.nota || "").trim(),
@@ -6742,7 +6937,7 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
       }
       if (q) {
         conditions.push(
-          `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
+          `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(pec, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
         );
         params.push(`%${q}%`);
         pIdx++;
@@ -6806,6 +7001,7 @@ apiRouter.get("/admin/aziende", requireAdminAccess, async (req, res) => {
       !a.id.toLowerCase().includes(qLow) &&
       !a.nome.toLowerCase().includes(qLow) &&
       !(a as any).email?.toLowerCase().includes(qLow) &&
+      !(a as any).pec?.toLowerCase().includes(qLow) &&
       !addrAll.includes(qLow) &&
       !a.zone.some((z) => z.toLowerCase().includes(qLow)) &&
       !a.piva.toLowerCase().includes(qLow)
@@ -7113,7 +7309,19 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const descrizione = String(b.descrizione || "").trim();
   const telefono = String(b.telefono || "").trim();
   const tipoTelefono = String(b.tipo_telefono || "").trim();
-  const email = String(b.email || "").trim().toLowerCase();
+  const { email, pec } = normalizeCompanyEmailAndPec(
+    b.email ?? b.email_ordinaria ?? "",
+    b.pec ?? b.email_pec ?? "",
+    { autoClassifyFromEmail: false }
+  );
+  if (!isValidOptionalEmailCore(email)) {
+    res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+    return;
+  }
+  if (!isValidOptionalEmailCore(pec)) {
+    res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+    return;
+  }
   const indirizzo = String(b.indirizzo || "").trim();
   if (!indirizzo) {
     res.status(400).json({ detail: "L'indirizzo principale / sede legale è obbligatorio." });
@@ -7139,8 +7347,9 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const emergenzeTelefono = String(b.emergenze_telefono || "").trim();
   const isPublic = Boolean(b.is_public);
   const createdByAdmin = !isPublic;
+  const accountEmail = email || pec;
   const shouldCreateAccount =
-    b.create_account !== undefined ? Boolean(b.create_account) : Boolean(email);
+    b.create_account !== undefined ? Boolean(b.create_account) : Boolean(accountEmail);
   const sendWelcomeEmail = Boolean(b.send_welcome_email);
   const createdAt = nowIso();
 
@@ -7148,8 +7357,8 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     res.status(400).json({ detail: "Attiva la generazione della password temporanea per inviare l'email di benvenuto." });
     return;
   }
-  if (shouldCreateAccount && !isValidEmail(email)) {
-    res.status(400).json({ detail: "Inserisci un indirizzo email valido dell'artigiano per generare l'account." });
+  if (shouldCreateAccount && !isValidEmail(accountEmail)) {
+    res.status(400).json({ detail: "Inserisci un indirizzo Email ordinaria o PEC valido per generare l'account." });
     return;
   }
 
@@ -7160,7 +7369,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       if (shouldCreateAccount) {
         const prov = await provisionArtisanProfileNeon({
           schemaMeta,
-          email,
+          email: accountEmail,
           nome,
           telefono,
         });
@@ -7185,16 +7394,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       const inserted = await neonQuery(
         `INSERT INTO aziende (
            id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
-           email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
+           email, pec, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
            verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
            plan, piano, subscription_status, founder50, emergenze, emergenze_weekend, emergenze_notturno,
            emergenze_telefono, location, attivo, suspended, created_by_admin, created_at
          ) VALUES (
            $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-           $11, $12, $13, $14, $15, $16, $17, $18::jsonb, '[]'::jsonb,
-           $19, $19, $19, $20, $19, $21, $22, $23::timestamptz,
-           $24, $24, $25, FALSE, $26, $27, $28,
-           $29, $30::jsonb, $31, $32, $33, $34::timestamptz
+           $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, '[]'::jsonb,
+           $20, $20, $20, $21, $20, $22, $23, $24::timestamptz,
+           $25, $25, $26, FALSE, $27, $28, $29,
+           $30, $31::jsonb, $32, $33, $34, $35::timestamptz
          )
          RETURNING *`,
         [
@@ -7209,6 +7418,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
           telefono,
           tipoTelefono,
           email,
+          pec,
           indirizzo,
           indirizzo2,
           indirizzo3,
@@ -7266,7 +7476,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       let welcomeEmailStatus: any = null;
       if (shouldCreateAccount && sendWelcomeEmail) {
         const emailRes = await sendWelcomeCredentialsEmail({
-          to: email,
+          to: accountEmail,
           companyName: nome,
           loginUrl,
           temporaryPassword: generatedTempPassword,
@@ -7288,7 +7498,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         credentials: shouldCreateAccount
           ? {
               profile_id: ownerId,
-              email,
+              email: accountEmail,
               temporary_password: generatedTempPassword,
               login_url: loginUrl,
               deve_cambiare_password: true,
@@ -7306,7 +7516,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   let memOwnerId = "";
   let memTempPassword = "";
   if (shouldCreateAccount) {
-    const existingMem = db.users.find((u) => u.email.toLowerCase() === email);
+    const existingMem = db.users.find((u) => u.email.toLowerCase() === accountEmail);
     if (existingMem && existingMem.role === "admin") {
       res.status(400).json({ detail: "Non è possibile associare o sovrascrivere un account amministratore." });
       return;
@@ -7323,7 +7533,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       memOwnerId = newId();
       db.users.push({
         id: memOwnerId,
-        email,
+        email: accountEmail,
         password_hash: pwHash,
         name: nome,
         role: "azienda",
@@ -7348,6 +7558,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     telefono,
     tipo_telefono: tipoTelefono,
     email,
+    pec,
     indirizzo,
     indirizzo_2: indirizzo2,
     indirizzo_3: indirizzo3,
@@ -7400,7 +7611,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   let welcomeEmailStatus: any = null;
   if (shouldCreateAccount && sendWelcomeEmail) {
     const emailRes = await sendWelcomeCredentialsEmail({
-      to: email,
+      to: accountEmail,
       companyName: nome,
       loginUrl,
       temporaryPassword: memTempPassword,
@@ -7422,7 +7633,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     credentials: shouldCreateAccount
       ? {
           profile_id: memOwnerId,
-          email,
+          email: accountEmail,
           temporary_password: memTempPassword,
           login_url: loginUrl,
           deve_cambiare_password: true,
@@ -7432,9 +7643,9 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   });
 });
 
-apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {
+const handleAdminUpdateAziendaExpress = async (req: express.Request, res: express.Response) => {
   const aziendaId = String(req.params.azienda_id || "").trim();
-  const b = req.body || {};
+  const b: any = req.body || {};
 
   const parseArrayField = (val: unknown, fallback: string[]) => {
     if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
@@ -7510,13 +7721,33 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       const nextPremium = nextPlan === "pro";
       const nextVerificationStatus = nextVerified ? "verificata" : "pending";
       const nextVerifiedAt = nextVerified ? cur.verified_at || nowIso() : null;
-      const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+      const hasEmailIn = b.email !== undefined || b.email_ordinaria !== undefined;
+      const hasPecIn = b.pec !== undefined || b.email_pec !== undefined;
+      const nextEmail = hasEmailIn
+        ? String(b.email ?? b.email_ordinaria ?? "").trim().toLowerCase()
+        : String(cur.email || "").trim().toLowerCase();
+      const nextPec = hasPecIn
+        ? String(b.pec ?? b.email_pec ?? "").trim().toLowerCase()
+        : String(cur.pec || "").trim().toLowerCase();
+      if (!isValidOptionalEmailCore(nextEmail)) {
+        res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+        return;
+      }
+      if (!isValidOptionalEmailCore(nextPec)) {
+        res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+        return;
+      }
       const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
 
       const generateCredentials = Boolean(b.generate_credentials || b.create_account);
       const sendWelcomeEmail = Boolean(b.send_welcome_email);
       if (sendWelcomeEmail && !generateCredentials) {
         res.status(400).json({ detail: "Attiva la generazione di una nuova password temporanea per inviare l'email di benvenuto." });
+        return;
+      }
+      const accountEmail = nextEmail || nextPec;
+      if (generateCredentials && !isValidEmail(accountEmail)) {
+        res.status(400).json({ detail: "Inserisci un indirizzo Email ordinaria o PEC valido per generare l'account." });
         return;
       }
 
@@ -7526,7 +7757,7 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       if (generateCredentials) {
         const prov = await provisionArtisanProfileNeon({
           schemaMeta,
-          email: nextEmail,
+          email: accountEmail,
           nome: nextNome,
           telefono: nextTelefono,
         });
@@ -7568,33 +7799,34 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
            telefono = $7,
            tipo_telefono = $8,
            email = $9,
-           indirizzo = $10,
-           indirizzo_2 = $11,
-           indirizzo_3 = $12,
-           sito = $13,
-           whatsapp = $14,
-           logo_url = $15,
-           foto = $16::jsonb,
-           emergenze = $17,
-           emergenze_weekend = $18,
-           emergenze_notturno = $19,
-           emergenze_telefono = $20,
-           verified = $21,
-           verificato = $21,
-           verificata = $21,
-           is_verified = $21,
-           verification_status = $22,
-           verified_at = $23::timestamptz,
-           plan = $24,
-           piano = $24,
-           is_premium = $25,
-           subscription_status = $26,
-           attivo = $27,
-           suspended = $28,
-           owner_id = $29,
-           is_claimed = $30,
-           location = $31::jsonb
-         WHERE id::text = $32
+           pec = $10,
+           indirizzo = $11,
+           indirizzo_2 = $12,
+           indirizzo_3 = $13,
+           sito = $14,
+           whatsapp = $15,
+           logo_url = $16,
+           foto = $17::jsonb,
+           emergenze = $18,
+           emergenze_weekend = $19,
+           emergenze_notturno = $20,
+           emergenze_telefono = $21,
+           verified = $22,
+           verificato = $22,
+           verificata = $22,
+           is_verified = $22,
+           verification_status = $23,
+           verified_at = $24::timestamptz,
+           plan = $25,
+           piano = $25,
+           is_premium = $26,
+           subscription_status = $27,
+           attivo = $28,
+           suspended = $29,
+           owner_id = $30,
+           is_claimed = $31,
+           location = $32::jsonb
+         WHERE id::text = $33
          RETURNING *`,
         [
           nextNome,
@@ -7606,6 +7838,7 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
           nextTelefono,
           b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
           nextEmail,
+          nextPec,
           nextIndirizzo,
           nextIndirizzo2,
           nextIndirizzo3,
@@ -7642,7 +7875,7 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
       let welcomeEmailStatus: any = null;
       if (generateCredentials && sendWelcomeEmail) {
         const emailRes = await sendWelcomeCredentialsEmail({
-          to: nextEmail,
+          to: accountEmail,
           companyName: nextNome,
           loginUrl,
           temporaryPassword: generatedTempPassword,
@@ -7663,7 +7896,7 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
         credentials: generateCredentials
           ? {
               profile_id: nextOwnerId,
-              email: nextEmail,
+              email: accountEmail,
               temporary_password: generatedTempPassword,
               login_url: loginUrl,
               deve_cambiare_password: true,
@@ -7702,6 +7935,22 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
     }
     (az as any).indirizzo = cleanAddr;
   }
+  if (b.email !== undefined || b.email_ordinaria !== undefined) {
+    const memEmail = String(b.email ?? b.email_ordinaria ?? "").trim().toLowerCase();
+    if (!isValidOptionalEmailCore(memEmail)) {
+      res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+      return;
+    }
+    (az as any).email = memEmail;
+  }
+  if (b.pec !== undefined || b.email_pec !== undefined) {
+    const memPec = String(b.pec ?? b.email_pec ?? "").trim().toLowerCase();
+    if (!isValidOptionalEmailCore(memPec)) {
+      res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+      return;
+    }
+    (az as any).pec = memPec;
+  }
   if (b.indirizzo_2 !== undefined) (az as any).indirizzo_2 = String(b.indirizzo_2).trim();
   if (b.indirizzo_3 !== undefined) (az as any).indirizzo_3 = String(b.indirizzo_3).trim();
   if (b.categorie !== undefined) az.categorie = parseArrayField(b.categorie, az.categorie);
@@ -7710,7 +7959,6 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
   if (b.piva !== undefined) az.piva = String(b.piva).trim();
   if (b.descrizione !== undefined) az.descrizione = String(b.descrizione);
   if (b.telefono !== undefined) az.telefono = String(b.telefono).trim();
-  if (b.email !== undefined) (az as any).email = String(b.email).trim().toLowerCase();
   if (b.sito !== undefined) az.sito = String(b.sito).trim();
   if (b.logo_url !== undefined || b.logo !== undefined) {
     const logoVal = b.logo_url !== undefined ? b.logo_url : b.logo;
@@ -7755,7 +8003,10 @@ apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res)
   const explicitMemLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
   if (explicitMemLoc) az.location = explicitMemLoc;
   res.json({ ok: true, item: cleanAzienda(az, false), credentials: null, welcome_email: null });
-});
+};
+
+apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, handleAdminUpdateAziendaExpress);
+apiRouter.patch("/admin/aziende/:azienda_id", requireAdminAccess, handleAdminUpdateAziendaExpress);
 
 apiRouter.post("/admin/aziende/:azienda_id/geocode", requireAdminAccess, async (req, res) => {
   const aziendaId = String(req.params.azienda_id || "").trim();
@@ -7845,7 +8096,7 @@ apiRouter.post("/admin/aziende/:azienda_id/send-welcome-email", requireAdminAcce
         res.status(404).json({ detail: "Profilo azienda non trovato." });
         return;
       }
-      const targetEmail = String(b.email || az.email || "").trim().toLowerCase();
+      const targetEmail = String(b.email || az.email || az.pec || "").trim().toLowerCase();
       if (!isValidEmail(targetEmail)) {
         res.status(400).json({ detail: "Inserisci un indirizzo email valido per l'artigiano." });
         return;
@@ -7880,9 +8131,12 @@ apiRouter.post("/admin/aziende/:azienda_id/send-welcome-email", requireAdminAcce
         }
         profileId = prov.profileId;
         tempPassword = prov.temporaryPassword;
+        const isTargetPecOnly = Boolean(az.pec && String(az.pec).trim().toLowerCase() === targetEmail && !String(az.email || "").trim());
         await neonQuery(
-          `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
-          [profileId, targetEmail, aziendaId]
+          isTargetPecOnly
+            ? `UPDATE aziende SET owner_id = $1, is_claimed = TRUE WHERE id::text = $2`
+            : `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
+          isTargetPecOnly ? [profileId, aziendaId] : [profileId, targetEmail, aziendaId]
         );
       }
 
@@ -8788,13 +9042,21 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
         pIdx++;
       }
 
-      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.map((c) => `m.${c}`).join(" AND ")}` : "";
       const [listRes, totalRes, countsRes] = await Promise.all([
         neonQuery(
-          `SELECT * FROM mercatino ${whereSql} ORDER BY created_at DESC, titolo ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+          `SELECT m.*,
+                  COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+           FROM mercatino m
+           LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+           ${whereSql}
+           ORDER BY m.created_at DESC, m.titolo ASC
+           LIMIT $${pIdx++} OFFSET $${pIdx++}`,
           [...params, limit, offset]
         ),
-        neonQuery(`SELECT COUNT(*)::int AS total FROM mercatino ${whereSql}`, params),
+        neonQuery(`SELECT COUNT(*)::int AS total FROM mercatino m ${whereSql}`, params),
         neonQuery(
           `SELECT
              COUNT(*)::int AS all_total,
@@ -8925,21 +9187,39 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
         : "usato";
   const isNoleggio = tipo === "noleggio";
   const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-  const prezzo = Number(b.prezzo);
-  if (!Number.isFinite(prezzo) || prezzo < 0) {
-    res.status(400).json({ detail: "Inserisci un prezzo valido." });
-    return;
+  if (!isNoleggio) {
+    const pNum = Number(b.prezzo);
+    if (!Number.isFinite(pNum) || pNum < 0) {
+      res.status(400).json({ detail: "Inserisci un prezzo valido." });
+      return;
+    }
+  } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+    const pRaw = Number(b.prezzo);
+    if (Number.isFinite(pRaw) && pRaw < 0) {
+      res.status(400).json({ detail: "Inserisci un prezzo valido." });
+      return;
+    }
   }
+  const pricing = normalizeNoleggioPricingCore({
+    tipo,
+    prezzo: b.prezzo,
+    unita: b.unita,
+    unita_misura: b.unita_misura,
+    modalita_prezzo: b.modalita_prezzo,
+    chiedi_info: b.chiedi_info,
+  });
+  const prezzo = pricing.prezzo;
+  const defaultCat = isNoleggio ? "Edilizia" : "Vendita & Usato";
 
-  const catFields = buildResolvedAnnuncioCategoryFields(b.categoria || "Bagno", b.sottocategoria, b.categoria_slug);
-  const categoria = catFields.categoria || "Bagno";
+  const catFields = buildResolvedAnnuncioCategoryFields(b.categoria || defaultCat, b.sottocategoria, b.categoria_slug);
+  const categoria = catFields.categoria || defaultCat;
   const sottocategoria = catFields.sottocategoria;
   const categoriaSlug = catFields.categoria_slug;
   const categoriaPath = catFields.categoria_path;
   let comune = String(b.comune || b.zona || "").trim();
   let zona = String(b.zona || b.comune || "").trim();
   const descrizione = String(b.descrizione || "").trim();
-  const unita = String(b.unita_misura || b.unita || (isNoleggio ? "giorno" : "fisso")).trim();
+  const unita = pricing.unita;
   const stato = isNoleggio
     ? (b.stato ? String(b.stato).trim() : null)
     : condizione === "nuovo"
@@ -8956,6 +9236,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
   let aziendaVerified = Boolean(b.azienda_verified);
   let aziendaTelefono = String(b.azienda_telefono || b.contatto_telefono || "").trim();
   let contattoTelefono = String(b.contatto_telefono || b.azienda_telefono || "").trim();
+  let telefonoWhatsapp = String(b.telefono_whatsapp ?? b.whatsapp ?? "").trim();
+  let emailContatto = String(b.email_contatto ?? b.azienda_email ?? "").trim().toLowerCase();
   let rawOwnerId = normalizeNullableId(b.owner_id);
 
   const foto = normalizeJsonb(b.foto, [], "foto");
@@ -8975,11 +9257,14 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           aziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
           if (!aziendaTelefono) aziendaTelefono = String(azRow.telefono || "");
           if (!contattoTelefono) contattoTelefono = String(azRow.telefono || "");
+          if (!telefonoWhatsapp) telefonoWhatsapp = String(azRow.whatsapp || azRow.telefono || "").trim();
+          if (!emailContatto) emailContatto = String(azRow.email || "").trim().toLowerCase();
           if (!comune && Array.isArray(azRow.zone) && azRow.zone[0]) comune = String(azRow.zone[0] || "").trim();
           if (!zona && Array.isArray(azRow.zone) && azRow.zone[0]) zona = String(azRow.zone[0] || "").trim();
           if (!rawOwnerId) rawOwnerId = normalizeNullableId(azRow.owner_id);
         }
       }
+      if (!telefonoWhatsapp) telefonoWhatsapp = contattoTelefono || aziendaTelefono;
       const aziendaIdParam = venditorePrivato
         ? null
         : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", rawAziendaId, { allowNull: true });
@@ -8989,15 +9274,15 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
-           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+           azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, $19, $20,
-           $21, $22, $23, $24, $25,
-           $26, $27, $28, $29::jsonb, TRUE, $30::timestamptz
+           $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
+           $23, $24, $25, $26, $27, $28, $29,
+           $30, $31, $32, $33::jsonb, TRUE, $34::timestamptz
          )
          RETURNING *`,
         [
@@ -9015,6 +9300,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           prezzo,
           unita,
           unita,
+          pricing.modalita_prezzo,
+          pricing.chiedi_info,
           stato,
           condizione,
           cauzione,
@@ -9026,6 +9313,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           venditorePrivato ? false : aziendaVerified,
           aziendaTelefono,
           contattoTelefono,
+          telefonoWhatsapp,
+          emailContatto,
           venditorePrivato,
           ownerIdParam,
           immagineUrl,
@@ -9052,11 +9341,14 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
       aziendaVerified = Boolean(az.verified);
       if (!aziendaTelefono) aziendaTelefono = az.telefono || "";
       if (!contattoTelefono) contattoTelefono = az.telefono || "";
+      if (!telefonoWhatsapp) telefonoWhatsapp = az.whatsapp || az.telefono || "";
+      if (!emailContatto) emailContatto = (az.email || "").toLowerCase();
       if (!comune && Array.isArray(az.zone) && az.zone[0]) comune = String(az.zone[0] || "").trim();
       if (!zona && Array.isArray(az.zone) && az.zone[0]) zona = String(az.zone[0] || "").trim();
       if (!ownerId) ownerId = az.owner_id || "";
     }
   }
+  if (!telefonoWhatsapp) telefonoWhatsapp = contattoTelefono || aziendaTelefono;
 
   const doc: any = {
     id,
@@ -9072,6 +9364,8 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     prezzo,
     unita,
     unita_misura: unita,
+    modalita_prezzo: pricing.modalita_prezzo,
+    chiedi_info: pricing.chiedi_info,
     stato,
     condizione,
     cauzione,
@@ -9083,6 +9377,9 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     azienda_verified: venditorePrivato ? false : aziendaVerified,
     azienda_telefono: aziendaTelefono,
     contatto_telefono: contattoTelefono,
+    telefono_whatsapp: telefonoWhatsapp,
+    email_contatto: emailContatto,
+    azienda_email: emailContatto,
     venditore_privato: venditorePrivato,
     owner_id: ownerId,
     immagine_url: immagineUrl,
@@ -9128,8 +9425,31 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           : nextTipo === "nuovo"
             ? "nuovo"
             : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
-      const nextPrezzo = b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo);
-      if (!Number.isFinite(nextPrezzo) || nextPrezzo < 0) {
+      if (nextTipo !== "noleggio" && b.prezzo !== undefined) {
+        const pNum = Number(b.prezzo);
+        if (!Number.isFinite(pNum) || pNum < 0) {
+          res.status(400).json({ detail: "Prezzo non valido." });
+          return;
+        }
+      }
+      const pricing =
+        nextTipo === "noleggio"
+          ? normalizeNoleggioPricingCore({
+              tipo: "noleggio",
+              prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : cur.prezzo,
+              unita: b.unita !== undefined ? b.unita : cur.unita,
+              unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
+              modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
+              chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+            })
+          : {
+              prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+              unita: "fisso",
+              modalita_prezzo: "fisso" as const,
+              chiedi_info: false,
+            };
+      const nextPrezzo = pricing.prezzo;
+      if (nextTipo !== "noleggio" && (!Number.isFinite(nextPrezzo) || Number(nextPrezzo) < 0)) {
         res.status(400).json({ detail: "Prezzo non valido." });
         return;
       }
@@ -9152,19 +9472,36 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
         b.contatto_telefono !== undefined ? String(b.contatto_telefono || "").trim() : String(cur.contatto_telefono || "");
       let nextAzTel =
         b.azienda_telefono !== undefined ? String(b.azienda_telefono || "").trim() : String(cur.azienda_telefono || "");
+      let nextWhatsapp =
+        b.telefono_whatsapp !== undefined
+          ? String(b.telefono_whatsapp || "").trim()
+          : b.whatsapp !== undefined
+            ? String(b.whatsapp || "").trim()
+            : String(cur.telefono_whatsapp || "");
+      let nextEmailContatto =
+        b.email_contatto !== undefined
+          ? String(b.email_contatto || "").trim().toLowerCase()
+          : b.azienda_email !== undefined
+            ? String(b.azienda_email || "").trim().toLowerCase()
+            : String(cur.email_contatto || "").trim().toLowerCase();
 
-      if (b.azienda_id !== undefined && nextAziendaId && !nextVenditorePrivato) {
-        const azRes = await neonQuery(`SELECT nome, is_verified, verificata, verified, telefono FROM aziende WHERE id::text = $1 LIMIT 1`, [
+      if (nextAziendaId && !nextVenditorePrivato && (b.azienda_id !== undefined || !nextWhatsapp || !nextEmailContatto)) {
+        const azRes = await neonQuery(`SELECT nome, is_verified, verificata, verified, telefono, whatsapp, email FROM aziende WHERE id::text = $1 LIMIT 1`, [
           nextAziendaId,
         ]);
         if (azRes.rows[0]) {
           const azRow = azRes.rows[0];
-          if (b.azienda_nome === undefined || !nextAziendaNome) nextAziendaNome = String(azRow.nome || "");
-          nextAziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
-          if (!nextAzTel) nextAzTel = String(azRow.telefono || "");
-          if (!nextContattoTel) nextContattoTel = String(azRow.telefono || "");
+          if (b.azienda_id !== undefined) {
+            if (b.azienda_nome === undefined || !nextAziendaNome) nextAziendaNome = String(azRow.nome || "");
+            nextAziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
+            if (!nextAzTel) nextAzTel = String(azRow.telefono || "");
+            if (!nextContattoTel) nextContattoTel = String(azRow.telefono || "");
+          }
+          if (!nextWhatsapp) nextWhatsapp = String(azRow.whatsapp || azRow.telefono || "").trim();
+          if (!nextEmailContatto) nextEmailContatto = String(azRow.email || "").trim().toLowerCase();
         }
       }
+      if (!nextWhatsapp) nextWhatsapp = nextContattoTel || nextAzTel;
       if (nextVenditorePrivato) {
         nextAziendaId = null;
         nextAziendaVerified = false;
@@ -9173,10 +9510,7 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
         ? null
         : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", nextAziendaId, { allowNull: true });
 
-      const nextUnita =
-        b.unita_misura !== undefined || b.unita !== undefined
-          ? String(b.unita_misura ?? b.unita).trim()
-          : String(cur.unita_misura || cur.unita || (nextTipo === "noleggio" ? "giorno" : "fisso"));
+      const nextUnita = pricing.unita;
       const nextFoto = b.foto !== undefined ? normalizeJsonb(b.foto, [], "foto") : cur.foto || [];
       const nextImmagineUrl =
         b.immagine_url !== undefined ? (b.immagine_url ? String(b.immagine_url).trim() : null) : cur.immagine_url || null;
@@ -9189,7 +9523,8 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
             : Number(b.cauzione)
           : cur.cauzione;
 
-      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || "Bagno";
+      const defaultCat = nextTipo === "noleggio" ? "Edilizia" : "Vendita & Usato";
+      const catInput = b.categoria !== undefined ? String(b.categoria).trim() : cur.categoria || defaultCat;
       const subInput = b.sottocategoria !== undefined ? (b.sottocategoria ? String(b.sottocategoria).trim() : null) : cur.sottocategoria;
       const slugInput =
         b.categoria_slug !== undefined
@@ -9223,27 +9558,31 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
            prezzo = $11,
            unita = $12,
            unita_misura = $12,
-           stato = $13,
-           condizione = $14,
-           cauzione = $15,
-           disponibile = $16,
-           attivo = $17,
-           venduto = $18,
-           azienda_id = $19,
-           azienda_nome = $20,
-           azienda_verified = $21,
-           azienda_telefono = $22,
-           contatto_telefono = $23,
-           venditore_privato = $24,
-           immagine_url = $25,
-           foto = $26::jsonb
-         WHERE id::text = $27
+           modalita_prezzo = $13,
+           chiedi_info = $14,
+           stato = $15,
+           condizione = $16,
+           cauzione = $17,
+           disponibile = $18,
+           attivo = $19,
+           venduto = $20,
+           azienda_id = $21,
+           azienda_nome = $22,
+           azienda_verified = $23,
+           azienda_telefono = $24,
+           contatto_telefono = $25,
+           telefono_whatsapp = $26,
+           email_contatto = $27,
+           venditore_privato = $28,
+           immagine_url = $29,
+           foto = $30::jsonb
+         WHERE id::text = $31
          RETURNING *`,
         [
           nextTipo,
           nextTitolo,
           b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-          catFields.categoria || "Bagno",
+          catFields.categoria || defaultCat,
           catFields.sottocategoria,
           nextCatId,
           catFields.categoria_slug,
@@ -9252,6 +9591,8 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           nextZona,
           nextPrezzo,
           nextUnita,
+          pricing.modalita_prezzo,
+          pricing.chiedi_info,
           nextStato,
           nextCondizione,
           nextCauzione,
@@ -9263,6 +9604,8 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           nextAziendaVerified,
           nextAzTel,
           nextContattoTel,
+          nextWhatsapp,
+          nextEmailContatto,
           nextVenditorePrivato,
           nextImmagineUrl,
           JSON.stringify(nextFoto),
@@ -9316,18 +9659,31 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
     item.comune = zVal;
     item.zona = zVal;
   }
-  if (b.prezzo !== undefined) {
-    const p = Number(b.prezzo);
-    if (!Number.isFinite(p) || p < 0) {
-      res.status(400).json({ detail: "Prezzo non valido." });
-      return;
+  if (item.tipo === "noleggio") {
+    const pricing = normalizeNoleggioPricingCore({
+      tipo: "noleggio",
+      prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : item.prezzo,
+      unita: b.unita !== undefined ? b.unita : item.unita,
+      unita_misura: b.unita_misura !== undefined ? b.unita_misura : item.unita_misura,
+      modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : item.modalita_prezzo,
+      chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : item.chiedi_info,
+    });
+    item.prezzo = pricing.prezzo;
+    item.unita = pricing.unita;
+    item.unita_misura = pricing.unita;
+    item.modalita_prezzo = pricing.modalita_prezzo;
+    item.chiedi_info = pricing.chiedi_info;
+  } else {
+    if (b.prezzo !== undefined) {
+      const p = Number(b.prezzo);
+      if (!Number.isFinite(p) || p < 0) {
+        res.status(400).json({ detail: "Prezzo non valido." });
+        return;
+      }
+      item.prezzo = p;
     }
-    item.prezzo = p;
-  }
-  if (b.unita_misura !== undefined || b.unita !== undefined) {
-    const u = String(b.unita_misura ?? b.unita).trim();
-    item.unita = u;
-    item.unita_misura = u;
+    item.modalita_prezzo = "fisso";
+    item.chiedi_info = false;
   }
   if (b.stato !== undefined) item.stato = b.stato ? String(b.stato).trim() : null;
   if (b.cauzione !== undefined) {
@@ -9342,6 +9698,13 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
   if (b.azienda_nome !== undefined) item.azienda_nome = String(b.azienda_nome || "").trim();
   if (b.contatto_telefono !== undefined) item.contatto_telefono = String(b.contatto_telefono || "").trim();
   if (b.azienda_telefono !== undefined) item.azienda_telefono = String(b.azienda_telefono || "").trim();
+  if (b.telefono_whatsapp !== undefined || b.whatsapp !== undefined) {
+    item.telefono_whatsapp = String(b.telefono_whatsapp ?? b.whatsapp ?? "").trim();
+  }
+  if (b.email_contatto !== undefined || b.azienda_email !== undefined) {
+    item.email_contatto = String(b.email_contatto ?? b.azienda_email ?? "").trim().toLowerCase();
+    item.azienda_email = item.email_contatto;
+  }
   if (b.azienda_id !== undefined && item.azienda_id && !item.venditore_privato) {
     const az = db.aziende.find((a) => a.id === item.azienda_id);
     if (az) {
@@ -9349,6 +9712,8 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
       item.azienda_verified = Boolean(az.verified);
       if (!item.azienda_telefono) item.azienda_telefono = az.telefono || "";
       if (!item.contatto_telefono) item.contatto_telefono = az.telefono || "";
+      if (!item.telefono_whatsapp) item.telefono_whatsapp = az.whatsapp || az.telefono || "";
+      if (!item.email_contatto) item.email_contatto = (az.email || "").toLowerCase();
     }
   }
   if (item.venditore_privato) {
@@ -9836,7 +10201,11 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
     try {
       const parsedRows = parseImportPayload(rawData, format);
-      const result = await importRowsIntoNeon(table, parsedRows, mode);
+      const rowOverrides =
+        b.row_overrides && typeof b.row_overrides === "object" && !Array.isArray(b.row_overrides)
+          ? b.row_overrides
+          : undefined;
+      const result = await importRowsIntoNeon(table, parsedRows, mode, rowOverrides);
       if (table === "recensioni") {
         const affectedAziendaIds = Array.from(
           new Set(parsedRows.map((r: any) => String(r?.azienda_id || "").trim()).filter(Boolean))
@@ -9862,6 +10231,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
   // Importazione singola artigiano con link di attivazione (48h) e invio tramite Resend
   const nomeDitta = String(b.nome_ditta ?? b.nome ?? "").trim();
   const email = String(b.email || "").trim().toLowerCase();
+  const pec = String(b.pec ?? b.email_pec ?? "").trim().toLowerCase();
   const categoria = String(b.categoria || "").trim();
   const citta = String(b.citta || "").trim();
   const recensioniRaw = normalizeJsonb(b.recensioni, [], "array");
@@ -9938,8 +10308,17 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     res.status(400).json({ detail: "Il nome della ditta è obbligatorio." });
     return;
   }
-  if (!isValidEmail(email)) {
-    res.status(400).json({ detail: "Inserisci un indirizzo email valido per l'artigiano." });
+  if (!isValidOptionalEmailCore(email)) {
+    res.status(400).json({ detail: "Indirizzo Email ordinaria non valido." });
+    return;
+  }
+  if (!isValidOptionalEmailCore(pec)) {
+    res.status(400).json({ detail: "Indirizzo Email PEC non valido." });
+    return;
+  }
+  const accountEmail = email || pec;
+  if (!isValidEmail(accountEmail)) {
+    res.status(400).json({ detail: "Inserisci almeno un indirizzo Email ordinaria o PEC valido per l'artigiano." });
     return;
   }
   if (!isNeonConfigured()) {
@@ -9957,7 +10336,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     const txResult = await withNeonTransaction(async (client) => {
       const existingProf = await client.query(
         `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
-        [email]
+        [accountEmail]
       );
       if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
         throw Object.assign(new Error("Non è possibile associare o sovrascrivere un account amministratore."), {
@@ -9967,22 +10346,23 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
       const artigianoRes = await client.query(
         `INSERT INTO artigiani (
-           nome_ditta, email, categoria, citta, recensioni,
+           nome_ditta, email, pec, categoria, citta, recensioni,
            deve_cambiare_password, reset_token, reset_token_scadenza
          ) VALUES (
-           $1, $2, $3, $4, $5::jsonb,
-           TRUE, $6, $7::timestamptz
+           $1, $2, $3, $4, $5, $6::jsonb,
+           TRUE, $7, $8::timestamptz
          )
          ON CONFLICT (email) DO UPDATE SET
            nome_ditta = EXCLUDED.nome_ditta,
+           pec = EXCLUDED.pec,
            categoria = EXCLUDED.categoria,
            citta = EXCLUDED.citta,
            recensioni = EXCLUDED.recensioni,
            deve_cambiare_password = TRUE,
            reset_token = EXCLUDED.reset_token,
            reset_token_scadenza = EXCLUDED.reset_token_scadenza
-         RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
-        [nomeDitta, email, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
+         RETURNING id, nome_ditta, email, pec, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
+        [nomeDitta, accountEmail, pec, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
       );
 
       const artigianoRow = artigianoRes.rows[0];
@@ -10006,7 +10386,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         await client.query(
           `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
            VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
-          [profileId, email, pendingHash, nomeDitta, now]
+          [profileId, accountEmail, pendingHash, nomeDitta, now]
         );
       }
 
@@ -10029,8 +10409,8 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
       }
 
       const existingAzRes = await client.query(
-        `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
-        [profileId, email]
+        `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR ($2 <> '' AND LOWER(email) = $2) ORDER BY created_at DESC LIMIT 1`,
+        [profileId, accountEmail]
       );
       let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
       if (aziendaId) {
@@ -10043,9 +10423,10 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
                zone = $4${zoneParam.cast},
                indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
                email = $6,
-               location = COALESCE(location, $7::jsonb),
+               pec = CASE WHEN $7 <> '' THEN $7 ELSE pec END,
+               location = COALESCE(location, $8::jsonb),
                is_claimed = TRUE
-           WHERE id::text = $8`,
+           WHERE id::text = $9`,
           [
             profileId,
             nomeDitta,
@@ -10053,6 +10434,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
             zoneParam.value,
             rawIndirizzoOnboard || citta || "Italia",
             email,
+            pec,
             mergedLoc ? JSON.stringify(mergedLoc) : null,
             aziendaId,
           ]
@@ -10061,13 +10443,13 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
         await client.query(
           `INSERT INTO aziende (
-             id, owner_id, nome, categorie, zone, email, indirizzo, location,
+             id, owner_id, nome, categorie, zone, email, pec, indirizzo, location,
              verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
              plan, piano, subscription_status, founder50, attivo, suspended, created_by_admin, created_at
            ) VALUES (
-             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8::jsonb,
+             $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9::jsonb,
              FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
-             'free', 'free', 'none', FALSE, TRUE, FALSE, FALSE, $9::timestamptz
+             'free', 'free', 'none', FALSE, TRUE, FALSE, FALSE, $10::timestamptz
            )`,
           [
             aziendaId,
@@ -10076,6 +10458,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
             catParam.value,
             zoneParam.value,
             email,
+            pec,
             rawIndirizzoOnboard || citta || "Italia",
             onboardLocation ? JSON.stringify(onboardLocation) : null,
             now,
@@ -10152,7 +10535,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
     const activationUrl = resolveImpostaPasswordUrl(resetToken, getRequestOriginForEmail(req));
     const emailRes = await sendActivationLinkEmail({
-      to: email,
+      to: accountEmail,
       companyName: nomeDitta,
       activationUrl,
       expiresInHours: 48,

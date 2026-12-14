@@ -40,10 +40,12 @@ import {
 
 const LEVEL_NONE_VALUE = "__none__";
 
-function buildInitialNuovoForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Bagno") {
+function buildInitialNuovoForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Edilizia") {
     const rootNode = resolveProductCategoryNode(null, defaultCat);
     return {
         tipo: "nuovo",
+        modalita_prezzo: "fisso",
+        chiedi_info: false,
         titolo: "",
         prezzo: "",
         unita_misura: "fisso",
@@ -61,14 +63,15 @@ function buildInitialNuovoForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] ||
         azienda_id: "",
         azienda_nome: "",
         contatto_telefono: "",
+        email_contatto: "",
         attivo: true,
         venduto: false,
     };
 }
 
-const QUICK_CSV_SAMPLE = `tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,prezzo,unita_misura,disponibile,descrizione
-nuovo,nuovo,"Porta asciugamani da parete in ottone cromato",Bagno,"Accessori per bagno > Porta asciugamani",bagno/accessori-per-bagno/porta-asciugamani,49.90,fisso,true,"Fissaggio a parete incluso, finitura cromo lucido"
-nuovo,nuovo,"Maniglione di sicurezza ribaltabile 60cm",Contract,"Arredo strutture pubbliche > Bagni disabili > Maniglioni bagno per disabili",contract/arredo-strutture-pubbliche/bagni-disabili/maniglioni-bagno-per-disabili,129.00,fisso,true,"Certificato CE per bagni accessibili e strutture contract"`;
+const QUICK_CSV_SAMPLE = `tipo,condizione,titolo,categoria,sottocategoria,categoria_slug,prezzo,unita_misura,modalita_prezzo,chiedi_info,disponibile,descrizione
+nuovo,nuovo,"Betoniera silenziata 140L monofase",Edilizia,"Betoniere e impastatrici",edilizia/betoniere-e-impastatrici,389.00,fisso,fisso,false,true,"Motore elettrico protetto, telaio rinforzato per cantiere"
+noleggio,,"Miniescavatore 18 q.li con benna",Movimentazione,"Movimento terra (miniescavatori, minipale, dumper)",movimentazione/movimento-terra-miniescavatori-minipale-dumper,,giorno,chiedi_info,true,true,"Disponibile per cantieri con ritiro o consegna in sede"`;
 
 export default function AdminNuovoProdottoPanel({
     authorized,
@@ -80,7 +83,7 @@ export default function AdminNuovoProdottoPanel({
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [companies, setCompanies] = useState([]);
     const [companyFilter, setCompanyFilter] = useState("");
-    const [form, setForm] = useState(() => buildInitialNuovoForm(DEFAULT_ANNUNCI_META.categorie[0] || "Bagno"));
+    const [form, setForm] = useState(() => buildInitialNuovoForm(DEFAULT_ANNUNCI_META.categorie[0] || "Edilizia"));
     const [saving, setSaving] = useState(false);
     const [photoBusy, setPhotoBusy] = useState(false);
     const [lastSaved, setLastSaved] = useState(null);
@@ -181,7 +184,8 @@ export default function AdminNuovoProdottoPanel({
             ...prev,
             azienda_id: aziendaId,
             azienda_nome: comp?.nome || (aziendaId ? prev.azienda_nome : ""),
-            contatto_telefono: comp?.telefono || prev.contatto_telefono || "",
+            contatto_telefono: comp?.whatsapp || comp?.telefono || prev.contatto_telefono || "",
+            email_contatto: comp?.email || prev.email_contatto || "",
             comune: (Array.isArray(comp?.zone) && comp.zone[0]) || prev.comune || "",
         }));
     };
@@ -271,13 +275,16 @@ export default function AdminNuovoProdottoPanel({
             toast.error("Il titolo del prodotto è obbligatorio.");
             return;
         }
-        const numPrezzo = Number(form.prezzo);
-        if (form.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0) {
-            toast.error("Inserisci un prezzo valido.");
+        const isNoleggio = form.tipo === "noleggio";
+        const modalita = isNoleggio ? (form.modalita_prezzo || "giorno") : "fisso";
+        const isChiediInfo = isNoleggio && (modalita === "chiedi_info" || Boolean(form.chiedi_info));
+        const numPrezzo = form.prezzo !== "" && form.prezzo !== null ? Number(form.prezzo) : NaN;
+        if (!isChiediInfo && (form.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0)) {
+            toast.error("Inserisci un prezzo valido oppure seleziona Chiedi info.");
             return;
         }
         if (form.sellerMode === "azienda" && !form.azienda_id && !form.azienda_nome.trim()) {
-            toast.error("Seleziona un'azienda esistente (es. Rebellato Vasco S.r.l.) oppure scegli Venditore Privato.");
+            toast.error("Seleziona un'azienda esistente oppure scegli Venditore Privato.");
             return;
         }
 
@@ -293,14 +300,18 @@ export default function AdminNuovoProdottoPanel({
                 });
             }
             const mainImg = form.immagine_url.trim() || finalFoto[0]?.path || null;
+            const phoneClean = form.contatto_telefono.trim();
+            const emailClean = form.email_contatto.trim();
 
             const payload = {
                 tipo: form.tipo,
                 condizione:
                     form.tipo === "nuovo" ? "nuovo" : form.tipo === "usato" ? "usato" : null,
                 titolo: form.titolo.trim(),
-                prezzo: numPrezzo,
-                unita_misura: form.unita_misura || (form.tipo === "noleggio" ? "giorno" : "fisso"),
+                modalita_prezzo: modalita,
+                chiedi_info: isChiediInfo,
+                prezzo: isChiediInfo ? null : numPrezzo,
+                unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato:
                     form.tipo === "nuovo"
                         ? "Nuovo"
@@ -308,8 +319,8 @@ export default function AdminNuovoProdottoPanel({
                           ? form.stato || "Buono"
                           : null,
                 cauzione:
-                    form.tipo === "noleggio" && form.cauzione !== "" ? Number(form.cauzione) : null,
-                categoria: form.categoria || "Bagno",
+                    isNoleggio && form.cauzione !== "" ? Number(form.cauzione) : null,
+                categoria: form.categoria || "Edilizia",
                 sottocategoria: form.sottocategoria || null,
                 categoria_id: resolvedCategoryNode?.id ?? null,
                 categoria_slug: String(form.categoria_slug || resolvedCategoryNode?.slug || "").trim() || null,
@@ -322,7 +333,9 @@ export default function AdminNuovoProdottoPanel({
                 venditore_privato: isPrivato,
                 azienda_id: isPrivato ? "" : form.azienda_id,
                 azienda_nome: form.azienda_nome.trim(),
-                contatto_telefono: form.contatto_telefono.trim(),
+                telefono_whatsapp: phoneClean,
+                contatto_telefono: phoneClean,
+                email_contatto: emailClean,
                 attivo: Boolean(form.attivo),
                 disponibile: Boolean(form.attivo),
                 venduto: Boolean(form.venduto),
@@ -518,6 +531,8 @@ export default function AdminNuovoProdottoPanel({
                                 setForm((p) => ({
                                     ...p,
                                     tipo: opt.key,
+                                    modalita_prezzo: opt.key === "noleggio" ? "giorno" : "fisso",
+                                    chiedi_info: false,
                                     unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
                                     stato:
                                         opt.key === "nuovo"
@@ -644,20 +659,32 @@ export default function AdminNuovoProdottoPanel({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                         <div className="space-y-1.5">
-                            <Label className="text-slate-400 text-xs">Telefono contatto / WhatsApp</Label>
+                            <Label className="text-slate-400 text-xs">Cellulare / WhatsApp contatti</Label>
                             <Input
                                 value={form.contatto_telefono}
                                 onChange={(e) => setForm((p) => ({ ...p, contatto_telefono: e.target.value }))}
                                 placeholder="+39 333 1234567"
+                                data-testid="admin-nuovo-input-whatsapp"
+                                className="bg-navy/80 border-white/10 text-white text-xs"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label className="text-slate-400 text-xs">Email contatti</Label>
+                            <Input
+                                type="email"
+                                value={form.email_contatto}
+                                onChange={(e) => setForm((p) => ({ ...p, email_contatto: e.target.value }))}
+                                placeholder="info@azienda.it"
+                                data-testid="admin-nuovo-input-email"
                                 className="bg-navy/80 border-white/10 text-white text-xs"
                             />
                         </div>
                         {form.sellerMode === "azienda" && form.azienda_id && (
-                            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300 flex items-center justify-between gap-2">
+                            <div className="sm:col-span-2 rounded-xl border border-brand/30 bg-brand/10 px-3 py-2 text-[11px] text-slate-200 flex items-center justify-between gap-2">
                                 <span className="truncate">
-                                    Collegato ad <strong>{form.azienda_nome || "Azienda"}</strong>
+                                    Collegato ad <strong className="text-white">{form.azienda_nome || "Azienda"}</strong>
                                 </span>
-                                <code className="text-emerald-200 font-mono shrink-0">
+                                <code className="text-brand font-mono shrink-0">
                                     azienda_id: {form.azienda_id}
                                 </code>
                             </div>
@@ -673,45 +700,92 @@ export default function AdminNuovoProdottoPanel({
                             required
                             value={form.titolo}
                             onChange={(e) => setForm((p) => ({ ...p, titolo: e.target.value }))}
-                            placeholder="Es. Box doccia angolare cristallo 8mm / Maniglione bagno disabili"
+                            placeholder="Es. Betoniera silenziata / Miniescavatore 18 q.li"
                             data-testid="admin-nuovo-input-titolo"
                             className="bg-navy/80 border-white/10 text-white"
                         />
                     </div>
 
-                    <div className="space-y-1.5">
-                        <Label className="text-slate-300">Prezzo (€) *</Label>
-                        <Input
-                            required
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={form.prezzo}
-                            onChange={(e) => setForm((p) => ({ ...p, prezzo: e.target.value }))}
-                            placeholder="Es. 249.00"
-                            data-testid="admin-nuovo-input-prezzo"
-                            className="bg-navy/80 border-white/10 text-white"
-                        />
-                    </div>
+                    {form.tipo === "noleggio" ? (
+                        <>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">Modalità prezzo noleggio *</Label>
+                                <Select
+                                    value={form.modalita_prezzo || "giorno"}
+                                    onValueChange={(v) =>
+                                        setForm((p) => ({
+                                            ...p,
+                                            modalita_prezzo: v,
+                                            chiedi_info: v === "chiedi_info",
+                                            unita_misura: v === "ora" ? "ora" : "giorno",
+                                        }))
+                                    }
+                                >
+                                    <SelectTrigger data-testid="admin-nuovo-modalita-prezzo" className="bg-navy/80 border-white/10 text-white">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectItem value="giorno">Prezzo al giorno</SelectItem>
+                                        <SelectItem value="ora">Prezzo all&apos;ora</SelectItem>
+                                        <SelectItem value="chiedi_info">Chiedi info (prezzo facoltativo)</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">
+                                    {form.modalita_prezzo === "chiedi_info"
+                                        ? "Prezzo (€ opzionale)"
+                                        : form.modalita_prezzo === "ora"
+                                          ? "Prezzo (€ / ora) *"
+                                          : "Prezzo (€ / giorno) *"}
+                                </Label>
+                                <Input
+                                    required={form.modalita_prezzo !== "chiedi_info"}
+                                    disabled={form.modalita_prezzo === "chiedi_info"}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={form.modalita_prezzo === "chiedi_info" ? "" : form.prezzo}
+                                    onChange={(e) => setForm((p) => ({ ...p, prezzo: e.target.value }))}
+                                    placeholder={form.modalita_prezzo === "chiedi_info" ? "Chiedi info via WhatsApp / Email" : "Es. 120.00"}
+                                    data-testid="admin-nuovo-input-prezzo"
+                                    className="bg-navy/80 border-white/10 text-white disabled:opacity-60"
+                                />
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">Prezzo (€) *</Label>
+                                <Input
+                                    required
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={form.prezzo}
+                                    onChange={(e) => setForm((p) => ({ ...p, prezzo: e.target.value }))}
+                                    placeholder="Es. 249.00"
+                                    data-testid="admin-nuovo-input-prezzo"
+                                    className="bg-navy/80 border-white/10 text-white"
+                                />
+                            </div>
 
-                    <div className="space-y-1.5">
-                        <Label className="text-slate-300">Unità tariffa</Label>
-                        <Select
-                            value={form.unita_misura}
-                            onValueChange={(v) => setForm((p) => ({ ...p, unita_misura: v }))}
-                        >
-                            <SelectTrigger className="bg-navy/80 border-white/10 text-white">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                {meta.unita.map((u) => (
-                                    <SelectItem key={u} value={u}>
-                                        {u === "fisso" ? "Prezzo fisso" : `al ${u}`}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">Unità tariffa</Label>
+                                <Select
+                                    value={form.unita_misura}
+                                    onValueChange={(v) => setForm((p) => ({ ...p, unita_misura: v }))}
+                                >
+                                    <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectItem value="fisso">Prezzo fisso</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        </>
+                    )}
 
                     {/* Categoria principale + livelli a cascata */}
                     <div className="space-y-1.5">
@@ -831,12 +905,12 @@ export default function AdminNuovoProdottoPanel({
                         </span>
                         {resolvedDisplaySlug && (
                             <span>
-                                categoria_slug: <code className="text-cyan-300">{resolvedDisplaySlug}</code>
+                                categoria_slug: <code className="text-slate-200">{resolvedDisplaySlug}</code>
                             </span>
                         )}
                         {resolvedCategoryNode?.id !== undefined && resolvedCategoryNode?.id !== null && (
                             <span>
-                                categoria_id: <code className="text-emerald-300">{String(resolvedCategoryNode.id)}</code>
+                                categoria_id: <code className="text-brand">{String(resolvedCategoryNode.id)}</code>
                             </span>
                         )}
                     </div>
@@ -854,7 +928,7 @@ export default function AdminNuovoProdottoPanel({
                     {form.tipo === "nuovo" ? (
                         <div className="space-y-1.5">
                             <Label className="text-slate-300">Condizione prodotto</Label>
-                            <div className="h-10 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 flex items-center text-xs font-semibold text-sky-300">
+                            <div className="h-10 rounded-md border border-white/15 bg-white/5 px-3 flex items-center text-xs font-semibold text-slate-200">
                                 Nuovo (Marketplace Nuovo)
                             </div>
                         </div>
@@ -943,7 +1017,7 @@ export default function AdminNuovoProdottoPanel({
                                     <button
                                         type="button"
                                         onClick={() => removePhotoAt(idx)}
-                                        className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
+                                        className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-brand transition-colors"
                                         aria-label="Rimuovi foto"
                                     >
                                         <X className="h-3.5 w-3.5" />
@@ -1001,16 +1075,16 @@ export default function AdminNuovoProdottoPanel({
 
             {lastSaved && (
                 <div
-                    className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-2xl border border-brand/30 bg-brand/10 p-4 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-3"
                     data-testid="admin-nuovo-last-saved"
                 >
                     <div className="flex items-start gap-2.5">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <CheckCircle2 className="h-4 w-4 text-brand shrink-0 mt-0.5" />
                         <div>
                             <p className="font-semibold text-white text-sm">
                                 Prodotto &ldquo;{lastSaved.titolo}&rdquo; salvato con successo
                             </p>
-                            <p className="mt-0.5 text-emerald-200/80">
+                            <p className="mt-0.5 text-slate-300">
                                 Percorso: {lastSaved.categoria_path || lastSaved.categoria} ·{" "}
                                 {lastSaved.categoria_slug ? `slug: ${lastSaved.categoria_slug} · ` : ""}
                                 {lastSaved.azienda_id
@@ -1025,7 +1099,7 @@ export default function AdminNuovoProdottoPanel({
                             size="sm"
                             variant="outline"
                             onClick={onOpenMercatinoList}
-                            className="rounded-xl border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/20 gap-1.5 text-xs"
+                            className="rounded-xl border-brand/40 text-brand hover:bg-brand/20 gap-1.5 text-xs"
                         >
                             Gestisci tutti i prodotti <ExternalLink className="h-3.5 w-3.5" />
                         </Button>
@@ -1078,7 +1152,7 @@ export default function AdminNuovoProdottoPanel({
                                 }}
                                 className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 text-xs gap-1.5"
                             >
-                                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> Esempio Nuovo (Bagno/Contract)
+                                <FileSpreadsheet className="h-3.5 w-3.5 text-brand" /> Esempio CSV (Edilizia / Noleggio)
                             </Button>
                         </div>
                     </div>
@@ -1113,7 +1187,7 @@ export default function AdminNuovoProdottoPanel({
                     </div>
 
                     {quickResult && (
-                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+                        <div className="rounded-xl border border-brand/30 bg-brand/10 p-3 text-xs text-slate-200">
                             Importati <strong className="text-white">{quickResult.imported}</strong> prodotti su{" "}
                             <strong className="text-white">{quickResult.total}</strong> ({quickResult.skipped} saltati).
                         </div>
@@ -1211,11 +1285,9 @@ export default function AdminNuovoProdottoPanel({
                                                         <div className="mt-0.5 flex items-center gap-1.5">
                                                             <span
                                                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                                                    isNuovo
-                                                                        ? "bg-sky-500/20 text-sky-300"
-                                                                        : !isNoleggio
-                                                                          ? "bg-emerald-500/20 text-emerald-300"
-                                                                          : "bg-brand/20 text-brand"
+                                                                    isNoleggio
+                                                                        ? "bg-brand/20 text-brand"
+                                                                        : "bg-white/10 text-slate-200"
                                                                 }`}
                                                             >
                                                                 {isNuovo ? "Nuovo" : !isNoleggio ? "Usato" : "Noleggio"}
@@ -1240,7 +1312,7 @@ export default function AdminNuovoProdottoPanel({
                                                     </span>
                                                 </div>
                                                 {item.categoria_slug && (
-                                                    <code className="text-[10px] text-cyan-300 block mt-0.5">
+                                                    <code className="text-[10px] text-slate-400 block mt-0.5">
                                                         {item.categoria_slug}
                                                     </code>
                                                 )}

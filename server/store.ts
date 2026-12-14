@@ -13,7 +13,7 @@ export const PRO_ACTIVE_STATES = ["active"] as const;
 export const CATEGORIE_ANNUNCI: Record<string, string[]> = CATEGORIE_ANNUNCI_CORE;
 
 export const TIPI_ANNUNCI = TIPI_ANNUNCI_CORE;
-export const UNITA_ANNUNCI = ["giorno", "settimana", "mese", "fisso"] as const;
+export const UNITA_ANNUNCI = ["giorno", "ora", "settimana", "mese", "fisso"] as const;
 export const STATI_USATO = ["Nuovo", "Ottimo", "Buono", "Revisionato", "Da sistemare"] as const;
 export const TIPI_CONTRATTO = ["Full-time", "Part-time", "Stagionale", "Apprendistato", "A chiamata", "Tirocinio"] as const;
 
@@ -102,6 +102,7 @@ export interface AziendaDoc {
   descrizione: string;
   telefono: string;
   email?: string;
+  pec?: string;
   whatsapp?: string;
   indirizzo?: string;
   indirizzo_2?: string;
@@ -229,8 +230,11 @@ export interface AnnuncioDoc {
   categoria_slug?: string | null;
   categoria_path?: string | null;
   zona: string;
-  prezzo: number;
+  prezzo: number | null;
   unita: string;
+  unita_misura?: string;
+  modalita_prezzo?: "giorno" | "ora" | "chiedi_info" | "fisso";
+  chiedi_info?: boolean;
   stato?: string | null;
   condizione?: "nuovo" | "usato" | null;
   attivo: boolean;
@@ -239,6 +243,10 @@ export interface AnnuncioDoc {
   azienda_nome: string;
   azienda_verified: boolean;
   azienda_telefono: string;
+  contatto_telefono?: string;
+  telefono_whatsapp?: string;
+  email_contatto?: string;
+  azienda_email?: string;
   venditore_privato?: boolean;
   owner_id: string;
   foto: FotoEntry[];
@@ -424,6 +432,8 @@ export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = fa
   copy.categorie = Array.isArray(copy.categorie) ? copy.categorie : [];
   copy.sottocategorie = Array.isArray(copy.sottocategorie) ? copy.sottocategorie : [];
   copy.zone = Array.isArray(copy.zone) ? copy.zone : [];
+  copy.email = String(copy.email || "").trim().toLowerCase();
+  copy.pec = String(copy.pec || "").trim().toLowerCase();
   copy.indirizzo = copy.indirizzo || "";
   copy.indirizzo_2 = copy.indirizzo_2 || "";
   copy.indirizzo_3 = copy.indirizzo_3 || "";
@@ -481,6 +491,7 @@ export function getPublicAziendeStore(dropOwner = true) {
           descrizione: "",
           telefono: u.telefono || "",
           email: u.email,
+          pec: "",
           sito: "",
           logo: u.avatar_url || null,
           logo_url: u.avatar_url || null,

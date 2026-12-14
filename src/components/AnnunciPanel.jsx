@@ -53,9 +53,13 @@ const EMPTY = {
     sottocategoria: "",
     categoria_slug: "",
     zona: "",
+    modalita_prezzo: "giorno",
+    chiedi_info: false,
     prezzo: "",
     unita: "giorno",
     stato: "Buono",
+    telefono_whatsapp: "",
+    email_contatto: "",
 };
 
 function resolveInitialTipo(a) {
@@ -67,11 +71,32 @@ function resolveInitialTipo(a) {
     return "usato";
 }
 
-function toForm(a, zoneDefault) {
-    if (!a) return { ...EMPTY, zona: zoneDefault || "" };
+function resolveInitialModalita(a, resolvedTipo) {
+    if (resolvedTipo !== "noleggio") return "fisso";
+    if (a?.chiedi_info === true || a?.modalita_prezzo === "chiedi_info" || a?.prezzo === null || a?.prezzo === undefined || a?.prezzo === "") {
+        return "chiedi_info";
+    }
+    if (a?.modalita_prezzo === "ora" || a?.unita === "ora" || a?.unita_misura === "ora") {
+        return "ora";
+    }
+    return "giorno";
+}
+
+function toForm(a, zoneDefault, azienda) {
+    const defaultWa = String(azienda?.whatsapp || azienda?.telefono || "").trim();
+    const defaultEm = String(azienda?.email || "").trim();
+    if (!a) {
+        return {
+            ...EMPTY,
+            zona: zoneDefault || "",
+            telefono_whatsapp: defaultWa,
+            email_contatto: defaultEm,
+        };
+    }
     const resolvedTipo = resolveInitialTipo(a);
     const resolvedCat = resolveAnnuncioCategory(a.categoria || "");
     const resolvedNode = resolveProductCategoryNode(null, resolvedCat, a.sottocategoria || "", a.categoria_slug || "");
+    const modalita = resolveInitialModalita(a, resolvedTipo);
     return {
         tipo: resolvedTipo,
         titolo: a.titolo || "",
@@ -80,16 +105,20 @@ function toForm(a, zoneDefault) {
         sottocategoria: resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (a.sottocategoria || ""),
         categoria_slug: resolvedNode ? resolvedNode.slug : (a.categoria_slug || ""),
         zona: a.zona || "",
+        modalita_prezzo: modalita,
+        chiedi_info: modalita === "chiedi_info",
         prezzo: a.prezzo !== undefined && a.prezzo !== null ? String(a.prezzo) : "",
-        unita: a.unita || "giorno",
+        unita: modalita === "ora" ? "ora" : a.unita || a.unita_misura || "giorno",
         stato: resolvedTipo === "nuovo" ? "Nuovo" : a.stato || "Buono",
+        telefono_whatsapp: a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || defaultWa,
+        email_contatto: a.email_contatto || a.azienda_email || defaultEm,
     };
 }
 
-function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onOpenBulkCsv }) {
+function AnnuncioDialog({ meta, azienda, zoneDefault, annuncio, onCreated, onUpdated, onOpenBulkCsv }) {
     const editing = !!annuncio;
     const [open, setOpen] = useState(false);
-    const [form, setForm] = useState(() => toForm(annuncio, zoneDefault));
+    const [form, setForm] = useState(() => toForm(annuncio, zoneDefault, azienda));
     const [customSubMode, setCustomSubMode] = useState(false);
     const [pendingPhotos, setPendingPhotos] = useState([]);
     const [photoBusy, setPhotoBusy] = useState(false);
@@ -99,6 +128,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
     const isNoleggio = form.tipo === "noleggio";
     const isNuovo = form.tipo === "nuovo";
     const isUsato = form.tipo === "usato";
+    const isChiediInfo = isNoleggio && (form.modalita_prezzo === "chiedi_info" || form.chiedi_info);
 
     const availableCategories = useMemo(() => {
         const base = Array.isArray(meta?.categorie) && meta.categorie.length > 0
@@ -140,7 +170,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
     const openChange = (v) => {
         setOpen(v);
         if (v) {
-            const nextForm = toForm(annuncio, zoneDefault);
+            const nextForm = toForm(annuncio, zoneDefault, azienda);
             setForm(nextForm);
             const list = getAnnunciSubcategoriesFor(nextForm.categoria, meta?.sottocategorie);
             setCustomSubMode(Boolean(nextForm.sottocategoria) && !list.includes(nextForm.sottocategoria));
@@ -197,6 +227,9 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
         setForm((f) => ({
             ...f,
             tipo: nextTipo,
+            modalita_prezzo: nextTipo === "noleggio" ? (f.modalita_prezzo === "fisso" ? "giorno" : f.modalita_prezzo) : "fisso",
+            chiedi_info: nextTipo === "noleggio" ? Boolean(f.chiedi_info) : false,
+            unita: nextTipo === "noleggio" ? (f.unita === "ora" ? "ora" : "giorno") : "fisso",
             stato: nextTipo === "nuovo" ? "Nuovo" : f.stato === "Nuovo" ? "Buono" : f.stato || "Buono",
         }));
     };
@@ -267,18 +300,32 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
             toast.error("Seleziona una categoria per l'annuncio.");
             return;
         }
+        const parsedPrice = form.prezzo !== "" && form.prezzo !== null ? parseFloat(form.prezzo) : NaN;
+        if (!isChiediInfo && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+            toast.error("Inserisci un prezzo valido maggiore di zero oppure seleziona Chiedi info.");
+            return;
+        }
         setBusy(true);
         try {
             const condizione = isNoleggio ? null : isNuovo ? "nuovo" : "usato";
+            const modalita = isNoleggio ? (form.modalita_prezzo || "giorno") : "fisso";
+            const waClean = String(form.telefono_whatsapp || "").trim();
+            const emailClean = String(form.email_contatto || "").trim();
             const body = {
                 ...form,
                 categoria: categoriaClean,
                 sottocategoria: String(form.sottocategoria || "").trim() || null,
                 categoria_slug: String(form.categoria_slug || "").trim() || null,
-                prezzo: parseFloat(form.prezzo),
-                unita: isNoleggio ? form.unita : "fisso",
+                modalita_prezzo: modalita,
+                chiedi_info: isChiediInfo,
+                prezzo: isChiediInfo ? null : parsedPrice,
+                unita: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
+                unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato: isNoleggio ? null : isNuovo ? "Nuovo" : form.stato || "Buono",
                 condizione,
+                telefono_whatsapp: waClean || null,
+                contatto_telefono: waClean || null,
+                email_contatto: emailClean || null,
             };
             if (editing) {
                 const { tipo, ...updates } = body;
@@ -307,7 +354,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                 clearPendingPhotos(prev);
                 return [];
             });
-            setForm({ ...EMPTY, zona: zoneDefault || "" });
+            setForm(toForm(null, zoneDefault, azienda));
             onCreated(finalAnnuncio);
         } catch (err) {
             toast.error(formatApiError(err));
@@ -496,56 +543,113 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                             />
                         </div>
 
-                        <div className="space-y-2" data-testid="annuncio-prezzo-wrapper">
-                            <Label className="text-slate-300">Prezzo (€)</Label>
+                        {isNoleggio ? (
+                            <>
+                                <div className="space-y-2">
+                                    <Label className="text-slate-300">Modalità prezzo noleggio</Label>
+                                    <Select
+                                        value={form.modalita_prezzo || "giorno"}
+                                        onValueChange={(v) =>
+                                            setForm((f) => ({
+                                                ...f,
+                                                modalita_prezzo: v,
+                                                chiedi_info: v === "chiedi_info",
+                                                unita: v === "ora" ? "ora" : "giorno",
+                                            }))
+                                        }
+                                    >
+                                        <SelectTrigger data-testid="annuncio-unita-select" className={inputCls}><SelectValue /></SelectTrigger>
+                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                            <SelectItem value="giorno">Prezzo al giorno</SelectItem>
+                                            <SelectItem value="ora">Prezzo all&apos;ora</SelectItem>
+                                            <SelectItem value="chiedi_info">Chiedi info (prezzo facoltativo)</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div className="space-y-2" data-testid="annuncio-prezzo-wrapper">
+                                    <Label className="text-slate-300">
+                                        {isChiediInfo ? "Prezzo (€ opzionale)" : form.modalita_prezzo === "ora" ? "Prezzo (€ / ora)" : "Prezzo (€ / giorno)"}
+                                    </Label>
+                                    <Input
+                                        required={!isChiediInfo}
+                                        disabled={isChiediInfo}
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={isChiediInfo ? "" : form.prezzo}
+                                        onChange={(e) => set("prezzo")(e.target.value)}
+                                        placeholder={isChiediInfo ? "Chiedi info via WhatsApp / Email" : form.modalita_prezzo === "ora" ? "Es. 25" : "Es. 80"}
+                                        data-testid="annuncio-prezzo-input"
+                                        className={`${inputCls} disabled:opacity-60`}
+                                    />
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <div className="space-y-2" data-testid="annuncio-prezzo-wrapper">
+                                    <Label className="text-slate-300">Prezzo (€)</Label>
+                                    <Input
+                                        required
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={form.prezzo}
+                                        onChange={(e) => set("prezzo")(e.target.value)}
+                                        placeholder="Es. 50"
+                                        data-testid="annuncio-prezzo-input"
+                                        className={inputCls}
+                                    />
+                                </div>
+
+                                {isNuovo ? (
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-300">Condizione</Label>
+                                        <Input
+                                            readOnly
+                                            value="Nuovo (Marketplace Nuovo)"
+                                            data-testid="annuncio-condizione-nuovo"
+                                            className={`${inputCls} opacity-80 cursor-default`}
+                                        />
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-300">Stato usato</Label>
+                                        <Select value={form.stato || "Buono"} onValueChange={set("stato")}>
+                                            <SelectTrigger data-testid="annuncio-stato-select" className={inputCls}><SelectValue /></SelectTrigger>
+                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                                {statiUsato.map((s) => (
+                                                    <SelectItem key={s} value={s}>{s}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                )}
+                            </>
+                        )}
+
+                        <div className="space-y-2">
+                            <Label className="text-slate-300">Cellulare / WhatsApp contatti</Label>
                             <Input
-                                required
-                                type="number"
-                                step="0.01"
-                                min="0.01"
-                                value={form.prezzo}
-                                onChange={(e) => set("prezzo")(e.target.value)}
-                                placeholder="Es. 50"
-                                data-testid="annuncio-prezzo-input"
+                                value={form.telefono_whatsapp || ""}
+                                onChange={(e) => set("telefono_whatsapp")(e.target.value)}
+                                data-testid="annuncio-whatsapp-input"
+                                placeholder="Es. +39 333 1234567"
                                 className={inputCls}
                             />
                         </div>
 
-                        {isNoleggio ? (
-                            <div className="space-y-2">
-                                <Label className="text-slate-300">Prezzo per</Label>
-                                <Select value={form.unita} onValueChange={set("unita")}>
-                                    <SelectTrigger data-testid="annuncio-unita-select" className={inputCls}><SelectValue /></SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                        {unitaList.map((u) => (
-                                            <SelectItem key={u} value={u}>{u}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        ) : isNuovo ? (
-                            <div className="space-y-2">
-                                <Label className="text-slate-300">Condizione</Label>
-                                <Input
-                                    readOnly
-                                    value="Nuovo (Marketplace Nuovo)"
-                                    data-testid="annuncio-condizione-nuovo"
-                                    className={`${inputCls} opacity-80 cursor-default`}
-                                />
-                            </div>
-                        ) : (
-                            <div className="space-y-2">
-                                <Label className="text-slate-300">Stato usato</Label>
-                                <Select value={form.stato || "Buono"} onValueChange={set("stato")}>
-                                    <SelectTrigger data-testid="annuncio-stato-select" className={inputCls}><SelectValue /></SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                        {statiUsato.map((s) => (
-                                            <SelectItem key={s} value={s}>{s}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        )}
+                        <div className="space-y-2">
+                            <Label className="text-slate-300">Email contatti</Label>
+                            <Input
+                                type="email"
+                                value={form.email_contatto || ""}
+                                onChange={(e) => set("email_contatto")(e.target.value)}
+                                data-testid="annuncio-email-input"
+                                placeholder="Es. info@azienda.it"
+                                className={inputCls}
+                            />
+                        </div>
                     </div>
 
                     <div className="space-y-2">
@@ -598,7 +702,7 @@ function AnnuncioDialog({ meta, zoneDefault, annuncio, onCreated, onUpdated, onO
                                                 type="button"
                                                 onClick={() => removePendingPhoto(p.id)}
                                                 aria-label="Rimuovi foto"
-                                                className="absolute inset-0 flex items-center justify-center bg-navy/80 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                                                className="absolute inset-0 flex items-center justify-center bg-navy/80 text-brand opacity-0 group-hover:opacity-100 transition-opacity"
                                             >
                                                 <Trash2 className="h-4 w-4" />
                                             </button>
@@ -628,9 +732,9 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
     const [defaultCondizione, setDefaultCondizione] = useState("nuovo");
     const [dittaNome, setDittaNome] = useState("");
     const [dittaEmail, setDittaEmail] = useState("");
-    const [defaultCategoria, setDefaultCategoria] = useState("Bagno");
+    const [defaultCategoria, setDefaultCategoria] = useState("Vendita & Usato");
     const [defaultSottocategoria, setDefaultSottocategoria] = useState("");
-    const [defaultCategoriaSlug, setDefaultCategoriaSlug] = useState("bagno");
+    const [defaultCategoriaSlug, setDefaultCategoriaSlug] = useState("vendita-usato");
     const [customSubMode, setCustomSubMode] = useState(false);
     const [fileName, setFileName] = useState("");
     const [csvText, setCsvText] = useState("");
@@ -990,8 +1094,8 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                     </div>
 
                     {parseFatal && (
-                        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300 flex items-start gap-2" data-testid="bulk-csv-fatal-error">
-                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-400" />
+                        <div className="rounded-xl border border-brand/40 bg-brand/10 p-3 text-xs text-slate-200 flex items-start gap-2" data-testid="bulk-csv-fatal-error">
+                            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-brand" />
                             <span>{parseFatal}</span>
                         </div>
                     )}
@@ -999,27 +1103,27 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
                     {parseResult && (
                         <div className="space-y-3" data-testid="bulk-csv-preview">
                             <div className="flex flex-wrap items-center gap-3 text-xs">
-                                <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 font-semibold text-emerald-300" data-testid="bulk-csv-valid-count">
+                                <span className="rounded-lg bg-brand/15 border border-brand/30 px-2.5 py-1 font-semibold text-brand" data-testid="bulk-csv-valid-count">
                                     Prodotti pronti: {parseResult.validProducts.length}
                                 </span>
                                 <span className="rounded-lg bg-white/5 border border-white/10 px-2.5 py-1 text-slate-300">
                                     Righe totali nel CSV: {parseResult.totalRows}
                                 </span>
                                 {parseResult.errors.length > 0 && (
-                                    <span className="rounded-lg bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 font-semibold text-amber-300" data-testid="bulk-csv-error-count">
+                                    <span className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-semibold text-slate-200" data-testid="bulk-csv-error-count">
                                         Righe con errori: {parseResult.errors.length}
                                     </span>
                                 )}
                             </div>
 
                             {parseResult.errors.length > 0 && (
-                                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1 max-h-32 overflow-y-auto text-xs text-amber-200" data-testid="bulk-csv-errors-list">
-                                    <p className="font-semibold text-amber-300">Errori di formattazione rilevati (queste righe verranno ignorate):</p>
+                                <div className="rounded-xl border border-brand/30 bg-brand/10 p-3 space-y-1 max-h-32 overflow-y-auto text-xs text-slate-200" data-testid="bulk-csv-errors-list">
+                                    <p className="font-semibold text-brand">Errori di formattazione rilevati (queste righe verranno ignorate):</p>
                                     {parseResult.errors.slice(0, 15).map((err, idx) => (
                                         <p key={idx}>Riga {err.line}: {err.message}</p>
                                     ))}
                                     {parseResult.errors.length > 15 && (
-                                        <p className="text-amber-300/80">Altri {parseResult.errors.length - 15} errori non mostrati.</p>
+                                        <p className="text-slate-300">Altri {parseResult.errors.length - 15} errori non mostrati.</p>
                                     )}
                                 </div>
                             )}
@@ -1083,7 +1187,7 @@ function BulkCsvDialog({ meta, azienda, open, onOpenChange, onImported }) {
     );
 }
 
-function AnnuncioRow({ a, meta, onChange, onDelete }) {
+function AnnuncioRow({ a, meta, azienda, onChange, onDelete }) {
     const fileRef = useRef(null);
     const [uploading, setUploading] = useState(false);
     const noleggio = a.tipo === "noleggio";
@@ -1151,22 +1255,20 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
                                     noleggio
                                         ? "bg-brand/15 text-brand"
-                                        : isNuovo
-                                          ? "bg-sky-500/15 text-sky-300"
-                                          : "bg-emerald-500/15 text-emerald-400"
+                                        : "bg-white/10 text-slate-200"
                                 }`}
                             >
                                 {noleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
                                 {noleggio ? "Noleggio" : isNuovo ? "Marketplace Nuovo" : `Marketplace Usato · ${a.stato || "Buono"}`}
                             </span>
                             {a.venduto ? (
-                                <span data-testid={`my-annuncio-venduto-badge-${a.id}`} className="ml-2 inline-flex items-center rounded-full bg-red-500/20 text-red-400 border border-red-500/40 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide">Venduto</span>
+                                <span data-testid={`my-annuncio-venduto-badge-${a.id}`} className="ml-2 inline-flex items-center rounded-full bg-white/10 text-slate-200 border border-white/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide">Venduto</span>
                             ) : a.attivo === false || a.disponibile === false ? (
-                                <span data-testid={`my-annuncio-nascosto-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold">
+                                <span data-testid={`my-annuncio-nascosto-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-white/5 text-slate-400 border border-white/15 px-2 py-0.5 text-[11px] font-semibold">
                                     <EyeOff className="h-3 w-3" /> Nascosto
                                 </span>
                             ) : (
-                                <span data-testid={`my-annuncio-pubblicato-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold">
+                                <span data-testid={`my-annuncio-pubblicato-badge-${a.id}`} className="ml-2 inline-flex items-center gap-1 rounded-full bg-brand/15 text-brand border border-brand/30 px-2 py-0.5 text-[11px] font-semibold">
                                     <Eye className="h-3 w-3" /> Pubblicato
                                 </span>
                             )}
@@ -1183,18 +1285,18 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
                             </p>
                         </div>
                         <div className="flex items-center gap-3">
-                            <AnnuncioDialog meta={meta} annuncio={a} onUpdated={onChange} />
+                            <AnnuncioDialog meta={meta} azienda={azienda} annuncio={a} onUpdated={onChange} />
                             {!noleggio && !isPmProduct && (
                                 <Button size="sm" variant="outline" onClick={toggleVenduto} data-testid={`my-annuncio-venduto-${a.id}`}
-                                    className={`rounded-full h-8 ${a.venduto ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10" : "border-white/15 text-slate-300 hover:bg-white/10"}`}>
+                                    className={`rounded-full h-8 ${a.venduto ? "border-brand/40 text-brand hover:bg-brand/10" : "border-white/15 text-slate-300 hover:bg-white/10"}`}>
                                     {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> Rimetti</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Venduto</>}
                                 </Button>
                             )}
                             <label className="flex items-center gap-2 text-xs text-slate-300">
-                                {a.attivo ? <Eye className="h-3.5 w-3.5 text-emerald-400" /> : <EyeOff className="h-3.5 w-3.5 text-slate-500" />}
+                                {a.attivo ? <Eye className="h-3.5 w-3.5 text-brand" /> : <EyeOff className="h-3.5 w-3.5 text-slate-500" />}
                                 <Switch checked={!!a.attivo} onCheckedChange={toggleAttivo} data-testid={`my-annuncio-attivo-${a.id}`} className="data-[state=checked]:bg-brand" />
                             </label>
-                            <Button size="icon" variant="ghost" onClick={() => onDelete(a)} data-testid={`my-annuncio-delete-${a.id}`} aria-label="Elimina annuncio" className="text-slate-400 hover:text-red-400 hover:bg-white/5">
+                            <Button size="icon" variant="ghost" onClick={() => onDelete(a)} data-testid={`my-annuncio-delete-${a.id}`} aria-label="Elimina annuncio" className="text-slate-400 hover:text-white hover:bg-white/5">
                                 <Trash2 className="h-4 w-4" />
                             </Button>
                         </div>
@@ -1212,7 +1314,7 @@ function AnnuncioRow({ a, meta, onChange, onDelete }) {
                                     <div key={f.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/10" data-testid={`my-annuncio-foto-${f.id}`}>
                                         <img src={resolveFotoPath(f.path)} alt="" className="h-full w-full object-cover" />
                                         <button type="button" onClick={() => removeFoto(f.id)} aria-label="Elimina foto" data-testid={`my-annuncio-foto-delete-${f.id}`}
-                                            className="absolute inset-0 flex items-center justify-center bg-navy/80 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            className="absolute inset-0 flex items-center justify-center bg-navy/80 text-brand opacity-0 group-hover:opacity-100 transition-opacity">
                                             <Trash2 className="h-4 w-4" />
                                         </button>
                                     </div>
@@ -1380,6 +1482,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                     </Button>
                     <AnnuncioDialog
                         meta={meta}
+                        azienda={azienda}
                         zoneDefault={azienda?.zone?.[0] || azienda?.citta || azienda?.indirizzo || ""}
                         onCreated={(a) => {
                             if (a?.id) {
@@ -1401,15 +1504,15 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
             />
 
             {loadError && (
-                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="annunci-mine-error">
-                    <div className="flex items-start gap-2.5 text-sm text-red-200">
-                        <AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                <div className="rounded-2xl border border-brand/40 bg-brand/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="annunci-mine-error">
+                    <div className="flex items-start gap-2.5 text-sm text-slate-200">
+                        <AlertCircle className="h-5 w-5 text-brand shrink-0 mt-0.5" />
                         <div>
                             <p className="font-semibold text-white">Impossibile caricare i tuoi annunci</p>
-                            <p className="text-xs text-red-200/80 mt-0.5">{loadError}</p>
+                            <p className="text-xs text-slate-300 mt-0.5">{loadError}</p>
                         </div>
                     </div>
-                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-red-400/40 text-white hover:bg-red-500/20">
+                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-brand/40 text-white hover:bg-brand/20">
                         Riprova
                     </Button>
                 </div>
@@ -1427,12 +1530,12 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                     <p className="mt-3 text-sm text-slate-400">Nessun annuncio ancora. Pubblica il primo o importa il tuo catalogo prodotti tramite CSV.</p>
                 </div>
             )}
-            {items && items.map((a) => <AnnuncioRow key={a.id} a={a} meta={meta} onChange={replace} onDelete={remove} />)}
+            {items && items.map((a) => <AnnuncioRow key={a.id} a={a} meta={meta} azienda={azienda} onChange={replace} onDelete={remove} />)}
 
             <div className="pt-6 border-t border-white/10" data-testid="prenotazioni-azienda">
                 <h3 className="font-display font-bold text-white text-xl flex items-center gap-2">
                     <CalendarDays className="h-5 w-5 text-brand" /> Richieste di noleggio
-                    {inAttesa > 0 && <span className="rounded-full bg-amber-500/20 text-amber-400 text-xs font-bold px-2 py-0.5" data-testid="prenotazioni-in-attesa">{inAttesa} da gestire</span>}
+                    {inAttesa > 0 && <span className="rounded-full bg-brand/20 text-brand text-xs font-bold px-2 py-0.5" data-testid="prenotazioni-in-attesa">{inAttesa} da gestire</span>}
                 </h3>
                 <p className="mt-1 mb-4 text-sm text-slate-400">Conferma o rifiuta le date richieste dai privati: i giorni confermati o in attesa risultano occupati nel calendario.</p>
                 <PrenotazioniList items={prenotazioni} ruolo="azienda" onStato={cambiaStato} onAnnullaAzienda={annullaAzienda} />
@@ -1454,7 +1557,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                     </div>
                     <div className="flex justify-end gap-2 mt-4">
                         <Button type="button" variant="outline" onClick={() => setCancelTarget(null)} className="rounded-full border-white/20 text-white hover:bg-white/10">Indietro</Button>
-                        <Button type="button" disabled={cancelling} onClick={confirmAnnullaAzienda} className="rounded-full bg-red-600 hover:bg-red-500 text-white font-semibold">
+                        <Button type="button" disabled={cancelling} onClick={confirmAnnullaAzienda} className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
                             {cancelling ? "Annullamento…" : "Conferma annullamento"}
                         </Button>
                     </div>

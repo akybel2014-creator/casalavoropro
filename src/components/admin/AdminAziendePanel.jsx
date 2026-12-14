@@ -179,6 +179,7 @@ function emptyCompanyForm() {
         telefono: "",
         whatsapp: "",
         email: "",
+        pec: "",
         indirizzo: "",
         indirizzo_2: "",
         indirizzo_3: "",
@@ -593,6 +594,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             telefono: company.telefono || "",
             whatsapp: company.whatsapp || "",
             email: company.email || "",
+            pec: company.pec || "",
             indirizzo: company.indirizzo || "",
             indirizzo_2: company.indirizzo_2 || "",
             indirizzo_3: company.indirizzo_3 || "",
@@ -616,7 +618,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setNoleggioExpanded(false);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
-        setModalTestEmailTo(company.email || "");
+        setModalTestEmailTo(company.email || company.pec || "");
         setModalTestEmailResult(null);
         resetPasteBox();
         loadReviewsForCompany(company.id);
@@ -1258,11 +1260,22 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 })),
         ];
 
-        const cleanEmail = formModal.email.trim().toLowerCase();
+        const cleanEmail = String(formModal.email || "").trim().toLowerCase();
+        const cleanPec = String(formModal.pec || "").trim().toLowerCase();
+        const basicEmailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (cleanEmail && !basicEmailRe.test(cleanEmail)) {
+            toast.error("Formato Email ordinaria non valido.");
+            return;
+        }
+        if (cleanPec && !basicEmailRe.test(cleanPec)) {
+            toast.error("Formato Email PEC non valido.");
+            return;
+        }
         const wantsAccount = Boolean(formModal.create_account);
         const wantsWelcome = Boolean(formModal.send_welcome_email);
-        if (wantsAccount && (!cleanEmail || !cleanEmail.includes("@"))) {
-            toast.error("Inserisci un indirizzo email valido per l'artigiano.");
+        const accountEmail = cleanEmail || cleanPec;
+        if (wantsAccount && (!accountEmail || !basicEmailRe.test(accountEmail))) {
+            toast.error("Inserisci almeno un'Email ordinaria o Email PEC valida per creare l'account.");
             return;
         }
         if (wantsWelcome && !wantsAccount) {
@@ -1274,15 +1287,19 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             let hasInvalidDraft = false;
             const validatedDrafts = noleggioDrafts.map((draft) => {
                 const titoloOk = Boolean(String(draft.titolo || "").trim());
+                const modalita =
+                    draft.modalita_prezzo ||
+                    (draft.chiedi_info ? "chiedi_info" : draft.unita_misura === "ora" ? "ora" : "giorno");
+                const isChiediInfo = modalita === "chiedi_info";
                 const prezzoNum = draft.prezzo === "" || draft.prezzo === null ? NaN : Number(draft.prezzo);
-                const prezzoOk = Number.isFinite(prezzoNum) && prezzoNum >= 0;
+                const prezzoOk = isChiediInfo ? true : Number.isFinite(prezzoNum) && prezzoNum >= 0;
                 if (!titoloOk) {
                     hasInvalidDraft = true;
                     return { ...draft, error: "Inserisci il titolo del mezzo a noleggio oppure rimuovi il blocco." };
                 }
                 if (!prezzoOk) {
                     hasInvalidDraft = true;
-                    return { ...draft, error: "Inserisci un prezzo di noleggio valido (0 o superiore)." };
+                    return { ...draft, error: "Inserisci un prezzo di noleggio valido (0 o superiore) oppure scegli Chiedi info." };
                 }
                 return { ...draft, error: "" };
             });
@@ -1314,6 +1331,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 telefono: formModal.telefono.trim(),
                 whatsapp: formModal.whatsapp.trim(),
                 email: cleanEmail,
+                pec: cleanPec,
                 indirizzo: formModal.indirizzo.trim(),
                 indirizzo_2: formModal.indirizzo_2.trim(),
                 indirizzo_3: formModal.indirizzo_3.trim(),
@@ -1443,6 +1461,17 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                             draft.categoria_slug
                         );
                         const comuneVal = String(draft.comune || fallbackZone || "").trim();
+                        const modalita =
+                            draft.modalita_prezzo ||
+                            (draft.chiedi_info ? "chiedi_info" : draft.unita_misura === "ora" ? "ora" : "giorno");
+                        const isChiediInfo = modalita === "chiedi_info";
+                        const rawPrezzo = draft.prezzo !== "" && draft.prezzo !== null ? Number(draft.prezzo) : NaN;
+                        const cleanWhatsapp = String(
+                            draft.telefono_whatsapp || formModal.whatsapp || savedAziendaTelefono || ""
+                        ).trim();
+                        const cleanEmail = String(
+                            draft.email_contatto || savedCompany?.email || payload.email || ""
+                        ).trim();
 
                         await api.post(
                             "/admin/mercatino",
@@ -1451,16 +1480,23 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 azienda_id: savedAziendaId,
                                 azienda_nome: savedAziendaNome,
                                 azienda_telefono: savedAziendaTelefono,
+                                telefono_whatsapp: cleanWhatsapp,
+                                contatto_telefono: cleanWhatsapp,
+                                email_contatto: cleanEmail,
                                 azienda_verified: savedAziendaVerified,
                                 titolo: String(draft.titolo || "").trim(),
                                 descrizione: String(draft.descrizione || "").trim(),
-                                categoria: resolvedNode?.root_nome || draft.categoria || "Macchine, Utensili e Giardinaggio",
+                                categoria: resolvedNode?.root_nome || draft.categoria || "Movimentazione",
                                 sottocategoria: resolvedNode?.sub_path || draft.sottocategoria || null,
                                 categoria_slug: resolvedNode?.slug || draft.categoria_slug || null,
                                 comune: comuneVal,
                                 zona: comuneVal,
-                                prezzo: Number(draft.prezzo),
-                                unita_misura: draft.unita_misura || "giorno",
+                                modalita_prezzo: modalita,
+                                chiedi_info: isChiediInfo,
+                                prezzo: isChiediInfo
+                                    ? (Number.isFinite(rawPrezzo) && rawPrezzo > 0 ? rawPrezzo : null)
+                                    : rawPrezzo,
+                                unita_misura: modalita === "ora" ? "ora" : "giorno",
                                 cauzione: draft.cauzione !== "" && draft.cauzione !== null ? Number(draft.cauzione) : null,
                                 immagine_url: immagineUrl,
                                 foto: allFoto,
@@ -2234,7 +2270,15 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                         <span>{az.email}</span>
                                                     </div>
                                                 )}
-                                                {!az.telefono && !az.email && (
+                                                {az.pec && (
+                                                    <div className="flex items-center gap-1.5 break-all" data-testid={`admin-azienda-pec-${az.id}`}>
+                                                        <span className="inline-flex items-center rounded border border-brand/40 bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand shrink-0">
+                                                            PEC
+                                                        </span>
+                                                        <span className="text-slate-200">{az.pec}</span>
+                                                    </div>
+                                                )}
+                                                {!az.telefono && !az.email && !az.pec && (
                                                     <span className="text-slate-500">Nessun contatto</span>
                                                 )}
                                             </td>
@@ -2786,24 +2830,6 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label className="text-slate-300">
-                                        Email artigiano {formModal.create_account ? "*" : ""}
-                                    </Label>
-                                    <Input
-                                        type="email"
-                                        required={Boolean(formModal.create_account)}
-                                        value={formModal.email}
-                                        onChange={(e) => {
-                                            const nextEmail = e.target.value;
-                                            setFormModal((p) => ({ ...p, email: nextEmail }));
-                                            setModalTestEmailTo(nextEmail);
-                                        }}
-                                        placeholder="artigiano@azienda.it"
-                                        data-testid="admin-azienda-input-email"
-                                        className="bg-navy/80 border-white/10 text-white"
-                                    />
-                                </div>
-                                <div className="space-y-1.5">
                                     <Label className="text-slate-300">Sito web</Label>
                                     <Input
                                         value={formModal.sito}
@@ -2812,7 +2838,52 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                         className="bg-navy/80 border-white/10 text-white"
                                     />
                                 </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300">
+                                        Email (ordinaria)
+                                    </Label>
+                                    <Input
+                                        type="email"
+                                        value={formModal.email}
+                                        onChange={(e) => {
+                                            const nextEmail = e.target.value;
+                                            setFormModal((p) => ({ ...p, email: nextEmail }));
+                                            setModalTestEmailTo(nextEmail || formModal.pec || "");
+                                        }}
+                                        placeholder="info@azienda.it"
+                                        data-testid="admin-azienda-input-email"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-300 flex items-center gap-1.5">
+                                        <span>Email PEC</span>
+                                        <span className="rounded border border-brand/35 bg-brand/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand">
+                                            PEC
+                                        </span>
+                                    </Label>
+                                    <Input
+                                        type="email"
+                                        value={formModal.pec || ""}
+                                        onChange={(e) => {
+                                            const nextPec = e.target.value;
+                                            setFormModal((p) => ({ ...p, pec: nextPec }));
+                                            if (!formModal.email) {
+                                                setModalTestEmailTo(nextPec);
+                                            }
+                                        }}
+                                        placeholder="azienda@pec.it"
+                                        data-testid="admin-azienda-input-pec"
+                                        className="bg-navy/80 border-white/10 text-white"
+                                    />
+                                </div>
                             </div>
+
+                            {formModal.create_account && (
+                                <p className="text-[11px] text-slate-400">
+                                    Per generare le credenziali di accesso è necessario indicare almeno un indirizzo tra Email (ordinaria) ed Email PEC.
+                                </p>
+                            )}
 
                             {/* Accesso artigiano, email di prova e password temporanea */}
                             <div
@@ -2838,9 +2909,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Input
                                             type="email"
-                                            value={modalTestEmailTo || formModal.email}
+                                            value={modalTestEmailTo || formModal.email || formModal.pec || ""}
                                             onChange={(e) => setModalTestEmailTo(e.target.value)}
-                                            placeholder="Email destinatario per test (es. artigiano@azienda.it)"
+                                            placeholder="Email destinatario per test (es. info@azienda.it)"
                                             data-testid="admin-azienda-test-email-input"
                                             className="flex-1 min-w-[200px] h-9 bg-navy/80 border-white/10 text-white text-xs"
                                         />
@@ -2851,7 +2922,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             disabled={modalTestEmailBusy}
                                             onClick={() =>
                                                 handleSendTestEmail({
-                                                    targetEmail: modalTestEmailTo || formModal.email,
+                                                    targetEmail: modalTestEmailTo || formModal.email || formModal.pec || "",
                                                     companyName: formModal.nome,
                                                     setBusy: setModalTestEmailBusy,
                                                     setResult: setModalTestEmailResult,
@@ -3743,6 +3814,8 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 existingBusyId={existingNoleggioBusyId}
                                 meta={annunciMeta}
                                 defaultZone={formModal.zoneText}
+                                defaultWhatsapp={formModal.whatsapp || formModal.telefono}
+                                defaultEmail={formModal.email}
                             />
 
                             <div className="flex justify-end gap-3 pt-3">

@@ -58,6 +58,7 @@ import {
   isJsonColumn,
   isNeonConfiguredCore,
   isValidAnnuncioCategory,
+  isValidOptionalEmailCore,
   mapAziendaRow,
   mapCompanyReviewRow,
   mapInterventoRow,
@@ -71,10 +72,12 @@ import {
   mapRispostaRow,
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
+  normalizeCompanyEmailAndPec,
   normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
+  normalizeNoleggioPricingCore,
   normalizeNeonConnectionString,
   normalizeNullableId,
   normalizeProductCondizione,
@@ -831,10 +834,13 @@ function isMercatinoRowOwnedEdge(
   return false;
 }
 
-function calcolaTotaleEdge(prezzo: number, unita: string, giorni: number): number {
-  if (unita === "settimana") return Math.round(prezzo * Math.ceil(giorni / 7) * 100) / 100;
-  if (unita === "mese") return Math.round(prezzo * Math.ceil(giorni / 30) * 100) / 100;
-  return Math.round(prezzo * giorni * 100) / 100;
+function calcolaTotaleEdge(prezzo: number | null | undefined, unita: string, giorni: number): number {
+  const p = Number(prezzo);
+  if (!Number.isFinite(p) || p <= 0) return 0;
+  if (unita === "ora") return Math.round(p * giorni * 8 * 100) / 100;
+  if (unita === "settimana") return Math.round(p * Math.ceil(giorni / 7) * 100) / 100;
+  if (unita === "mese") return Math.round(p * Math.ceil(giorni / 30) * 100) / 100;
+  return Math.round(p * giorni * 100) / 100;
 }
 
 function calcolaCaparraEdge(totale: number): number {
@@ -1252,7 +1258,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         if (q) {
           conditions.push(
-            `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
+            `(id::text ILIKE $${pIdx} OR COALESCE(nome, '') ILIKE $${pIdx} OR COALESCE(email, '') ILIKE $${pIdx} OR COALESCE(pec, '') ILIKE $${pIdx} OR COALESCE(piva, '') ILIKE $${pIdx} OR COALESCE(indirizzo, '') ILIKE $${pIdx} OR COALESCE(indirizzo_2, '') ILIKE $${pIdx} OR COALESCE(indirizzo_3, '') ILIKE $${pIdx} OR COALESCE(zone::text, '') ILIKE $${pIdx})`
           );
           params.push(`%${q}%`);
           pIdx++;
@@ -1468,7 +1474,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const descrizione = String(b.descrizione || "").trim();
         const telefono = String(b.telefono || "").trim();
         const tipoTelefono = String(b.tipo_telefono || "").trim();
-        const email = String(b.email || "").trim().toLowerCase();
+        const { email, pec } = normalizeCompanyEmailAndPec(
+          b.email ?? b.email_ordinaria ?? "",
+          b.pec ?? b.email_pec ?? "",
+          { autoClassifyFromEmail: false }
+        );
+        if (!isValidOptionalEmailCore(email)) {
+          return jsonRes({ detail: "Indirizzo Email ordinaria non valido." }, 400);
+        }
+        if (!isValidOptionalEmailCore(pec)) {
+          return jsonRes({ detail: "Indirizzo Email PEC non valido." }, 400);
+        }
         const indirizzo = String(b.indirizzo || "").trim();
         if (!indirizzo) {
           return jsonRes({ detail: "L'indirizzo principale / sede legale è obbligatorio." }, 400);
@@ -1497,8 +1513,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const emergenzeTelefono = String(b.emergenze_telefono || "").trim();
         const isPublic = Boolean(b.is_public);
         const createdByAdmin = !isPublic;
+        const accountEmail = email || pec;
         const shouldCreateAccount =
-          b.create_account !== undefined ? Boolean(b.create_account) : Boolean(email);
+          b.create_account !== undefined ? Boolean(b.create_account) : Boolean(accountEmail);
         const sendWelcomeEmail = Boolean(b.send_welcome_email);
         const createdAt = nowIsoCore();
 
@@ -1508,9 +1525,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             400
           );
         }
-        if (shouldCreateAccount && !isValidEmail(email)) {
+        if (shouldCreateAccount && !isValidEmail(accountEmail)) {
           return jsonRes(
-            { detail: "Inserisci un indirizzo email valido dell'artigiano per generare l'account." },
+            { detail: "Inserisci un indirizzo Email ordinaria o PEC valido per generare l'account." },
             400
           );
         }
@@ -1520,7 +1537,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (shouldCreateAccount) {
           const prov = await provisionArtisanProfileEdge({
             schemaMeta,
-            email,
+            email: accountEmail,
             nome,
             telefono,
           });
@@ -1544,16 +1561,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const inserted = await edgeQuery(
           `INSERT INTO aziende (
              id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, tipo_telefono,
-             email, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
+             email, pec, indirizzo, indirizzo_2, indirizzo_3, sito, whatsapp, logo_url, foto, docs,
              verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
              plan, piano, subscription_status, founder50, emergenze, emergenze_weekend, emergenze_notturno,
              emergenze_telefono, location, attivo, suspended, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-             $11, $12, $13, $14, $15, $16, $17, $18::jsonb, '[]'::jsonb,
-             $19, $19, $19, $20, $19, $21, $22, $23::timestamptz,
-             $24, $24, $25, FALSE, $26, $27, $28,
-             $29, $30::jsonb, $31, $32, $33, $34::timestamptz
+             $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, '[]'::jsonb,
+             $20, $20, $20, $21, $20, $22, $23, $24::timestamptz,
+             $25, $25, $26, FALSE, $27, $28, $29,
+             $30, $31::jsonb, $32, $33, $34, $35::timestamptz
            )
            RETURNING *`,
           [
@@ -1568,6 +1585,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             telefono,
             tipoTelefono,
             email,
+            pec,
             indirizzo,
             indirizzo2,
             indirizzo3,
@@ -1607,7 +1625,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         let welcomeEmailStatus: any = null;
         if (shouldCreateAccount && sendWelcomeEmail) {
           const emailRes = await sendWelcomeCredentialsEmail({
-            to: email,
+            to: accountEmail,
             companyName: nome,
             loginUrl,
             temporaryPassword: generatedTempPassword,
@@ -1630,7 +1648,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             credentials: shouldCreateAccount
               ? {
                   profile_id: ownerId,
-                  email,
+                  email: accountEmail,
                   temporary_password: generatedTempPassword,
                   login_url: loginUrl,
                   deve_cambiare_password: true,
@@ -1657,7 +1675,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!az) {
           return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         }
-        const targetEmail = String(b.email || az.email || "").trim().toLowerCase();
+        const targetEmail = String(b.email || az.email || az.pec || "").trim().toLowerCase();
         if (!isValidEmail(targetEmail)) {
           return jsonRes({ detail: "Inserisci un indirizzo email valido per l'artigiano." }, 400);
         }
@@ -1690,9 +1708,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           }
           profileId = prov.profileId;
           tempPassword = prov.temporaryPassword;
+          const isTargetPecOnly = Boolean(az.pec && String(az.pec).trim().toLowerCase() === targetEmail && !String(az.email || "").trim());
           await edgeQuery(
-            `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
-            [profileId, targetEmail, aziendaId]
+            isTargetPecOnly
+              ? `UPDATE aziende SET owner_id = $1, is_claimed = TRUE WHERE id::text = $2`
+              : `UPDATE aziende SET owner_id = $1, email = $2, is_claimed = TRUE WHERE id::text = $3`,
+            isTargetPecOnly ? [profileId, aziendaId] : [profileId, targetEmail, aziendaId]
           );
         }
 
@@ -1735,7 +1756,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       const adminAzMatch = path.match(/^\/admin\/aziende\/([^/]+)$/);
-      if (adminAzMatch && method === "PUT") {
+      if (adminAzMatch && (method === "PUT" || method === "PATCH")) {
         if (!isNeonConfiguredCore()) {
           return jsonRes({ detail: "Database Neon non configurato sul server." }, 400);
         }
@@ -1816,7 +1837,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             : nextPremium
               ? "active"
               : "none";
-        const nextEmail = b.email !== undefined ? String(b.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+        const hasEmailIn = b.email !== undefined || b.email_ordinaria !== undefined;
+        const hasPecIn = b.pec !== undefined || b.email_pec !== undefined;
+        const nextEmail = hasEmailIn
+          ? String(b.email ?? b.email_ordinaria ?? "").trim().toLowerCase()
+          : String(cur.email || "").trim().toLowerCase();
+        const nextPec = hasPecIn
+          ? String(b.pec ?? b.email_pec ?? "").trim().toLowerCase()
+          : String(cur.pec || "").trim().toLowerCase();
+        if (!isValidOptionalEmailCore(nextEmail)) {
+          return jsonRes({ detail: "Indirizzo Email ordinaria non valido." }, 400);
+        }
+        if (!isValidOptionalEmailCore(nextPec)) {
+          return jsonRes({ detail: "Indirizzo Email PEC non valido." }, 400);
+        }
         const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
 
         const generateCredentials = Boolean(b.generate_credentials || b.create_account);
@@ -1827,6 +1861,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             400
           );
         }
+        const accountEmail = nextEmail || nextPec;
+        if (generateCredentials && !isValidEmail(accountEmail)) {
+          return jsonRes(
+            { detail: "Inserisci un indirizzo Email ordinaria o PEC valido per generare l'account." },
+            400
+          );
+        }
 
         let nextOwnerId = cur.owner_id || null;
         let nextIsClaimed = Boolean(cur.is_claimed);
@@ -1834,7 +1875,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (generateCredentials) {
           const prov = await provisionArtisanProfileEdge({
             schemaMeta,
-            email: nextEmail,
+            email: accountEmail,
             nome: nextNome,
             telefono: nextTelefono,
           });
@@ -1875,33 +1916,34 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              telefono = $7,
              tipo_telefono = $8,
              email = $9,
-             indirizzo = $10,
-             indirizzo_2 = $11,
-             indirizzo_3 = $12,
-             sito = $13,
-             whatsapp = $14,
-             logo_url = $15,
-             foto = $16::jsonb,
-             emergenze = $17,
-             emergenze_weekend = $18,
-             emergenze_notturno = $19,
-             emergenze_telefono = $20,
-             verified = $21,
-             verificato = $21,
-             verificata = $21,
-             is_verified = $21,
-             verification_status = $22,
-             verified_at = $23::timestamptz,
-             plan = $24,
-             piano = $24,
-             is_premium = $25,
-             subscription_status = $26,
-             attivo = $27,
-             suspended = $28,
-             owner_id = $29,
-             is_claimed = $30,
-             location = $31::jsonb
-           WHERE id::text = $32
+             pec = $10,
+             indirizzo = $11,
+             indirizzo_2 = $12,
+             indirizzo_3 = $13,
+             sito = $14,
+             whatsapp = $15,
+             logo_url = $16,
+             foto = $17::jsonb,
+             emergenze = $18,
+             emergenze_weekend = $19,
+             emergenze_notturno = $20,
+             emergenze_telefono = $21,
+             verified = $22,
+             verificato = $22,
+             verificata = $22,
+             is_verified = $22,
+             verification_status = $23,
+             verified_at = $24::timestamptz,
+             plan = $25,
+             piano = $25,
+             is_premium = $26,
+             subscription_status = $27,
+             attivo = $28,
+             suspended = $29,
+             owner_id = $30,
+             is_claimed = $31,
+             location = $32::jsonb
+           WHERE id::text = $33
            RETURNING *`,
           [
             nextNome,
@@ -1913,6 +1955,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextTelefono,
             b.tipo_telefono !== undefined ? String(b.tipo_telefono).trim() : cur.tipo_telefono || "",
             nextEmail,
+            nextPec,
             nextIndirizzo,
             nextIndirizzo2,
             nextIndirizzo3,
@@ -1946,7 +1989,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         let welcomeEmailStatus: any = null;
         if (generateCredentials && sendWelcomeEmail) {
           const emailRes = await sendWelcomeCredentialsEmail({
-            to: nextEmail,
+            to: accountEmail,
             companyName: nextNome,
             loginUrl,
             temporaryPassword: generatedTempPassword,
@@ -1967,7 +2010,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           credentials: generateCredentials
             ? {
                 profile_id: nextOwnerId,
-                email: nextEmail,
+                email: accountEmail,
                 temporary_password: generatedTempPassword,
                 login_url: loginUrl,
                 deve_cambiare_password: true,
@@ -2409,13 +2452,21 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pIdx++;
         }
 
-        const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+        const whereSql = conditions.length > 0 ? `WHERE ${conditions.map((c) => `m.${c}`).join(" AND ")}` : "";
         const [listRes, totalRes, countsRes] = await Promise.all([
           edgeQuery(
-            `SELECT * FROM mercatino ${whereSql} ORDER BY created_at DESC, titolo ASC LIMIT $${pIdx++} OFFSET $${pIdx++}`,
+            `SELECT m.*,
+                    COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                    COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                    COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+             FROM mercatino m
+             LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+             ${whereSql}
+             ORDER BY m.created_at DESC, m.titolo ASC
+             LIMIT $${pIdx++} OFFSET $${pIdx++}`,
             [...params, limit, offset]
           ),
-          edgeQuery(`SELECT COUNT(*)::int AS total FROM mercatino ${whereSql}`, params),
+          edgeQuery(`SELECT COUNT(*)::int AS total FROM mercatino m ${whereSql}`, params),
           edgeQuery(
             `SELECT
                COUNT(*)::int AS all_total,
@@ -2505,20 +2556,37 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : "usato";
         const isNoleggio = tipo === "noleggio";
         const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-        const prezzo = Number(b.prezzo);
-        if (!Number.isFinite(prezzo) || prezzo < 0) {
-          return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+        if (!isNoleggio) {
+          const pNum = Number(b.prezzo);
+          if (!Number.isFinite(pNum) || pNum < 0) {
+            return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+          }
+        } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+          const pRaw = Number(b.prezzo);
+          if (Number.isFinite(pRaw) && pRaw < 0) {
+            return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+          }
         }
+        const pricing = normalizeNoleggioPricingCore({
+          tipo,
+          prezzo: b.prezzo,
+          unita: b.unita,
+          unita_misura: b.unita_misura,
+          modalita_prezzo: b.modalita_prezzo,
+          chiedi_info: b.chiedi_info,
+        });
+        const prezzo = pricing.prezzo;
+        const defaultCat = isNoleggio ? "Edilizia" : "Vendita & Usato";
 
-        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || "Bagno", b.sottocategoria, b.categoria_slug);
-        const categoria = catFields.categoria || "Bagno";
+        const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || defaultCat, b.sottocategoria, b.categoria_slug);
+        const categoria = catFields.categoria || defaultCat;
         const sottocategoria = catFields.sottocategoria;
         const categoriaSlug = catFields.categoria_slug;
         const categoriaPath = catFields.categoria_path;
         let comune = String(b.comune || b.zona || "").trim();
         let zona = String(b.zona || b.comune || "").trim();
         const descrizione = String(b.descrizione || "").trim();
-        const unita = String(b.unita_misura || b.unita || (isNoleggio ? "giorno" : "fisso")).trim();
+        const unita = pricing.unita;
         const stato = isNoleggio
           ? (b.stato ? String(b.stato).trim() : null)
           : condizione === "nuovo"
@@ -2535,6 +2603,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         let aziendaVerified = Boolean(b.azienda_verified);
         let aziendaTelefono = String(b.azienda_telefono || b.contatto_telefono || "").trim();
         let contattoTelefono = String(b.contatto_telefono || b.azienda_telefono || "").trim();
+        let telefonoWhatsapp = String(b.telefono_whatsapp ?? b.whatsapp ?? "").trim();
+        let emailContatto = String(b.email_contatto ?? b.azienda_email ?? "").trim().toLowerCase();
         let rawOwnerId = normalizeNullableId(b.owner_id);
 
         if (rawAziendaId && !venditorePrivato) {
@@ -2545,11 +2615,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             aziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
             if (!aziendaTelefono) aziendaTelefono = String(azRow.telefono || "");
             if (!contattoTelefono) contattoTelefono = String(azRow.telefono || "");
+            if (!telefonoWhatsapp) telefonoWhatsapp = String(azRow.whatsapp || azRow.telefono || "").trim();
+            if (!emailContatto) emailContatto = String(azRow.email || "").trim().toLowerCase();
             if (!comune && Array.isArray(azRow.zone) && azRow.zone[0]) comune = String(azRow.zone[0] || "").trim();
             if (!zona && Array.isArray(azRow.zone) && azRow.zone[0]) zona = String(azRow.zone[0] || "").trim();
             if (!rawOwnerId) rawOwnerId = normalizeNullableId(azRow.owner_id);
           }
         }
+        if (!telefonoWhatsapp) telefonoWhatsapp = contattoTelefono || aziendaTelefono;
 
         const foto = normalizeJsonb(b.foto, [], "foto");
         const immagineUrl = b.immagine_url ? String(b.immagine_url).trim() : foto[0]?.path || null;
@@ -2565,15 +2638,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, stato, condizione, cauzione, disponibile, attivo, venduto,
-             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, $19, $20,
-             $21, $22, $23, $24, $25,
-             $26, $27, $28, $29::jsonb, TRUE, $30::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
+             $23, $24, $25, $26, $27, $28, $29,
+             $30, $31, $32, $33::jsonb, TRUE, $34::timestamptz
            )
            RETURNING *`,
           [
@@ -2591,6 +2664,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             prezzo,
             unita,
             unita,
+            pricing.modalita_prezzo,
+            pricing.chiedi_info,
             stato,
             condizione,
             cauzione,
@@ -2602,6 +2677,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             venditorePrivato ? false : aziendaVerified,
             aziendaTelefono,
             contattoTelefono,
+            telefonoWhatsapp,
+            emailContatto,
             venditorePrivato,
             ownerIdParam,
             immagineUrl,
@@ -2643,8 +2720,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             : nextTipo === "nuovo"
               ? "nuovo"
               : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
-        const nextPrezzo = b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo);
-        if (!Number.isFinite(nextPrezzo) || nextPrezzo < 0) {
+        if (nextTipo !== "noleggio" && b.prezzo !== undefined) {
+          const pNum = Number(b.prezzo);
+          if (!Number.isFinite(pNum) || pNum < 0) {
+            return jsonRes({ detail: "Prezzo non valido." }, 400);
+          }
+        }
+        const pricing =
+          nextTipo === "noleggio"
+            ? normalizeNoleggioPricingCore({
+                tipo: "noleggio",
+                prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : cur.prezzo,
+                unita: b.unita !== undefined ? b.unita : cur.unita,
+                unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
+                modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
+                chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+              })
+            : {
+                prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+                unita: "fisso",
+                modalita_prezzo: "fisso" as const,
+                chiedi_info: false,
+              };
+        const nextPrezzo = pricing.prezzo;
+        if (nextTipo !== "noleggio" && (!Number.isFinite(nextPrezzo) || Number(nextPrezzo) < 0)) {
           return jsonRes({ detail: "Prezzo non valido." }, 400);
         }
         const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
@@ -2666,19 +2765,36 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           b.contatto_telefono !== undefined ? String(b.contatto_telefono || "").trim() : String(cur.contatto_telefono || "");
         let nextAzTel =
           b.azienda_telefono !== undefined ? String(b.azienda_telefono || "").trim() : String(cur.azienda_telefono || "");
+        let nextWhatsapp =
+          b.telefono_whatsapp !== undefined
+            ? String(b.telefono_whatsapp || "").trim()
+            : b.whatsapp !== undefined
+              ? String(b.whatsapp || "").trim()
+              : String(cur.telefono_whatsapp || "");
+        let nextEmailContatto =
+          b.email_contatto !== undefined
+            ? String(b.email_contatto || "").trim().toLowerCase()
+            : b.azienda_email !== undefined
+              ? String(b.azienda_email || "").trim().toLowerCase()
+              : String(cur.email_contatto || "").trim().toLowerCase();
 
-        if (b.azienda_id !== undefined && nextAziendaId && !nextVenditorePrivato) {
-          const azRes = await edgeQuery(`SELECT nome, is_verified, verificata, verified, telefono FROM aziende WHERE id::text = $1 LIMIT 1`, [
+        if (nextAziendaId && !nextVenditorePrivato && (b.azienda_id !== undefined || !nextWhatsapp || !nextEmailContatto)) {
+          const azRes = await edgeQuery(`SELECT nome, is_verified, verificata, verified, telefono, whatsapp, email FROM aziende WHERE id::text = $1 LIMIT 1`, [
             nextAziendaId,
           ]);
           if (azRes.rows[0]) {
             const azRow = azRes.rows[0];
-            if (b.azienda_nome === undefined || !nextAziendaNome) nextAziendaNome = String(azRow.nome || "");
-            nextAziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
-            if (!nextAzTel) nextAzTel = String(azRow.telefono || "");
-            if (!nextContattoTel) nextContattoTel = String(azRow.telefono || "");
+            if (b.azienda_id !== undefined) {
+              if (b.azienda_nome === undefined || !nextAziendaNome) nextAziendaNome = String(azRow.nome || "");
+              nextAziendaVerified = Boolean(azRow.is_verified ?? azRow.verificata ?? azRow.verified);
+              if (!nextAzTel) nextAzTel = String(azRow.telefono || "");
+              if (!nextContattoTel) nextContattoTel = String(azRow.telefono || "");
+            }
+            if (!nextWhatsapp) nextWhatsapp = String(azRow.whatsapp || azRow.telefono || "").trim();
+            if (!nextEmailContatto) nextEmailContatto = String(azRow.email || "").trim().toLowerCase();
           }
         }
+        if (!nextWhatsapp) nextWhatsapp = nextContattoTel || nextAzTel;
         if (nextVenditorePrivato) {
           nextAziendaId = null;
           nextAziendaVerified = false;
@@ -2687,10 +2803,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           ? null
           : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", nextAziendaId, { allowNull: true });
 
-        const nextUnita =
-          b.unita_misura !== undefined || b.unita !== undefined
-            ? String(b.unita_misura ?? b.unita).trim()
-            : String(cur.unita_misura || cur.unita || (nextTipo === "noleggio" ? "giorno" : "fisso"));
+        const nextUnita = pricing.unita;
         const nextFoto = b.foto !== undefined ? normalizeJsonb(b.foto, [], "foto") : cur.foto || [];
         const nextImmagineUrl =
           b.immagine_url !== undefined ? (b.immagine_url ? String(b.immagine_url).trim() : null) : cur.immagine_url || null;
@@ -2702,7 +2815,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? null
               : Number(b.cauzione)
             : cur.cauzione;
-        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria || "Bagno";
+        const defaultCat = nextTipo === "noleggio" ? "Edilizia" : "Vendita & Usato";
+        const catInput = b.categoria !== undefined ? b.categoria : cur.categoria || defaultCat;
         const subInput = b.sottocategoria !== undefined ? b.sottocategoria : cur.sottocategoria;
         const slugInput =
           b.categoria_slug !== undefined
@@ -2734,27 +2848,31 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              prezzo = $11,
              unita = $12,
              unita_misura = $12,
-             stato = $13,
-             condizione = $14,
-             cauzione = $15,
-             disponibile = $16,
-             attivo = $17,
-             venduto = $18,
-             azienda_id = $19,
-             azienda_nome = $20,
-             azienda_verified = $21,
-             azienda_telefono = $22,
-             contatto_telefono = $23,
-             venditore_privato = $24,
-             immagine_url = $25,
-             foto = $26::jsonb
-           WHERE id::text = $27
+             modalita_prezzo = $13,
+             chiedi_info = $14,
+             stato = $15,
+             condizione = $16,
+             cauzione = $17,
+             disponibile = $18,
+             attivo = $19,
+             venduto = $20,
+             azienda_id = $21,
+             azienda_nome = $22,
+             azienda_verified = $23,
+             azienda_telefono = $24,
+             contatto_telefono = $25,
+             telefono_whatsapp = $26,
+             email_contatto = $27,
+             venditore_privato = $28,
+             immagine_url = $29,
+             foto = $30::jsonb
+           WHERE id::text = $31
            RETURNING *`,
           [
             nextTipo,
             nextTitolo,
             b.descrizione !== undefined ? String(b.descrizione) : cur.descrizione || "",
-            catFields.categoria || "Bagno",
+            catFields.categoria || defaultCat,
             catFields.sottocategoria,
             nextCatId,
             catFields.categoria_slug,
@@ -2763,6 +2881,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextZona,
             nextPrezzo,
             nextUnita,
+            pricing.modalita_prezzo,
+            pricing.chiedi_info,
             nextStato,
             nextCondizione,
             nextCauzione,
@@ -2774,6 +2894,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextAziendaVerified,
             nextAzTel,
             nextContattoTel,
+            nextWhatsapp,
+            nextEmailContatto,
             nextVenditorePrivato,
             nextImmagineUrl,
             JSON.stringify(nextFoto),
@@ -3098,9 +3220,27 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               return jsonRes({ detail: "Massimo 500 righe per singola importazione." }, 400);
             }
 
+            const rowOverrides =
+              body.row_overrides && typeof body.row_overrides === "object" && !Array.isArray(body.row_overrides)
+                ? body.row_overrides
+                : undefined;
             const normalized = parsedRows.map((r, idx) => {
               try {
-                return normalizeImportRow(table, r);
+                const base = normalizeImportRow(table, r);
+                const ov = rowOverrides?.[String(idx)];
+                if (table === "aziende" && ov && typeof ov === "object") {
+                  const nextEmail = ov.email !== undefined ? String(ov.email || "").trim().toLowerCase() : base.email;
+                  const nextPec = ov.pec !== undefined ? String(ov.pec || "").trim().toLowerCase() : base.pec;
+                  if (!isValidOptionalEmailCore(nextEmail)) {
+                    throw new Error(`Email ordinaria non valida: "${nextEmail}".`);
+                  }
+                  if (!isValidOptionalEmailCore(nextPec)) {
+                    throw new Error(`Email PEC non valida: "${nextPec}".`);
+                  }
+                  base.email = nextEmail;
+                  base.pec = nextPec;
+                }
+                return base;
               } catch (e: any) {
                 throw new Error(`Riga ${idx + 1}: ${e?.message || "dati non validi"}`);
               }
@@ -3154,6 +3294,48 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                   // tabella opzionale se non ancora migrata
                 }
               }
+
+              const azIds = Array.from(
+                new Set(
+                  normalized
+                    .filter((r) => !r.venditore_privato && r.azienda_id)
+                    .map((r) => String(r.azienda_id).trim())
+                )
+              );
+              if (azIds.length > 0) {
+                try {
+                  const azRes = await edgeQuery(
+                    `SELECT id, nome, telefono, whatsapp, email, zone, owner_id, verified, verificata, is_verified
+                     FROM aziende
+                     WHERE id::text = ANY($1::text[])`,
+                    [azIds]
+                  );
+                  const azById = new Map<string, any>();
+                  for (const a of azRes.rows) {
+                    if (a?.id !== undefined && a?.id !== null) {
+                      azById.set(String(a.id), a);
+                    }
+                  }
+                  for (const row of normalized) {
+                    if (row.venditore_privato || !row.azienda_id) continue;
+                    const az = azById.get(String(row.azienda_id).trim());
+                    if (!az) continue;
+                    if (!row.azienda_nome) row.azienda_nome = String(az.nome || "");
+                    row.azienda_verified = Boolean(az.is_verified ?? az.verificata ?? az.verified ?? row.azienda_verified);
+                    if (!row.azienda_telefono) row.azienda_telefono = String(az.telefono || "");
+                    if (!row.contatto_telefono) row.contatto_telefono = String(az.telefono || "");
+                    if (!row.telefono_whatsapp) {
+                      row.telefono_whatsapp = String(az.whatsapp || az.telefono || row.contatto_telefono || "").trim();
+                    }
+                    if (!row.email_contatto) row.email_contatto = String(az.email || "").trim().toLowerCase();
+                    if (!row.comune && Array.isArray(az.zone) && az.zone[0]) row.comune = String(az.zone[0] || "").trim();
+                    if (!row.zona && Array.isArray(az.zone) && az.zone[0]) row.zona = String(az.zone[0] || "").trim();
+                    if (!row.owner_id && az.owner_id) row.owner_id = String(az.owner_id);
+                  }
+                } catch {
+                  // ignora se lettura aziende fallisce
+                }
+              }
             }
             const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
             const txResults = await sql.transaction((txn) =>
@@ -3199,6 +3381,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         // Importazione singola artigiano con reset_token (48h) e invio link via Resend
         const nomeDitta = String(body.nome_ditta ?? body.nome ?? "").trim();
         const email = String(body.email || "").trim().toLowerCase();
+        const pec = String(body.pec ?? body.email_pec ?? "").trim().toLowerCase();
         const categoria = String(body.categoria || "").trim();
         const citta = String(body.citta || "").trim();
         const recensioniRaw = normalizeJsonb(body.recensioni, [], "array");
@@ -3271,8 +3454,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!nomeDitta) {
           return jsonRes({ detail: "Il nome della ditta è obbligatorio." }, 400);
         }
-        if (!isValidEmail(email)) {
-          return jsonRes({ detail: "Inserisci un indirizzo email valido per l'artigiano." }, 400);
+        if (!isValidOptionalEmailCore(email)) {
+          return jsonRes({ detail: "Indirizzo Email ordinaria non valido." }, 400);
+        }
+        if (!isValidOptionalEmailCore(pec)) {
+          return jsonRes({ detail: "Indirizzo Email PEC non valido." }, 400);
+        }
+        const accountEmail = email || pec;
+        if (!isValidEmail(accountEmail)) {
+          return jsonRes({ detail: "Inserisci almeno un indirizzo Email ordinaria o PEC valido per l'artigiano." }, 400);
         }
         if (!isNeonConfiguredCore()) {
           return jsonRes(
@@ -3287,7 +3477,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
           const existingProf = await edgeQuery(
             `SELECT id, role FROM profili WHERE LOWER(email) = $1 LIMIT 1`,
-            [email]
+            [accountEmail]
           );
           if (existingProf.rows[0] && String(existingProf.rows[0].role || "").toLowerCase() === "admin") {
             return jsonRes({ detail: "Non è possibile associare o sovrascrivere un account amministratore." }, 400);
@@ -3298,22 +3488,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
           const artigianoRes = await edgeQuery(
             `INSERT INTO artigiani (
-               nome_ditta, email, categoria, citta, recensioni,
+               nome_ditta, email, pec, categoria, citta, recensioni,
                deve_cambiare_password, reset_token, reset_token_scadenza
              ) VALUES (
-               $1, $2, $3, $4, $5::jsonb,
-               TRUE, $6, $7::timestamptz
+               $1, $2, $3, $4, $5, $6::jsonb,
+               TRUE, $7, $8::timestamptz
              )
              ON CONFLICT (email) DO UPDATE SET
                nome_ditta = EXCLUDED.nome_ditta,
+               pec = EXCLUDED.pec,
                categoria = EXCLUDED.categoria,
                citta = EXCLUDED.citta,
                recensioni = EXCLUDED.recensioni,
                deve_cambiare_password = TRUE,
                reset_token = EXCLUDED.reset_token,
                reset_token_scadenza = EXCLUDED.reset_token_scadenza
-             RETURNING id, nome_ditta, email, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
-            [nomeDitta, email, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
+             RETURNING id, nome_ditta, email, pec, categoria, citta, recensioni, deve_cambiare_password, reset_token_scadenza, creato_il`,
+            [nomeDitta, accountEmail, pec, categoria || null, citta || null, JSON.stringify(parsedArtReviews), resetToken, resetTokenScadenza]
           );
           const artigianoId = Number(artigianoRes.rows[0].id);
 
@@ -3335,7 +3526,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             await edgeQuery(
               `INSERT INTO profili (id, email, password_hash, name, role, suspended, deve_cambiare_password, created_at)
                VALUES ($1, $2, $3, $4, 'azienda', FALSE, TRUE, $5::timestamptz)`,
-              [profileId, email, pendingHash, nomeDitta, now]
+              [profileId, accountEmail, pendingHash, nomeDitta, now]
             );
           }
 
@@ -3358,8 +3549,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           }
 
           const existingAzRes = await edgeQuery(
-            `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR LOWER(email) = $2 ORDER BY created_at DESC LIMIT 1`,
-            [profileId, email]
+            `SELECT id, location FROM aziende WHERE owner_id::text = $1 OR ($2 <> '' AND LOWER(email) = $2) ORDER BY created_at DESC LIMIT 1`,
+            [profileId, accountEmail]
           );
           let aziendaId = existingAzRes.rows[0] ? String(existingAzRes.rows[0].id) : "";
           if (aziendaId) {
@@ -3372,9 +3563,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                    zone = $4${zoneParam.cast},
                    indirizzo = CASE WHEN COALESCE(BTRIM(indirizzo), '') = '' THEN $5 ELSE indirizzo END,
                    email = $6,
-                   location = COALESCE(location, $7::jsonb),
+                   pec = CASE WHEN $7 <> '' THEN $7 ELSE pec END,
+                   location = COALESCE(location, $8::jsonb),
                    is_claimed = TRUE
-               WHERE id::text = $8`,
+               WHERE id::text = $9`,
               [
                 profileId,
                 nomeDitta,
@@ -3382,6 +3574,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 zoneParam.value,
                 rawIndirizzoOnboard || citta || "Italia",
                 email,
+                pec,
                 mergedLoc ? JSON.stringify(mergedLoc) : null,
                 aziendaId,
               ]
@@ -3390,13 +3583,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             aziendaId = adaptIdForColumn(schemaMeta, "aziende", "id", null, { allowNull: false, generateIfEmpty: true })!;
             await edgeQuery(
               `INSERT INTO aziende (
-                 id, owner_id, nome, categorie, zone, email, indirizzo, location,
+                 id, owner_id, nome, categorie, zone, email, pec, indirizzo, location,
                  verified, verificato, verificata, is_claimed, is_verified, verification_status, verified_at,
                  plan, piano, is_premium, subscription_status, founder50, attivo, suspended, created_by_admin, created_at
                ) VALUES (
-                 $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8::jsonb,
+                 $1, $2, $3, $4${catParam.cast}, $5${zoneParam.cast}, $6, $7, $8, $9::jsonb,
                  FALSE, FALSE, FALSE, TRUE, FALSE, 'pending', NULL,
-                 'free', 'free', FALSE, 'none', FALSE, TRUE, FALSE, FALSE, $9::timestamptz
+                 'free', 'free', FALSE, 'none', FALSE, TRUE, FALSE, FALSE, $10::timestamptz
                )`,
               [
                 aziendaId,
@@ -3405,6 +3598,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 catParam.value,
                 zoneParam.value,
                 email,
+                pec,
                 rawIndirizzoOnboard || citta || "Italia",
                 onboardLocation ? JSON.stringify(onboardLocation) : null,
                 now,
@@ -3744,6 +3938,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         throw err;
       }
+      const azPec = String(azIn.pec ?? body.pec ?? "").trim().toLowerCase();
+      if (role === "azienda" && !isValidOptionalEmailCore(azPec)) {
+        return jsonRes({ detail: "Indirizzo Email PEC non valido" }, 400);
+      }
       const mappedUser = mapProfiloRow(userInsert.rows[0])!;
 
       let mappedAz: any = null;
@@ -3755,15 +3953,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         try {
           const azRes = await edgeQuery(
             `INSERT INTO aziende (
-               id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email,
+               id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
                indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
                verification_status, verified_at, plan, piano, subscription_status,
                founder50, trial_used, trial_ends_at, attivo, suspended, created_at
              ) VALUES (
-               $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10,
-               $11, $12::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
+               $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+               $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
                'pending', NULL, 'free', 'free', 'none',
-               FALSE, FALSE, NULL, TRUE, FALSE, $13::timestamptz
+               FALSE, FALSE, NULL, TRUE, FALSE, $14::timestamptz
              ) RETURNING *`,
             [
               azId,
@@ -3776,6 +3974,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               descrizione,
               telefono,
               email,
+              azPec,
               azIndirizzo,
               azLocation ? JSON.stringify(azLocation) : null,
               createdAt,
@@ -4129,6 +4328,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
 
+        const hasEmailIn = body.email !== undefined && body.email !== null;
+        const hasPecIn = body.pec !== undefined && body.pec !== null;
+        const nextEmail = hasEmailIn ? String(body.email).trim().toLowerCase() : String(cur.email || "").trim().toLowerCase();
+        const nextPec = hasPecIn ? String(body.pec).trim().toLowerCase() : String(cur.pec || "").trim().toLowerCase();
+        if (!isValidOptionalEmailCore(nextEmail)) {
+          return jsonRes({ detail: "Indirizzo Email ordinaria non valido." }, 400);
+        }
+        if (!isValidOptionalEmailCore(nextPec)) {
+          return jsonRes({ detail: "Indirizzo Email PEC non valido." }, 400);
+        }
+
         const updated = await edgeQuery(
           `UPDATE aziende SET
              nome = $1,
@@ -4146,8 +4356,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              location = $13::jsonb,
              indirizzo = $14,
              indirizzo_2 = $15,
-             indirizzo_3 = $16
-           WHERE id::text = $17
+             indirizzo_3 = $16,
+             email = $17,
+             pec = $18
+           WHERE id::text = $19
            RETURNING *`,
           [
             body.nome !== undefined && body.nome !== null ? String(body.nome).trim() : cur.nome,
@@ -4172,6 +4384,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             body.indirizzo !== undefined && body.indirizzo !== null ? String(body.indirizzo).trim() : cur.indirizzo || "",
             body.indirizzo_2 !== undefined && body.indirizzo_2 !== null ? String(body.indirizzo_2).trim() : cur.indirizzo_2 || "",
             body.indirizzo_3 !== undefined && body.indirizzo_3 !== null ? String(body.indirizzo_3).trim() : cur.indirizzo_3 || "",
+            nextEmail,
+            nextPec,
             cur.id,
           ]
         );
@@ -4535,17 +4749,27 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const { rows: mercRows } =
           scope.aziendaIds.length > 0
             ? await edgeQuery(
-                `SELECT * FROM mercatino
-                 WHERE owner_id::text = ANY($1::text[])
-                    OR azienda_id::text = ANY($2::text[])
-                 ORDER BY created_at DESC
+                `SELECT m.*,
+                        COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+                 FROM mercatino m
+                 LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+                 WHERE m.owner_id::text = ANY($1::text[])
+                    OR m.azienda_id::text = ANY($2::text[])
+                 ORDER BY m.created_at DESC
                  LIMIT 250`,
                 [scope.ownerIds, scope.aziendaIds]
               )
             : await edgeQuery(
-                `SELECT * FROM mercatino
-                 WHERE owner_id::text = ANY($1::text[])
-                 ORDER BY created_at DESC
+                `SELECT m.*,
+                        COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+                 FROM mercatino m
+                 LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+                 WHERE m.owner_id::text = ANY($1::text[])
+                 ORDER BY m.created_at DESC
                  LIMIT 250`,
                 [scope.ownerIds]
               );
@@ -4560,10 +4784,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                pm.categoria_id, pm.categoria_slug, pm.categoria_path,
                pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
                pm.immagine_url, pm.creato_il,
-               a.nome_ditta, a.email AS azienda_email, a.citta,
+               a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
                COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
                COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
                az.telefono AS azienda_telefono,
+               az.whatsapp AS azienda_whatsapp,
                az.zone AS azienda_zone,
                COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                COALESCE(az.rating, 0) AS rating,
@@ -4571,7 +4796,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM prodotti_marketplace pm
              LEFT JOIN artigiani a ON a.id = pm.artigiano_id
              LEFT JOIN LATERAL (
-               SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
+               SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
                FROM aziende
                WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                   OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4740,11 +4965,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         pIdx++;
       }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
-        outerConditions.push(`prezzo >= $${pIdx++}`);
+        outerConditions.push(`(prezzo IS NOT NULL AND prezzo >= $${pIdx++})`);
         params.push(prezzoMin);
       }
       if (prezzoMax !== null && !Number.isNaN(prezzoMax)) {
-        outerConditions.push(`prezzo <= $${pIdx++}`);
+        outerConditions.push(`(prezzo IS NOT NULL AND prezzo <= $${pIdx++})`);
         params.push(prezzoMax);
       }
 
@@ -4754,16 +4979,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           m.tipo::text AS tipo,
           m.titolo::text AS titolo,
           COALESCE(m.descrizione, '')::text AS descrizione,
-          COALESCE(m.categoria, 'Altro')::text AS categoria,
+          COALESCE(m.categoria, 'Edilizia')::text AS categoria,
           m.sottocategoria::text AS sottocategoria,
           m.categoria_id::int AS categoria_id,
           m.categoria_slug::text AS categoria_slug,
           m.categoria_path::text AS categoria_path,
           COALESCE(m.comune, '')::text AS comune,
           COALESCE(m.zona, '')::text AS zona,
-          COALESCE(m.prezzo, 0)::numeric AS prezzo,
+          m.prezzo::numeric AS prezzo,
           COALESCE(m.unita, 'giorno')::text AS unita,
           COALESCE(m.unita_misura, 'giorno')::text AS unita_misura,
+          COALESCE(
+            NULLIF(BTRIM(m.modalita_prezzo), ''),
+            CASE
+              WHEN m.tipo = 'noleggio' AND COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
+              WHEN m.tipo = 'noleggio' AND LOWER(COALESCE(m.unita, m.unita_misura, '')) = 'ora' THEN 'ora'
+              WHEN m.tipo = 'noleggio' THEN 'giorno'
+              ELSE 'fisso'
+            END
+          )::text AS modalita_prezzo,
+          COALESCE(m.chiedi_info, FALSE) AS chiedi_info,
           m.stato::text AS stato,
           COALESCE(
             NULLIF(BTRIM(m.condizione), ''),
@@ -4781,15 +5016,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(m.venduto, FALSE) AS venduto,
           COALESCE(m.contatto_telefono, '')::text AS contatto_telefono,
           COALESCE(m.azienda_telefono, '')::text AS azienda_telefono,
+          COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+          COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
           m.azienda_id::text AS azienda_id,
           COALESCE(m.azienda_nome, '')::text AS azienda_nome,
           COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
           COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
-          ''::text AS azienda_email,
+          COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
           m.created_at AS created_at
         FROM mercatino m
+        LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
         WHERE ${mercConditions.join(" AND ")}
       `;
 
@@ -4804,7 +5042,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           END)::text AS tipo,
           pm.titolo::text AS titolo,
           COALESCE(pm.descrizione, '')::text AS descrizione,
-          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Bagno')::text AS categoria,
+          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Vendita & Usato')::text AS categoria,
           NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
           pm.categoria_id::int AS categoria_id,
           pm.categoria_slug::text AS categoria_slug,
@@ -4814,6 +5052,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
+          'fisso'::text AS modalita_prezzo,
+          FALSE AS chiedi_info,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'
@@ -4828,6 +5068,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           FALSE AS venduto,
           COALESCE(az.telefono, '')::text AS contatto_telefono,
           COALESCE(az.telefono, '')::text AS azienda_telefono,
+          COALESCE(NULLIF(BTRIM(az.whatsapp), ''), az.telefono, '')::text AS telefono_whatsapp,
+          COALESCE(a.email, az.email, '')::text AS email_contatto,
           COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
           COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
           COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
@@ -4839,7 +5081,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         FROM prodotti_marketplace pm
         LEFT JOIN artigiani a ON a.id = pm.artigiano_id
         LEFT JOIN LATERAL (
-          SELECT id, nome, email, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
+          SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
           FROM aziende
           WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
              OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -4906,7 +5148,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (rawDefaultCat && !isValidAnnuncioCategory(rawDefaultCat)) {
         return jsonRes({ detail: "Categoria predefinita non valida." }, 400);
       }
-      const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Bagno";
+      const defaultCategoria = rawDefaultCat ? resolveAnnuncioCategoryCore(rawDefaultCat) : "Vendita & Usato";
       const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
       const defaultCategoriaSlug = String(b.default_categoria_slug || "").trim() || null;
 
@@ -5023,11 +5265,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const b = await readJsonBody(req);
       const titolo = String(b.titolo || "").trim();
       if (titolo.length < 2) return jsonRes({ detail: "Inserisci un titolo valido per il prodotto." }, 400);
-      const prezzo = Number(b.prezzo);
-      if (!Number.isFinite(prezzo) || prezzo < 0) return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
 
       if (path === "/annunci/privato") {
         if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
+        const prezzo = Number(b.prezzo);
+        if (!Number.isFinite(prezzo) || prezzo < 0) return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
         const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
         if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
         try {
@@ -5037,6 +5279,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const createdAt = nowIsoCore();
           const zona = String(b.zona || "").trim();
           const tel = String(b.telefono || "").trim();
+          const whatsapp = String(b.telefono_whatsapp || b.whatsapp || tel).trim();
+          const emailContatto = String(b.email_contatto || user.email || "").trim().toLowerCase();
           const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
           const stato = condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
           const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
@@ -5047,15 +5291,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             `INSERT INTO mercatino (
                id, tipo, titolo, descrizione, categoria, sottocategoria,
                categoria_id, categoria_slug, categoria_path, comune, zona,
-               prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-               azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+               azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
                venditore_privato, owner_id, immagine_url, foto, created_at
              ) VALUES (
                $1, 'usato', $2, $3, $4, $5,
                $6, $7, $8, $9, $10,
-               $11, 'fisso', 'fisso', $12, $13, TRUE, TRUE, FALSE,
-               NULL, $14, FALSE, $15, $16,
-               TRUE, $17, $18, $19::jsonb, $20::timestamptz
+               $11, 'fisso', 'fisso', 'fisso', FALSE, $12, $13, TRUE, TRUE, FALSE,
+               NULL, $14, FALSE, $15, $16, $17, $18,
+               TRUE, $19, $20, $21::jsonb, $22::timestamptz
              ) RETURNING *`,
             [
               dbId,
@@ -5074,6 +5318,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               user.name || "Venditore privato",
               tel,
               tel,
+              whatsapp,
+              emailContatto,
               dbOwnerId,
               immagineUrl,
               JSON.stringify(incomingFoto),
@@ -5094,17 +5340,32 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (az.suspended) return jsonRes({ detail: "Profilo azienda sospeso o non attivo" }, 403);
       const tipo = String(b.tipo || "").trim().toLowerCase();
       if (!(TIPI_ANNUNCI_CORE as readonly string[]).includes(tipo)) return jsonRes({ detail: "Tipo annuncio non valido" }, 400);
+      const isNoleggio = tipo === "noleggio";
+      if (!isNoleggio) {
+        const numPrezzo = Number(b.prezzo);
+        if (!Number.isFinite(numPrezzo) || numPrezzo < 0) return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+      } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+        const rawNum = Number(b.prezzo);
+        if (Number.isFinite(rawNum) && rawNum < 0) return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+      }
+      const pricing = normalizeNoleggioPricingCore({
+        tipo,
+        prezzo: b.prezzo,
+        unita: b.unita,
+        unita_misura: b.unita_misura,
+        modalita_prezzo: b.modalita_prezzo,
+        chiedi_info: b.chiedi_info,
+      });
       const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
       if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
 
       try {
-        const isNoleggio = tipo === "noleggio";
         const condizione = isNoleggio
           ? null
           : tipo === "nuovo"
             ? "nuovo"
             : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-        const unita = isNoleggio ? String(b.unita || "giorno").trim() || "giorno" : "fisso";
+        const unita = pricing.unita;
         const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
         const zona = String(b.zona || "").trim();
         const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || newUuidOrHex();
@@ -5116,20 +5377,27 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const incomingFoto = normalizeJsonb(b.foto, [], "foto") as any[];
         const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
         const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+        const telefonoWhatsapp = String(
+          b.telefono_whatsapp ?? b.whatsapp ?? b.contatto_telefono ?? b.telefono ?? az.whatsapp ?? az.telefono ?? ""
+        ).trim();
+        const emailContatto = String(b.email_contatto ?? b.azienda_email ?? b.email ?? az.email ?? user.email ?? "")
+          .trim()
+          .toLowerCase();
+        const contattoTelefono = String(b.contatto_telefono ?? b.telefono ?? telefonoWhatsapp ?? az.telefono ?? "").trim();
 
         const inserted = await edgeQuery(
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, stato, condizione, disponibile, attivo, venduto,
-             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, FALSE,
-             $19, $20, $21, $22, $23,
-             FALSE, $24, $25, $26::jsonb, $27::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, $20, FALSE,
+             $21, $22, $23, $24, $25, $26, $27,
+             FALSE, $28, $29, $30::jsonb, $31::timestamptz
            ) RETURNING *`,
           [
             dbId,
@@ -5143,9 +5411,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             resolvedCatFields.categoria_path,
             zona,
             zona,
-            prezzo,
+            pricing.prezzo,
             unita,
             unita,
+            pricing.modalita_prezzo,
+            pricing.chiedi_info,
             stato,
             condizione,
             attivo,
@@ -5153,8 +5423,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             dbAzId,
             az.nome,
             az.verified,
-            az.telefono || "",
-            az.telefono || "",
+            contattoTelefono || az.telefono || "",
+            contattoTelefono || az.telefono || "",
+            telefonoWhatsapp,
+            emailContatto,
             dbOwnerId,
             immagineUrl,
             JSON.stringify(incomingFoto),
@@ -5188,10 +5460,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                pm.categoria_id, pm.categoria_slug, pm.categoria_path,
                pm.condizione, pm.stato_prodotto, pm.prezzo,
                pm.disponibilita, pm.immagine_url, pm.creato_il,
-               a.nome_ditta, a.email AS azienda_email, a.citta,
+               a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
                COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
                COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
                az.telefono AS azienda_telefono,
+               az.whatsapp AS azienda_whatsapp,
                az.zone AS azienda_zone,
                COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                COALESCE(az.rating, 0) AS rating,
@@ -5199,7 +5472,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM prodotti_marketplace pm
              LEFT JOIN artigiani a ON a.id = pm.artigiano_id
              LEFT JOIN LATERAL (
-               SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
+               SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
                FROM aziende
                WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                   OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -5219,7 +5492,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           );
         }
 
-        const { rows } = await edgeQuery(`SELECT * FROM mercatino WHERE id::text = $1 LIMIT 1`, [annuncioId]);
+        const { rows } = await edgeQuery(
+          `SELECT m.*,
+                  COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+           FROM mercatino m
+           LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+           WHERE m.id::text = $1
+           LIMIT 1`,
+          [annuncioId]
+        );
         if (!rows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
         return jsonRes(mapMercatinoRow(rows[0], true));
       }
@@ -5235,14 +5518,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Prodotto non trovato" }, 404);
         }
         const { rows: pmRows } = await edgeQuery(
-          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.zone AS az_zone, az.owner_id AS az_owner_id,
+          `SELECT pm.*, a.nome_ditta, COALESCE(a.email, az.email, '') AS artigiano_email, a.citta,
+                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.whatsapp AS az_whatsapp, az.zone AS az_zone, az.owner_id AS az_owner_id,
                   COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
                   COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
            FROM prodotti_marketplace pm
            LEFT JOIN artigiani a ON a.id = pm.artigiano_id
            LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, zone, owner_id, verified, verificata, is_verified, rating, recensioni_count
+             SELECT id, nome, email, telefono, whatsapp, zone, owner_id, verified, verificata, is_verified, rating, recensioni_count
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -5316,6 +5599,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               azienda_id: curPm.az_id,
               azienda_nome: curPm.az_nome,
               azienda_telefono: curPm.az_telefono,
+              azienda_whatsapp: curPm.az_whatsapp,
               azienda_verified: curPm.az_verified,
               rating: curPm.rating,
               recensioni: curPm.recensioni,
@@ -5341,8 +5625,36 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo);
         const nextZona = b.zona !== undefined ? String(b.zona).trim() : cur.zona;
         const nextTel = b.telefono !== undefined ? String(b.telefono).trim() : cur.contatto_telefono;
-        const nextUnita = b.unita !== undefined && cur.tipo === "noleggio" ? String(b.unita) : cur.unita;
-        const isMarketItem = cur.tipo !== "noleggio";
+        const nextWhatsapp =
+          b.telefono_whatsapp !== undefined
+            ? String(b.telefono_whatsapp || "").trim()
+            : b.whatsapp !== undefined
+              ? String(b.whatsapp || "").trim()
+              : String(cur.telefono_whatsapp || nextTel || "").trim();
+        const nextEmailContatto =
+          b.email_contatto !== undefined
+            ? String(b.email_contatto || "").trim().toLowerCase()
+            : String(cur.email_contatto || "").trim().toLowerCase();
+        const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
+        const pricing = isMarketItem
+          ? {
+              prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+              unita: String(cur.unita || "fisso"),
+              modalita_prezzo: "fisso" as const,
+              chiedi_info: false,
+            }
+          : normalizeNoleggioPricingCore({
+              tipo: "noleggio",
+              prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : cur.prezzo,
+              unita: b.unita !== undefined ? b.unita : cur.unita,
+              unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
+              modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
+              chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+            });
+        if (isMarketItem && (!Number.isFinite(pricing.prezzo) || Number(pricing.prezzo) < 0)) {
+          return jsonRes({ detail: "Prezzo non valido." }, 400);
+        }
+        const nextUnita = pricing.unita;
         const nextCond = isMarketItem
           ? b.condizione !== undefined || b.stato !== undefined
             ? normalizeProductCondizione(b.condizione ?? b.stato, cur.condizione === "nuovo" || cur.tipo === "nuovo" ? "nuovo" : "usato")
@@ -5372,9 +5684,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
              categoria_id = $5, categoria_slug = $6, categoria_path = $7,
              zona = $8, comune = $9, prezzo = $10, unita = $11, unita_misura = $12,
-             stato = $13, condizione = $14, azienda_telefono = $15, contatto_telefono = $16,
-             attivo = $17, disponibile = $18, venduto = $19
-           WHERE id::text = $20 RETURNING *`,
+             modalita_prezzo = $13, chiedi_info = $14,
+             stato = $15, condizione = $16, azienda_telefono = $17, contatto_telefono = $18,
+             telefono_whatsapp = $19, email_contatto = $20,
+             attivo = $21, disponibile = $22, venduto = $23
+           WHERE id::text = $24 RETURNING *`,
           [
             b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
@@ -5385,13 +5699,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             catFields.categoria_path,
             nextZona,
             nextZona,
-            b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
+            pricing.prezzo,
             nextUnita,
             nextUnita,
+            pricing.modalita_prezzo,
+            pricing.chiedi_info,
             nextStato,
             nextCond,
             nextTel,
             nextTel,
+            nextWhatsapp,
+            nextEmailContatto,
             nextAttivo,
             nextAttivo,
             b.venduto !== undefined ? Boolean(b.venduto) : Boolean(cur.venduto),
@@ -5738,13 +6056,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                         COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
                         COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
                         az.telefono AS azienda_telefono,
+                        az.whatsapp AS azienda_whatsapp,
                         az.zone AS azienda_zone,
                         COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
                         COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
                  FROM prodotti_marketplace pm
                  LEFT JOIN artigiani a ON a.id = pm.artigiano_id
                  LEFT JOIN LATERAL (
-                   SELECT id, nome, telefono, zone, verified, verificata, is_verified, rating, recensioni_count
+                   SELECT id, nome, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count
                    FROM aziende
                    WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                       OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
@@ -6369,7 +6688,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (overlapRes.rows.length > 0) {
         return jsonRes({ detail: "Il mezzo non è disponibile in queste date: scegli un altro periodo" }, 409);
       }
-      const totale = calcolaTotaleEdge(ann.prezzo, ann.unita || "giorno", giorni);
+      const numericAnnPrice = Number(ann.prezzo) || 0;
+      const totale = calcolaTotaleEdge(numericAnnPrice, ann.unita || "giorno", giorni);
       const doc = {
         id: newUuidOrHex(),
         annuncio_id: ann.id,
@@ -6382,7 +6702,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         dal,
         al,
         giorni,
-        prezzo: ann.prezzo,
+        prezzo: numericAnnPrice,
         unita: ann.unita || "giorno",
         totale,
         nota: String(body.nota || "").trim(),

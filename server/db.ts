@@ -13,6 +13,7 @@ import {
   NEON_SCHEMA_STATEMENTS,
   type GeoJsonPoint,
   type NeonSchemaMeta,
+  type NoleggioModalitaPrezzo,
   type NormalizedMarketplaceProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
   PRODUCT_CATEGORY_TREE_CORE,
@@ -44,9 +45,11 @@ import {
   isImportedOrUnclaimedRow,
   isIntegerColumn,
   isJsonColumn,
+  isLikelyPecAddress,
   isNeonConfiguredCore,
   isUuidColumn,
   isValidAnnuncioCategory,
+  isValidOptionalEmailCore,
   isValidUuid,
   mapAziendaRow,
   mapCompanyReviewRow,
@@ -62,11 +65,13 @@ import {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeBoolean,
+  normalizeCompanyEmailAndPec,
   normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNeonConnectionString,
+  normalizeNoleggioPricingCore,
   normalizeNullableId,
   normalizeNumber,
   normalizeProductCondizione,
@@ -90,6 +95,7 @@ export {
   LEGACY_CATEGORIE_ANNUNCI_KEYS,
   type GeoJsonPoint,
   type NeonSchemaMeta,
+  type NoleggioModalitaPrezzo,
   type NormalizedMarketplaceProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
   PRODUCT_CATEGORY_TREE_CORE,
@@ -120,8 +126,10 @@ export {
   isImportedOrUnclaimedRow,
   isIntegerColumn,
   isJsonColumn,
+  isLikelyPecAddress,
   isUuidColumn,
   isValidAnnuncioCategory,
+  isValidOptionalEmailCore,
   isValidUuid,
   mapAziendaRow,
   mapCompanyReviewRow,
@@ -137,10 +145,12 @@ export {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeBoolean,
+  normalizeCompanyEmailAndPec,
   normalizeGeoLocationPoint,
   normalizeImportRow,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
+  normalizeNoleggioPricingCore,
   normalizeNullableId,
   normalizeNumber,
   normalizeProductCondizione,
@@ -303,7 +313,8 @@ export function resetSchemaCacheForTests() {
 export async function importRowsIntoNeon(
   table: AllowedImportTable,
   rawRows: Array<Record<string, any>>,
-  mode: "upsert" | "skip" = "upsert"
+  mode: "upsert" | "skip" = "upsert",
+  rowOverrides?: Record<string, { email?: string; pec?: string }>
 ) {
   if (!isNeonConfigured()) {
     throw new Error("Database Neon non configurato. Imposta NEON_DATABASE_URL o DATABASE_URL sul server.");
@@ -317,7 +328,21 @@ export async function importRowsIntoNeon(
 
   const normalized = rawRows.map((r, idx) => {
     try {
-      return normalizeImportRow(table, r);
+      const base = normalizeImportRow(table, r);
+      const ov = rowOverrides?.[String(idx)];
+      if (table === "aziende" && ov && typeof ov === "object") {
+        const nextEmail = ov.email !== undefined ? String(ov.email || "").trim().toLowerCase() : base.email;
+        const nextPec = ov.pec !== undefined ? String(ov.pec || "").trim().toLowerCase() : base.pec;
+        if (!isValidOptionalEmailCore(nextEmail)) {
+          throw new Error(`Email ordinaria non valida: "${nextEmail}".`);
+        }
+        if (!isValidOptionalEmailCore(nextPec)) {
+          throw new Error(`Email PEC non valida: "${nextPec}".`);
+        }
+        base.email = nextEmail;
+        base.pec = nextPec;
+      }
+      return base;
     } catch (e: any) {
       throw new Error(`Riga ${idx + 1}: ${e?.message || "dati non validi"}`);
     }
@@ -370,6 +395,42 @@ export async function importRowsIntoNeon(
         }
       } catch {
         // tabella opzionale se non ancora migrata
+      }
+    }
+
+    const azIds = Array.from(
+      new Set(normalized.filter((r) => !r.venditore_privato && r.azienda_id).map((r) => String(r.azienda_id).trim()))
+    );
+    if (azIds.length > 0) {
+      try {
+        const azRes = await neonQuery(
+          `SELECT id, nome, telefono, whatsapp, email, zone, owner_id, verified, verificata, is_verified
+           FROM aziende WHERE id::text = ANY($1::text[])`,
+          [azIds]
+        );
+        const byAzId = new Map<string, any>();
+        for (const az of azRes.rows) {
+          if (az?.id) byAzId.set(String(az.id).trim(), az);
+        }
+        for (const row of normalized) {
+          if (row.venditore_privato || !row.azienda_id) continue;
+          const az = byAzId.get(String(row.azienda_id).trim());
+          if (!az) continue;
+          if (!row.azienda_nome) row.azienda_nome = String(az.nome || "").trim();
+          row.azienda_verified = Boolean(az.is_verified ?? az.verificata ?? az.verified ?? row.azienda_verified);
+          const azPhone = String(az.telefono || "").trim();
+          const azWa = String(az.whatsapp || az.telefono || "").trim();
+          const azEmail = String(az.email || "").trim().toLowerCase();
+          if (!row.azienda_telefono) row.azienda_telefono = azPhone;
+          if (!row.telefono_whatsapp) row.telefono_whatsapp = azWa;
+          if (!row.contatto_telefono) row.contatto_telefono = row.telefono_whatsapp || azPhone;
+          if (!row.email_contatto) row.email_contatto = azEmail;
+          if (!row.zona && Array.isArray(az.zone) && az.zone[0]) row.zona = String(az.zone[0]).trim();
+          if (!row.comune && row.zona) row.comune = row.zona;
+          if (!row.owner_id && az.owner_id) row.owner_id = String(az.owner_id).trim();
+        }
+      } catch {
+        // fallback silenzioso
       }
     }
   }

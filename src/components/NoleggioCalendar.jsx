@@ -9,14 +9,18 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { formatAnnuncioPrice } from "@/lib/serviceCategories";
 
-export function stimaTotale(prezzo, unita, giorni) {
-    if (unita === "settimana") return prezzo * Math.ceil(giorni / 7);
-    if (unita === "mese") return prezzo * Math.ceil(giorni / 30);
-    return prezzo * giorni;
+export function stimaTotale(prezzo, unita, giorni, modalitaPrezzo = "") {
+    if (prezzo === null || prezzo === undefined || Number(prezzo) <= 0) return null;
+    if (modalitaPrezzo === "chiedi_info") return null;
+    if (modalitaPrezzo === "ora" || unita === "ora") return null;
+    if (unita === "settimana") return Number(prezzo) * Math.ceil(giorni / 7);
+    if (unita === "mese") return Number(prezzo) * Math.ceil(giorni / 30);
+    return Number(prezzo) * giorni;
 }
 
-const eur = (n) => Number(n).toLocaleString("it-IT", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const eur = (n) => Number(n).toLocaleString("it-IT", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 
 export function NoleggioCalendar({ annuncio, onBooked }) {
     const { user } = useAuth();
@@ -34,8 +38,11 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
         ...occupati.map((o) => ({ from: parseISO(o.dal), to: parseISO(o.al) })),
     ], [occupati]);
 
+    const priceInfo = formatAnnuncioPrice(annuncio);
     const giorni = range?.from && range?.to ? differenceInCalendarDays(range.to, range.from) + 1 : range?.from ? 1 : 0;
-    const totale = giorni ? stimaTotale(annuncio.prezzo, annuncio.unita, giorni) : 0;
+    const totale = giorni && !priceInfo.isChiediInfo
+        ? stimaTotale(annuncio.prezzo, annuncio.unita, giorni, annuncio.modalita_prezzo)
+        : null;
 
     const overlapsBooked = (from, to) => occupati.some((o) => parseISO(o.dal) <= to && parseISO(o.al) >= from);
 
@@ -99,25 +106,43 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
                 <div className="flex-1 flex flex-col">
                     <div className="rounded-2xl border border-white/10 bg-navy/60 p-4 text-sm" data-testid="noleggio-riepilogo">
                         {giorni === 0 ? (
-                            <p className="text-slate-400">Nessuna data selezionata.</p>
+                            <p className="text-slate-400">
+                                {priceInfo.isChiediInfo
+                                    ? "Nessuna data selezionata. Tariffa su richiesta (Chiedi info)."
+                                    : `Nessuna data selezionata · Tariffa ${priceInfo.text}.`}
+                            </p>
                         ) : (
                             <>
                                 <p className="text-slate-300">
                                     <span className="font-semibold text-white">{format(range.from, "d MMM yyyy", { locale: it })}</span>
                                     {range.to && range.to !== range.from && <> → <span className="font-semibold text-white">{format(range.to, "d MMM yyyy", { locale: it })}</span></>}
                                 </p>
-                                <p className="mt-1 text-slate-400" data-testid="noleggio-giorni">{giorni} {giorni === 1 ? "giorno" : "giorni"} · {eur(annuncio.prezzo)}/{annuncio.unita}</p>
-                                <p className="mt-2 font-display font-black text-2xl text-brand" data-testid="noleggio-totale">{eur(totale)}</p>
-                                <p className="text-xs text-slate-500">Stima indicativa, da confermare con l'azienda.</p>
+                                <p className="mt-1 text-slate-400" data-testid="noleggio-giorni">
+                                    {giorni} {giorni === 1 ? "giorno" : "giorni"} · {priceInfo.isChiediInfo ? "Tariffa su richiesta" : priceInfo.text}
+                                </p>
+                                <p className="mt-2 font-display font-black text-2xl text-brand" data-testid="noleggio-totale">
+                                    {priceInfo.isChiediInfo
+                                        ? "Chiedi info"
+                                        : totale !== null
+                                          ? eur(totale)
+                                          : priceInfo.text}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                    {priceInfo.isChiediInfo
+                                        ? "Tariffa su richiesta: l'azienda confermerà il preventivo esatto."
+                                        : priceInfo.unit === "ora"
+                                          ? "Tariffa oraria: il totale effettivo verrà confermato dall'azienda in base alle ore di utilizzo."
+                                          : "Stima indicativa, da confermare con l'azienda."}
+                                </p>
                             </>
                         )}
                     </div>
                     <Textarea rows={2} value={nota} onChange={(e) => setNota(e.target.value)} data-testid="noleggio-nota-input"
                         placeholder="Nota per l'azienda (indirizzo cantiere, orario di consegna…)" className="mt-3 bg-navy/70 border-white/10 text-white placeholder:text-slate-500" />
                     <Button disabled={giorni === 0 || busy} onClick={prenota} data-testid="noleggio-prenota-button"
-                        className="mt-3 rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25">
+                        className="mt-3 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold shadow-lg shadow-brand/25">
                         {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CalendarDays className="h-4 w-4 mr-2" />}
-                        {user ? "Richiedi prenotazione" : "Accedi per prenotare"}
+                        {user ? (priceInfo.isChiediInfo ? "Invia richiesta info" : "Richiedi prenotazione") : "Accedi per prenotare"}
                     </Button>
                     {occupati.length > 0 && (
                         <p className="mt-3 text-xs text-slate-500" data-testid="noleggio-occupati">

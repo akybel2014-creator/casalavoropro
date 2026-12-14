@@ -103,7 +103,7 @@ export function normalizeCatalogCondizione(raw, fallback = "nuovo") {
 
 export function parseCsvBulkCatalog(text, defaults = {}) {
     const rawRows = parseCatalogCsvRows(text);
-    const defaultCat = resolveAnnuncioCategory(defaults.categoria) || "Bagno";
+    const defaultCat = resolveAnnuncioCategory(defaults.categoria) || "Vendita & Usato";
     const defaultSub = String(defaults.sottocategoria || "").trim() || "";
     const defaultSlug = String(defaults.categoria_slug || "").trim().toLowerCase() || "";
     const defaultCond = normalizeCatalogCondizione(defaults.condizione, "nuovo");
@@ -188,7 +188,7 @@ export function parseCsvBulkCatalog(text, defaults = {}) {
 export function buildBulkCsvTemplate() {
     return [
         "titolo;categoria;sottocategoria;condizione;prezzo;descrizione;disponibilita;immagine_url",
-        "Mobile lavabo sospeso 90cm rovere;Bagno;Arredo bagno > Mobili lavabo;nuovo;490.00;Mobile bagno sospeso con lavabo in ceramica incluso;true;",
-        "Sci All-Mountain 172cm con attacchi;Sport e Tempo Libero;Sci e Sport Invernali > Sci;nuovo;390.00;Sci completi di attacchi regolabili;true;",
+        "Betoniera professionale 350L silenziata;Edilizia;Betoniere e impastatrici;nuovo;890.00;Betoniera da cantiere ad alta resa con motore protetto;true;",
+        "Miniescavatore cingolato 18 q.li ex-noleggio;Vendita & Usato;Mezzi e macchinari ex-noleggio;usato;14500.00;Mezzo revisionato con 1200 ore certificate e benna inclusa;true;",
     ].join("\n");
 }

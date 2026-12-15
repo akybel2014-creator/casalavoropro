@@ -312,6 +312,64 @@ export async function sendWelcomeCredentialsEmail(params: {
   });
 }
 
+export async function sendReviewRequestEmail(params: {
+  to: string;
+  companyName: string;
+  reviewUrl: string;
+}): Promise<EmailSendResult> {
+  const to = String(params.to || "").trim().toLowerCase();
+  const companyName = String(params.companyName || "la tua attività").trim();
+  const safeUrl = enforceCanonicalAppUrl(String(params.reviewUrl || "")) || `${CANONICAL_APP_ORIGIN}/recensione`;
+
+  const subject = `CasaLavoroPRO - Richiesta recensione per ${companyName}`;
+  const text = [
+    `Ciao ${companyName},`,
+    "",
+    "siamo lo staff di CasaLavoroPRO.",
+    "Se hai avuto una buona esperienza sulla nostra piattaforma, puoi lasciare una breve recensione cliccando sul link qui sotto:",
+    "",
+    safeUrl,
+    "",
+    "Grazie per la collaborazione!",
+    `Staff CasaLavoroPRO - ${DEFAULT_FROM_ADDRESS}`,
+  ].join("\n");
+
+  const html = `<!DOCTYPE html>
+<html lang="it">
+<body style="margin:0;padding:24px;background-color:#0b132b;font-family:Arial,Helvetica,sans-serif;color:#f8fafc;">
+  <div style="max-width:560px;margin:0 auto;background:#111c3a;border:1px solid #1e293b;border-radius:14px;padding:28px;">
+    <h2 style="margin:0 0 12px 0;font-size:19px;color:#ffffff;">Lascia una recensione su CasaLavoroPRO</h2>
+    <p style="margin:0 0 14px 0;font-size:14px;line-height:1.55;color:#cbd5e1;">
+      Ciao <strong>${escapeHtml(companyName)}</strong>,
+    </p>
+    <p style="margin:0 0 18px 0;font-size:14px;line-height:1.55;color:#cbd5e1;">
+      Se hai avuto una buona esperienza con la tua scheda su CasaLavoroPRO, puoi lasciare una breve recensione cliccando sul pulsante qui sotto:
+    </p>
+    <div style="margin:24px 0;text-align:center;">
+      <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background-color:#FF5500;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:12px 24px;border-radius:10px;">
+        Lascia una recensione
+      </a>
+    </div>
+    <p style="margin:0 0 12px 0;font-size:12px;line-height:1.5;color:#94a3b8;">
+      Se il pulsante non si apre, copia questo link nel browser:
+      <br/>
+      <a href="${escapeHtml(safeUrl)}" style="color:#FF5500;word-break:break-all;">${escapeHtml(safeUrl)}</a>
+    </p>
+    <p style="margin:0;font-size:12px;color:#64748b;">
+      Staff CasaLavoroPRO · ${escapeHtml(DEFAULT_FROM_ADDRESS)}
+    </p>
+  </div>
+</body>
+</html>`;
+
+  return sendResendEmail({
+    to,
+    subject,
+    html,
+    text,
+  });
+}
+
 export async function sendActivationLinkEmail(params: {
   to: string;
   companyName: string;

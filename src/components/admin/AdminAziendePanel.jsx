@@ -15,6 +15,7 @@ import {
     Loader2,
     Mail,
     MapPin,
+    MessageCircle,
     PauseCircle,
     Pencil,
     Phone,
@@ -37,6 +38,8 @@ import { AziendaAvatar } from "@/components/AziendaUi";
 import {
     DEFAULT_ANNUNCI_META,
     SERVICE_CATEGORIES,
+    buildReviewRequestMailtoUrl,
+    buildReviewRequestWhatsAppUrl,
     getSubcategoriesForList,
     hasCorsiCategorySelected,
     isCorsiCategory,
@@ -287,6 +290,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const [savedCredentials, setSavedCredentials] = useState(null);
     const [sendingWelcomeBusy, setSendingWelcomeBusy] = useState(false);
+    const [sendingReviewEmailId, setSendingReviewEmailId] = useState(null);
 
     const [annunciMeta, setAnnunciMeta] = useState(DEFAULT_ANNUNCI_META);
     const [noleggioExpanded, setNoleggioExpanded] = useState(false);
@@ -1926,6 +1930,45 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     };
 
+    const handleSendReviewRequestEmail = async (company) => {
+        if (!company?.id || sendingReviewEmailId) return;
+        const targetEmail = String(company.email || company.pec || "").trim();
+        if (!targetEmail || !targetEmail.includes("@")) {
+            toast.error("Nessun indirizzo email o PEC presente per questa azienda.");
+            return;
+        }
+        const mailtoFallback = buildReviewRequestMailtoUrl(company);
+        setSendingReviewEmailId(company.id);
+        try {
+            const { data } = await api.post(
+                `/admin/aziende/${encodeURIComponent(company.id)}/send-review-request`,
+                { email: targetEmail },
+                { headers: adminHeaders() }
+            );
+            toast.success(`Richiesta recensione inviata via email a ${data?.to || targetEmail}.`);
+        } catch (err) {
+            const resp = err?.response;
+            if (resp?.status === 503 && resp?.data?.configured === false && mailtoFallback) {
+                toast.success("Apertura del client email predefinito per inviare la richiesta recensione.");
+                window.location.assign(mailtoFallback);
+                return;
+            }
+            if (resp?.status === 401 || resp?.status === 403) {
+                toast.error(formatApiError(err));
+                await onUnauthorized?.(err);
+                return;
+            }
+            if (mailtoFallback && resp?.status >= 500) {
+                toast.success("Apertura client email alternativo per la richiesta recensione.");
+                window.location.assign(mailtoFallback);
+                return;
+            }
+            toast.error(formatApiError(err));
+        } finally {
+            setSendingReviewEmailId(null);
+        }
+    };
+
     const handleGeocodeSingleCompany = async (company) => {
         if (!company?.id || geocodeBusyId) return;
         setGeocodeBusyId(company.id);
@@ -2706,6 +2749,59 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                     >
                                                         <Pencil className="h-3.5 w-3.5 text-brand" /> Modifica
                                                     </Button>
+
+                                                    {(() => {
+                                                        const waUrl = buildReviewRequestWhatsAppUrl(az);
+                                                        const hasEmail = Boolean((az.email || az.pec || "").trim().includes("@"));
+                                                        const isEmailBusy = sendingReviewEmailId === az.id;
+                                                        return (
+                                                            <>
+                                                                {waUrl ? (
+                                                                    <a
+                                                                        href={waUrl}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        data-testid={`admin-azienda-whatsapp-review-${az.id}`}
+                                                                        title={`Chiedi recensione su WhatsApp a ${az.nome}`}
+                                                                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-2.5 h-8 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1"
+                                                                    >
+                                                                        <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                                                        WhatsApp
+                                                                    </a>
+                                                                ) : (
+                                                                    <span
+                                                                        title="Numero WhatsApp o telefono non presente"
+                                                                        className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-navy-800/40 px-2.5 h-8 text-xs text-slate-500 cursor-not-allowed gap-1"
+                                                                    >
+                                                                        <MessageCircle className="h-3.5 w-3.5" />
+                                                                        WhatsApp
+                                                                    </span>
+                                                                )}
+
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    disabled={!hasEmail || isEmailBusy}
+                                                                    onClick={() => handleSendReviewRequestEmail(az)}
+                                                                    data-testid={`admin-azienda-email-review-${az.id}`}
+                                                                    title={
+                                                                        hasEmail
+                                                                            ? `Invia richiesta recensione via email a ${az.email || az.pec}`
+                                                                            : "Nessun indirizzo email o PEC disponibile"
+                                                                    }
+                                                                    className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 text-xs h-8 px-2.5 gap-1 disabled:opacity-45"
+                                                                >
+                                                                    {isEmailBusy ? (
+                                                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
+                                                                    ) : (
+                                                                        <Mail className="h-3.5 w-3.5 text-brand" />
+                                                                    )}
+                                                                    Email
+                                                                </Button>
+                                                            </>
+                                                        );
+                                                    })()}
 
                                                     {confirmDeleteId === az.id ? (
                                                         <div className="flex items-center gap-1">
@@ -4066,27 +4162,80 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 defaultEmail={formModal.email}
                             />
 
-                            <div className="flex justify-end gap-3 pt-3">
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={closeFormModal}
-                                    className="rounded-xl text-slate-300 hover:text-white"
-                                >
-                                    Annulla
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    disabled={saving}
-                                    data-testid="admin-azienda-save-button"
-                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6"
-                                >
-                                    {saving
-                                        ? "Salvataggio…"
-                                        : formModal.mode === "create"
-                                          ? "Crea Azienda"
-                                          : "Salva modifiche"}
-                                </Button>
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+                                {formModal.mode === "edit" && formModal.id ? (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {(() => {
+                                            const modalCompany = {
+                                                id: formModal.id,
+                                                nome: formModal.nome,
+                                                telefono: formModal.telefono,
+                                                whatsapp: formModal.whatsapp,
+                                                email: formModal.email,
+                                                pec: formModal.pec,
+                                            };
+                                            const waUrl = buildReviewRequestWhatsAppUrl(modalCompany);
+                                            const hasEmail = Boolean((formModal.email || formModal.pec || "").trim().includes("@"));
+                                            const isEmailBusy = sendingReviewEmailId === formModal.id;
+                                            return (
+                                                <>
+                                                    {waUrl && (
+                                                        <a
+                                                            href={waUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            data-testid="admin-modal-whatsapp-review"
+                                                            className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-3 h-9 text-xs font-semibold text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
+                                                        >
+                                                            <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                                            Chiedi recensione WhatsApp
+                                                        </a>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={!hasEmail || isEmailBusy}
+                                                        onClick={() => handleSendReviewRequestEmail(modalCompany)}
+                                                        data-testid="admin-modal-email-review"
+                                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 text-xs h-9 px-3 gap-1.5 disabled:opacity-45"
+                                                    >
+                                                        {isEmailBusy ? (
+                                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
+                                                        ) : (
+                                                            <Mail className="h-3.5 w-3.5 text-brand" />
+                                                        )}
+                                                        Invia richiesta recensione Email
+                                                    </Button>
+                                                </>
+                                            );
+                                        })()}
+                                    </div>
+                                ) : (
+                                    <div />
+                                )}
+                                <div className="flex items-center gap-3 ml-auto">
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={closeFormModal}
+                                        className="rounded-xl text-slate-300 hover:text-white"
+                                    >
+                                        Annulla
+                                    </Button>
+                                    <Button
+                                        type="submit"
+                                        disabled={saving}
+                                        data-testid="admin-azienda-save-button"
+                                        className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6"
+                                    >
+                                        {saving
+                                            ? "Salvataggio…"
+                                            : formModal.mode === "create"
+                                              ? "Crea Azienda"
+                                              : "Salva modifiche"}
+                                    </Button>
+                                </div>
                             </div>
                         </form>
                     </div>

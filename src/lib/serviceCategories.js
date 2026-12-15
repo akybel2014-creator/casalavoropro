@@ -270,8 +270,15 @@ const RAW_PRODUCT_CATEGORY_TREE = [
         children: [
             { nome: "Piattaforme aeree" },
             { nome: "Trabatelli e scale professionali" },
+            { nome: "Transpallet" },
             { nome: "Transpallet manuali ed elettrici" },
+            { nome: "Carrelli Elevatori Elettrici" },
+            { nome: "Carrelli Elevatori Diesel" },
+            { nome: "Stoccatori Elettrici" },
+            { nome: "Stoccatori Elettrici Autocaricanti" },
             { nome: "Carrelli elevatori e sollevatori telescopici" },
+            { nome: "Miniescavatori" },
+            { nome: "Mini Dumper" },
             { nome: "Movimento terra (miniescavatori, minipale, dumper)" },
             { nome: "Argani, paranchi e sollevamento carichi" },
             { nome: "Rampe di carico e carrelli trasporto" },
@@ -402,6 +409,13 @@ const LEGACY_ANNUNCIO_TO_MACRO = {
     "piattaforme aeree": "Movimentazione",
     "trasporto e sollevamento": "Movimentazione",
     "lavori in quota": "Movimentazione",
+    "carrelli elevatori elettrici": "Movimentazione",
+    "carrelli elevatori diesel": "Movimentazione",
+    miniescavatori: "Movimentazione",
+    "mini dumper": "Movimentazione",
+    "stoccatori elettrici autocaricanti": "Movimentazione",
+    transpallet: "Movimentazione",
+    "stoccatori elettrici": "Movimentazione",
     "edilizia e betoniere": "Edilizia",
     "ponteggi e facciate": "Edilizia",
     elettroutensili: "Edilizia",
@@ -651,14 +665,42 @@ export function matchAnnuncioCategoryAndBranch(item, targetCategoria, targetSott
         if (targetCategoria && targetCategoria !== "Tutti") {
             const scoped = resolveProductCategoryNode(metaOrTree, targetCategoria, targetSottocategoria, "");
             if (scoped && itemSlug) {
-                return itemSlug === scoped.slug || itemSlug.startsWith(`${scoped.slug}/`);
+                if (itemSlug === scoped.slug || itemSlug.startsWith(`${scoped.slug}/`)) {
+                    return true;
+                }
             }
         }
-        return (
+        if (
             itemSub === nTargetSub ||
             itemSub.startsWith(`${nTargetSub} > `) ||
-            itemSub.endsWith(` > ${nTargetSub}`)
-        );
+            itemSub.endsWith(` > ${nTargetSub}`) ||
+            itemCat === nTargetSub
+        ) {
+            return true;
+        }
+        const hay = normStr(`${item.titolo || ""} ${item.descrizione || ""}`);
+        if (nTargetSub === "carrelli elevatori elettrici") {
+            return (itemSub.startsWith("carrelli elevatori e sollevatori telescopici") && hay.includes("elettric")) || (hay.includes("carrell") && hay.includes("elettric"));
+        }
+        if (nTargetSub === "carrelli elevatori diesel") {
+            return (itemSub.startsWith("carrelli elevatori e sollevatori telescopici") && hay.includes("diesel")) || (hay.includes("carrell") && hay.includes("diesel"));
+        }
+        if (nTargetSub === "miniescavatori") {
+            return itemSub.startsWith("movimento terra") && (hay.includes("miniescavator") || hay.includes("escavator"));
+        }
+        if (nTargetSub === "mini dumper") {
+            return itemSub.startsWith("movimento terra") && hay.includes("dumper");
+        }
+        if (nTargetSub === "stoccatori elettrici autocaricanti") {
+            return hay.includes("stoccator") && hay.includes("autocaricant");
+        }
+        if (nTargetSub === "transpallet") {
+            return itemSub.startsWith("transpallet manuali ed elettrici");
+        }
+        if (nTargetSub === "stoccatori elettrici") {
+            return (itemSub.startsWith("transpallet manuali ed elettrici") && hay.includes("stoccator")) || (hay.includes("stoccator") && hay.includes("elettric"));
+        }
+        return false;
     }
 
     return true;
@@ -852,5 +894,33 @@ export function buildQuickMailtoUrl(email, toolTitle, tipo = "noleggio") {
     const subject = isRental ? `Richiesta info noleggio: ${titlePart}` : `Richiesta info prodotto: ${titlePart}`;
     const body = `Ciao,\nvorrei ricevere maggiori informazioni su "${titlePart}" visto su CasaLavoroPRO.`;
     return `mailto:${cleanEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export function buildCompanyReviewPageUrl(aziendaId, origin = "") {
+    const cleanId = String(aziendaId || "").trim();
+    const base =
+        String(origin || "").trim() ||
+        (typeof window !== "undefined" ? window.location.origin : "https://casalavoropro.pages.dev");
+    if (!cleanId) return `${base.replace(/\/+$/, "")}/recensione`;
+    return `${base.replace(/\/+$/, "")}/recensione?azienda=${encodeURIComponent(cleanId)}`;
+}
+
+export function buildReviewRequestWhatsAppUrl(azienda, origin = "") {
+    const digits = normalizeItalianPhoneForWhatsApp(azienda?.whatsapp || azienda?.telefono || "");
+    if (!digits) return "";
+    const nome = String(azienda?.nome || "artigiano").trim();
+    const reviewUrl = buildCompanyReviewPageUrl(azienda?.id, origin);
+    const text = `Ciao ${nome}, siamo lo staff di CasaLavoroPRO. Se hai avuto una buona esperienza sulla nostra piattaforma, puoi lasciarci una breve recensione cliccando qui: ${reviewUrl}\nGrazie per il tuo supporto!`;
+    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+export function buildReviewRequestMailtoUrl(azienda, origin = "") {
+    const email = String(azienda?.email || azienda?.pec || "").trim();
+    if (!email || !email.includes("@")) return "";
+    const nome = String(azienda?.nome || "artigiano").trim();
+    const reviewUrl = buildCompanyReviewPageUrl(azienda?.id, origin);
+    const subject = `CasaLavoroPRO - Richiesta recensione per ${nome}`;
+    const body = `Ciao ${nome},\n\nsiamo lo staff di CasaLavoroPRO. Se hai avuto una buona esperienza sulla nostra piattaforma, puoi lasciarci una breve recensione aprendo questo link:\n${reviewUrl}\n\nGrazie per la collaborazione!\nStaff CasaLavoroPRO`;
+    return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 

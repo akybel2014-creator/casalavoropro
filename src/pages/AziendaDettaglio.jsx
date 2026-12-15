@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import {
+    AlertTriangle,
     ArrowLeft,
     MapPin,
     Star,
@@ -22,11 +24,16 @@ import {
     ChevronLeft,
     ChevronRight,
     GraduationCap,
+    Loader2,
+    LogIn,
     Package,
+    UserPlus,
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
 import ReviewCard from "@/components/ReviewCard";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
@@ -47,6 +54,7 @@ function resolvePhotoUrl(path) {
 
 export default function AziendaDettaglio() {
     const { id } = useParams();
+    const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { user } = useAuth();
     const [a, setA] = useState(null);
@@ -58,6 +66,21 @@ export default function AziendaDettaglio() {
     const [lightboxIdx, setLightboxIdx] = useState(null);
     const [copiedContact, setCopiedContact] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
+
+    const wantAutoReview = searchParams.get("recensione") === "1";
+    const verifyTargetId = String(
+        searchParams.get("aziendaId") || searchParams.get("azienda") || searchParams.get("azienda_id") || id || ""
+    ).trim();
+    const [reviewFormOpen, setReviewFormOpen] = useState(false);
+    const [reviewVerifyDenied, setReviewVerifyDenied] = useState("");
+    const [revRating, setRevRating] = useState(null);
+    const [revAuthor, setRevAuthor] = useState("");
+    const [revService, setRevService] = useState("");
+    const [revComment, setRevComment] = useState("");
+    const [revSubmitting, setRevSubmitting] = useState(false);
+    const reviewSectionRef = useRef(null);
+    const reviewAuthorRef = useRef(null);
+    const reviewCommentRef = useRef(null);
 
     const handleCopyContact = (key, value) => {
         if (!value) return;
@@ -71,10 +94,18 @@ export default function AziendaDettaglio() {
     };
 
     useEffect(() => {
+        if (user?.name && !revAuthor) {
+            setRevAuthor(String(user.name).trim());
+        }
+    }, [user, revAuthor]);
+
+    useEffect(() => {
         setError("");
         setA(null);
         setProdotti([]);
         setProdottiFilter("all");
+        setReviewFormOpen(false);
+        setReviewVerifyDenied("");
         api.get(`/aziende/${id}`)
             .then(({ data }) => setA(data))
             .catch((e) => setError(formatApiError(e)));
@@ -88,6 +119,94 @@ export default function AziendaDettaglio() {
             .then(({ data }) => setProdotti(Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : []))
             .catch(() => {});
     }, [id]);
+
+    useEffect(() => {
+        if (!wantAutoReview || !verifyTargetId) return undefined;
+        let alive = true;
+        api.get(`/recensioni/verifica-azienda?azienda_id=${encodeURIComponent(verifyTargetId)}`)
+            .then(({ data }) => {
+                if (!alive) return;
+                if (data?.registered && String(data?.azienda?.id || "") === String(id || "")) {
+                    setReviewVerifyDenied("");
+                    setReviewFormOpen(true);
+                    setTimeout(() => {
+                        reviewSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        if (user?.name && reviewCommentRef.current) {
+                            reviewCommentRef.current.focus();
+                        } else if (reviewAuthorRef.current) {
+                            reviewAuthorRef.current.focus();
+                        }
+                    }, 180);
+                } else {
+                    setReviewFormOpen(false);
+                    setReviewVerifyDenied(
+                        data?.detail ||
+                            "Questa azienda non risulta registrata o attiva su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni."
+                    );
+                }
+            })
+            .catch(() => {
+                if (!alive) return;
+                setReviewFormOpen(false);
+                setReviewVerifyDenied(
+                    "Impossibile verificare l'azienda su CasaLavoroPRO. Solo le aziende registrate possono ricevere recensioni."
+                );
+            });
+        return () => {
+            alive = false;
+        };
+    }, [wantAutoReview, verifyTargetId, id, user]);
+
+    const handleSubmitInlineReview = async (e) => {
+        e.preventDefault();
+        if (!a?.id) return;
+        if (!revRating || revRating < 1 || revRating > 5) {
+            toast.error("Seleziona una valutazione da 1 a 5 stelle prima di pubblicare.");
+            return;
+        }
+        const cleanAuthor = revAuthor.trim();
+        if (cleanAuthor.length < 2) {
+            toast.error("Inserisci il tuo nome (minimo 2 caratteri).");
+            reviewAuthorRef.current?.focus();
+            return;
+        }
+        const cleanComment = revComment.trim();
+        if (cleanComment.length < 5) {
+            toast.error("Scrivi almeno 5 caratteri nel commento della recensione.");
+            reviewCommentRef.current?.focus();
+            return;
+        }
+        setRevSubmitting(true);
+        try {
+            const { data } = await api.post(`/aziende/${encodeURIComponent(a.id)}/recensioni`, {
+                author_name: cleanAuthor,
+                rating: revRating,
+                comment: cleanComment,
+                service_category: revService.trim() || undefined,
+            });
+            if (data?.item) {
+                setRecensioni((prev) => [data.item, ...prev]);
+                setA((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              recensioni: Number(prev.recensioni || 0) + 1,
+                              recensioni_count: Number(prev.recensioni_count ?? prev.recensioni ?? 0) + 1,
+                          }
+                        : prev
+                );
+            }
+            setRevRating(null);
+            setRevService("");
+            setRevComment("");
+            setReviewFormOpen(false);
+            toast.success("Recensione pubblicata con successo.");
+        } catch (err) {
+            toast.error(formatApiError(err));
+        } finally {
+            setRevSubmitting(false);
+        }
+    };
 
     const askQuote = () => {
         if (!user) return navigate("/login");
@@ -323,10 +442,178 @@ export default function AziendaDettaglio() {
                                 );
                             })()}
 
-                            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8" data-testid="company-reviews">
-                                <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
-                                    <MessageSquareHeart className="h-5 w-5 text-brand" /> Recensioni dei clienti
-                                </h2>
+                            <div
+                                ref={reviewSectionRef}
+                                className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8"
+                                data-testid="company-reviews"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
+                                        <MessageSquareHeart className="h-5 w-5 text-brand" /> Recensioni dei clienti
+                                    </h2>
+                                    {!reviewVerifyDenied && a && !a.suspended && a.attivo !== false && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setReviewFormOpen((prev) => !prev)}
+                                            data-testid="company-review-toggle-button"
+                                            className="rounded-xl border-brand/40 bg-navy/70 text-brand hover:bg-brand/15 text-xs font-semibold h-9 px-3.5"
+                                        >
+                                            {reviewFormOpen ? "Chiudi modulo" : "Lascia una recensione"}
+                                        </Button>
+                                    )}
+                                </div>
+
+                                {reviewVerifyDenied && (
+                                    <div
+                                        className="mt-4 rounded-2xl border border-brand/35 bg-navy/80 p-4 sm:p-5"
+                                        data-testid="company-review-verify-denied"
+                                    >
+                                        <div className="flex items-start gap-3">
+                                            <AlertTriangle className="h-5 w-5 text-brand shrink-0 mt-0.5" />
+                                            <div>
+                                                <p className="font-semibold text-sm text-white">
+                                                    Azienda non verificabile per il link recensione
+                                                </p>
+                                                <p className="mt-1 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                                                    {reviewVerifyDenied}
+                                                </p>
+                                                <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                                                    <Link to="/registrati?type=company">
+                                                        <Button
+                                                            size="sm"
+                                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs h-8 gap-1.5"
+                                                        >
+                                                            <UserPlus className="h-3.5 w-3.5" />
+                                                            Registrati
+                                                        </Button>
+                                                    </Link>
+                                                    <Link to="/login">
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand text-xs h-8 gap-1.5"
+                                                        >
+                                                            <LogIn className="h-3.5 w-3.5" />
+                                                            Accedi
+                                                        </Button>
+                                                    </Link>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {reviewFormOpen && !reviewVerifyDenied && (
+                                    <form
+                                        onSubmit={handleSubmitInlineReview}
+                                        data-testid="company-inline-review-form"
+                                        className="mt-5 rounded-2xl border border-brand/30 bg-navy/80 p-5 space-y-4"
+                                    >
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-300 mb-2">
+                                                Valutazione da 1 a 5 stelle *
+                                            </label>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {[1, 2, 3, 4, 5].map((starVal) => {
+                                                    const active = revRating !== null && starVal <= revRating;
+                                                    return (
+                                                        <button
+                                                            key={starVal}
+                                                            type="button"
+                                                            onClick={() => setRevRating(starVal)}
+                                                            aria-label={`${starVal} ${starVal === 1 ? "stella" : "stelle"}`}
+                                                            data-testid={`inline-review-star-${starVal}`}
+                                                            className={`inline-flex items-center justify-center h-9 w-9 rounded-xl border transition-colors ${
+                                                                active
+                                                                    ? "border-brand bg-brand/20 text-brand"
+                                                                    : "border-white/15 bg-navy-700 text-slate-500 hover:border-brand/50 hover:text-brand"
+                                                            }`}
+                                                        >
+                                                            <Star className={`h-4 w-4 ${active ? "fill-current" : ""}`} />
+                                                        </button>
+                                                    );
+                                                })}
+                                                <span className="ml-1 text-xs font-medium text-slate-300">
+                                                    {revRating ? `${revRating} / 5 stelle` : "Seleziona da 1 a 5 stelle"}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                                                    Il tuo nome *
+                                                </label>
+                                                <Input
+                                                    ref={reviewAuthorRef}
+                                                    value={revAuthor}
+                                                    onChange={(e) => setRevAuthor(e.target.value)}
+                                                    placeholder="Es. Marco Bianchi"
+                                                    data-testid="inline-review-author"
+                                                    className="bg-navy-800 border-white/15 text-white placeholder:text-slate-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                                                    Servizio svolto <span className="text-slate-500 font-normal">(facoltativo)</span>
+                                                </label>
+                                                <Input
+                                                    value={revService}
+                                                    onChange={(e) => setRevService(e.target.value)}
+                                                    placeholder="Es. Impianto idraulico, noleggio"
+                                                    data-testid="inline-review-service"
+                                                    className="bg-navy-800 border-white/15 text-white placeholder:text-slate-500"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                                                La tua recensione *
+                                            </label>
+                                            <Textarea
+                                                ref={reviewCommentRef}
+                                                rows={3}
+                                                value={revComment}
+                                                onChange={(e) => setRevComment(e.target.value)}
+                                                placeholder="Racconta come ti sei trovato con questa azienda..."
+                                                data-testid="inline-review-comment"
+                                                className="bg-navy-800 border-white/15 text-white placeholder:text-slate-500"
+                                            />
+                                        </div>
+
+                                        <div className="flex justify-end gap-2.5">
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setReviewFormOpen(false)}
+                                                className="rounded-xl text-slate-300 hover:text-white"
+                                            >
+                                                Annulla
+                                            </Button>
+                                            <Button
+                                                type="submit"
+                                                size="sm"
+                                                disabled={revSubmitting}
+                                                data-testid="inline-review-submit"
+                                                className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-5"
+                                            >
+                                                {revSubmitting ? (
+                                                    <>
+                                                        <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                        Invio…
+                                                    </>
+                                                ) : (
+                                                    "Pubblica recensione"
+                                                )}
+                                            </Button>
+                                        </div>
+                                    </form>
+                                )}
+
                                 {recensioni.length === 0 ? (
                                     <p className="mt-4 text-sm text-slate-500">Ancora nessuna recensione scritta dai clienti.</p>
                                 ) : (

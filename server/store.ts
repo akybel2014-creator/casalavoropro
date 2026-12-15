@@ -299,6 +299,19 @@ export interface RecensioneNoleggioDoc {
   created_at: string;
 }
 
+export interface PlatformReviewDoc {
+  id: string;
+  user_id: string;
+  user_role: "privato" | "azienda";
+  azienda_id: string | null;
+  author_name: string;
+  author_label: string;
+  rating: number;
+  comment: string;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface OffertaLavoroDoc {
   id: string;
   titolo: string;
@@ -372,6 +385,7 @@ export const db = {
   risposte: [] as RispostaDoc[],
   recensioni: [] as RecensioneDoc[],
   company_reviews: [] as CompanyReviewDoc[],
+  platform_reviews: [] as PlatformReviewDoc[],
   messaggi: [] as MessaggioDoc[],
   notifiche: [] as NotificaDoc[],
   preferiti: [] as Array<{ user_id: string; azienda_id: string; created_at: string }>,

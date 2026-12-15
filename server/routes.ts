@@ -50,6 +50,7 @@ import {
   filterAndSortAziendeCore,
   geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
+  getLegacySubcategoryCompatSqlCore,
   getNeonSchemaMeta,
   importRowsIntoNeon,
   isAllowedImportTable,
@@ -64,6 +65,7 @@ import {
   mapInterventoRow,
   mapMercatinoRow,
   mapMessaggioRow,
+  mapPlatformReviewRow,
   mapPrenotazioneRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
@@ -85,6 +87,7 @@ import {
   normalizeTextArray,
   parseCompanySaleProductInputCore,
   parseImportPayload,
+  parsePlatformReviewInputCore,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
@@ -102,6 +105,7 @@ import {
   resolveImpostaPasswordUrl,
   resolveLoginUrl,
   sendActivationLinkEmail,
+  sendReviewRequestEmail,
   sendTestEmail,
   sendWelcomeCredentialsEmail,
   sha256Hex,
@@ -741,6 +745,268 @@ apiRouter.get("/company-reviews", async (req, res) => {
     items: filtered.slice(offset, offset + limit),
     total,
     average_rating: avg,
+  });
+});
+
+// ---------- RECENSIONI PIATTAFORMA (SOLO UTENTI REGISTRATI) ----------
+
+apiRouter.get("/platform-reviews", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 12)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
+
+  if (isNeonConfigured()) {
+    try {
+      const [listRes, statsRes] = await Promise.all([
+        neonQuery(
+          `SELECT id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at
+           FROM platform_reviews
+           WHERE COALESCE(is_active, TRUE) = TRUE
+           ORDER BY created_at DESC
+           LIMIT $1 OFFSET $2`,
+          [limit, offset]
+        ),
+        neonQuery(
+          `SELECT COUNT(*)::int AS total,
+                  COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS average_rating
+           FROM platform_reviews
+           WHERE COALESCE(is_active, TRUE) = TRUE`
+        ),
+      ]);
+      const stats = statsRes.rows[0] || {};
+      res.json({
+        items: listRes.rows.map((r) => mapPlatformReviewRow(r)).filter(Boolean),
+        total: Number(stats.total ?? 0),
+        average_rating: Number(stats.average_rating ?? 0),
+      });
+      return;
+    } catch (err) {
+      console.warn("[platform-reviews] fallback vuoto dopo errore query Neon:", sanitizePgError(err, "errore DB"));
+      res.json({ items: [], total: 0, average_rating: 0 });
+      return;
+    }
+  }
+
+  const active = db.platform_reviews
+    .filter((r) => r.is_active)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const total = active.length;
+  const avg = total > 0 ? Math.round((active.reduce((s, r) => s + r.rating, 0) / total) * 10) / 10 : 0;
+  res.json({
+    items: active.slice(offset, offset + limit),
+    total,
+    average_rating: avg,
+  });
+});
+
+apiRouter.post("/platform-reviews", requireAuth, async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const user = req.user!;
+  const parsed = parsePlatformReviewInputCore(req.body || {});
+  if ("error" in parsed && parsed.error) {
+    res.status(400).json({ detail: parsed.error });
+    return;
+  }
+  const { rating, comment } = parsed.data!;
+
+  if (isNeonConfigured()) {
+    try {
+      const profRes = await neonQuery(
+        `SELECT id, email, name, role, suspended
+         FROM profili
+         WHERE id::text = $1
+         LIMIT 1`,
+        [user.id]
+      );
+      const prof = profRes.rows[0];
+      if (!prof || Boolean(prof.suspended)) {
+        res.status(403).json({
+          detail: "Solo i clienti privati e gli artigiani registrati attivi possono lasciare una recensione sulla piattaforma.",
+        });
+        return;
+      }
+      const rawRole = String(prof.role || user.role || "privato").trim().toLowerCase();
+      const userRole: "privato" | "azienda" = rawRole === "azienda" || rawRole === "company" ? "azienda" : "privato";
+      let aziendaId: string | null = null;
+      let authorName = String(prof.name || user.name || "").trim();
+      let authorLabel = userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto";
+
+      if (userRole === "azienda") {
+        const azRes = await neonQuery(
+          `SELECT id, nome, suspended, attivo
+           FROM aziende
+           WHERE owner_id::text = $1 OR (LOWER(COALESCE(email, '')) = $2 AND $2 <> '')
+           ORDER BY (owner_id::text = $1) DESC, created_at DESC
+           LIMIT 1`,
+          [String(prof.id), String(prof.email || "").trim().toLowerCase()]
+        );
+        const az = azRes.rows[0];
+        if (az && (Boolean(az.suspended) || az.attivo === false)) {
+          res.status(403).json({ detail: "Il tuo profilo aziendale non risulta attivo per inviare recensioni." });
+          return;
+        }
+        if (az) {
+          aziendaId = String(az.id).trim();
+          if (String(az.nome || "").trim()) {
+            authorName = String(az.nome).trim();
+          }
+        }
+      }
+      if (!authorName) {
+        authorName = String(prof.email || "Utente").split("@")[0];
+      }
+      if (rawRole === "admin") {
+        authorLabel = "Utente iscritto";
+      }
+
+      const id = newUuidOrHex();
+      const createdAt = nowIso();
+      const insRes = await neonQuery(
+        `INSERT INTO platform_reviews (id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9::timestamptz)
+         RETURNING id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at`,
+        [id, String(prof.id), userRole, aziendaId, authorName, authorLabel, rating, comment, createdAt]
+      );
+      res.status(201).json({ ok: true, item: mapPlatformReviewRow(insRes.rows[0]) });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio della recensione.") });
+      return;
+    }
+  }
+
+  const rawRole = String(user.role || "privato").trim().toLowerCase();
+  const userRole: "privato" | "azienda" = rawRole === "azienda" || rawRole === "company" ? "azienda" : "privato";
+  const az = userRole === "azienda" ? db.aziende.find((a) => a.owner_id === user.id && !a.suspended) : undefined;
+  const authorName = String(az?.nome || user.name || user.email.split("@")[0]).trim();
+  const doc = {
+    id: newUuidOrHex(),
+    user_id: user.id,
+    user_role: userRole,
+    azienda_id: az?.id || null,
+    author_name: authorName,
+    author_label: userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto",
+    rating,
+    comment,
+    is_active: true,
+    created_at: nowIso(),
+  };
+  db.platform_reviews.unshift(doc);
+  res.status(201).json({ ok: true, item: doc });
+});
+
+// ---------- VERIFICA AZIENDA PER LINK RECENSIONE ----------
+
+apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const aziendaId = String(req.query.azienda_id || req.query.azienda || req.query.aziendaId || "").trim();
+  if (!aziendaId) {
+    res.json({
+      registered: false,
+      reason: "missing_id",
+      detail: "Link recensione incompleto: nessuna azienda specificata.",
+    });
+    return;
+  }
+
+  if (isNeonConfigured()) {
+    try {
+      const azRes = await neonQuery(
+        `SELECT id, nome, zone, logo_url, foto, is_verified, verificata, verified, rating, recensioni_count, suspended, attivo
+         FROM aziende
+         WHERE id::text = $1
+         LIMIT 1`,
+        [aziendaId]
+      );
+      const az = azRes.rows[0];
+      if (az) {
+        if (Boolean(az.suspended) || az.attivo === false) {
+          res.json({
+            registered: false,
+            reason: "inactive",
+            detail: "Questa azienda non risulta attualmente attiva su CasaLavoroPRO e non può ricevere nuove recensioni.",
+          });
+          return;
+        }
+        const mapped = mapAziendaRow(az, true)!;
+        res.json({
+          registered: true,
+          azienda: {
+            id: mapped.id,
+            nome: mapped.nome,
+            zone: mapped.zone,
+            logo: mapped.logo,
+            is_verified: mapped.is_verified,
+            rating: mapped.rating,
+            recensioni: mapped.recensioni,
+          },
+        });
+        return;
+      }
+      if (aziendaId.startsWith("profilo-")) {
+        const profId = aziendaId.slice("profilo-".length).trim();
+        if (profId) {
+          const profRes = await neonQuery(
+            `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at
+             FROM profili
+             WHERE id::text = $1 AND LOWER(COALESCE(role, '')) IN ('azienda', 'company')
+             LIMIT 1`,
+            [profId]
+          );
+          const prof = profRes.rows[0];
+          if (prof && !Boolean(prof.suspended)) {
+            const fallbackAz = mapProfiloToAziendaFallback(prof);
+            if (fallbackAz) {
+              res.json({
+                registered: true,
+                azienda: {
+                  id: fallbackAz.id,
+                  nome: fallbackAz.nome,
+                  zone: fallbackAz.zone,
+                  logo: fallbackAz.logo,
+                  is_verified: fallbackAz.is_verified,
+                  rating: fallbackAz.rating,
+                  recensioni: fallbackAz.recensioni,
+                },
+              });
+              return;
+            }
+          }
+        }
+      }
+      res.json({
+        registered: false,
+        reason: "not_registered",
+        detail: "Questa azienda non risulta registrata su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nella verifica dell'azienda.") });
+      return;
+    }
+  }
+
+  const allStore = getPublicAziendeStore(true);
+  const found = allStore.find((a) => a.id === aziendaId);
+  if (!found || found.suspended || found.attivo === false) {
+    res.json({
+      registered: false,
+      reason: "not_registered",
+      detail: "Questa azienda non risulta registrata o attiva su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+    });
+    return;
+  }
+  res.json({
+    registered: true,
+    azienda: {
+      id: found.id,
+      nome: found.nome,
+      zone: found.zone,
+      logo: found.logo,
+      is_verified: found.is_verified,
+      rating: found.rating,
+      recensioni: found.recensioni,
+    },
   });
 });
 
@@ -2277,6 +2543,146 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
     }));
   const combined = [...companyDocs, ...jobDocs].sort((a, b) => b.created_at.localeCompare(a.created_at));
   res.json(combined);
+});
+
+apiRouter.post("/aziende/:azienda_id/recensioni", async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  const b = req.body || {};
+  const authedUser = getUserFromRequest(req);
+
+  const rating = parseReviewRatingValue(b.rating ?? b.voto ?? b.stelle ?? b.punteggio ?? b.stars);
+  if (rating === null || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ detail: "Seleziona una valutazione valida da 1 a 5 stelle." });
+    return;
+  }
+  const comment = String(b.comment ?? b.commento ?? b.testo ?? "").trim();
+  if (comment.length < 5) {
+    res.status(400).json({ detail: "Scrivi almeno 5 caratteri nel commento della recensione." });
+    return;
+  }
+  if (comment.length > 1800) {
+    res.status(400).json({ detail: "Il testo della recensione può contenere al massimo 1800 caratteri." });
+    return;
+  }
+  const authorName = String(b.author_name ?? b.client_name ?? b.autore ?? authedUser?.name ?? "").trim();
+  if (authorName.length < 2) {
+    res.status(400).json({ detail: "Inserisci il tuo nome (minimo 2 caratteri)." });
+    return;
+  }
+  const serviceCategory = b.service_category ? String(b.service_category).trim().slice(0, 120) : null;
+  const location = b.location ? String(b.location).trim().slice(0, 120) : null;
+
+  if (isNeonConfigured()) {
+    try {
+      let targetAzId = aziendaId;
+      let azNome = "";
+      const azRes = await neonQuery(
+        `SELECT id, nome, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`,
+        [aziendaId]
+      );
+      if (azRes.rows[0]) {
+        const az = azRes.rows[0];
+        if (Boolean(az.suspended) || az.attivo === false) {
+          res.status(403).json({
+            detail: "Solo le aziende registrate e attive su CasaLavoroPRO possono ricevere recensioni.",
+          });
+          return;
+        }
+        targetAzId = String(az.id).trim();
+        azNome = String(az.nome || "").trim();
+      } else if (aziendaId.startsWith("profilo-")) {
+        const profId = aziendaId.slice("profilo-".length).trim();
+        const profRes = await neonQuery(
+          `SELECT id, name, email, suspended FROM profili WHERE id::text = $1 AND LOWER(COALESCE(role, '')) IN ('azienda', 'company') LIMIT 1`,
+          [profId]
+        );
+        const prof = profRes.rows[0];
+        if (!prof || Boolean(prof.suspended)) {
+          res.status(403).json({
+            detail: "Questa azienda non risulta registrata su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+          });
+          return;
+        }
+        azNome = String(prof.name || prof.email || "").trim();
+      } else {
+        res.status(403).json({
+          detail: "Questa azienda non risulta registrata su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+        });
+        return;
+      }
+
+      const schemaMeta = await getNeonSchemaMeta();
+      const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      const createdAt = nowIso();
+      const authorMeta = authedUser ? "Utente registrato CasaLavoroPRO" : "Cliente tramite link diretto";
+      const inserted = useAutoId
+        ? await neonQuery(
+            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, NULL, $5, $6, NULL, $7, $8, 'Recensione diretta', TRUE, $9::timestamptz)
+             RETURNING *`,
+            [targetAzId, azNome || null, authorName, authorMeta, rating, comment, location, serviceCategory, createdAt]
+          )
+        : await neonQuery(
+            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, NULL, $8, $9, 'Recensione diretta', TRUE, $10::timestamptz)
+             RETURNING *`,
+            [newUuidOrHex(), targetAzId, azNome || null, authorName, authorMeta, rating, comment, location, serviceCategory, createdAt]
+          );
+
+      await recomputeAziendaRatingNeon(targetAzId).catch(() => {});
+      const mapped = mapCompanyReviewRow(inserted.rows[0])!;
+      res.status(201).json({
+        ok: true,
+        item: {
+          ...mapped,
+          client_name: mapped.author_name,
+          voto: mapped.rating,
+          commento: mapped.comment,
+        },
+      });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio della recensione.") });
+      return;
+    }
+  }
+
+  const allStore = getPublicAziendeStore(true);
+  const az = allStore.find((a) => a.id === aziendaId);
+  if (!az || az.suspended || az.attivo === false) {
+    res.status(403).json({
+      detail: "Questa azienda non risulta registrata o attiva su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+    });
+    return;
+  }
+  const doc = {
+    id: newUuidOrHex(),
+    azienda_id: az.id,
+    azienda_nome: az.nome,
+    author_name: authorName,
+    author_meta: authedUser ? "Utente registrato CasaLavoroPRO" : "Cliente tramite link diretto",
+    avatar_url: null,
+    rating,
+    comment,
+    positiva: null,
+    location,
+    service_category: serviceCategory,
+    period_label: "Recensione diretta",
+    is_active: true,
+    created_at: nowIso(),
+  };
+  db.company_reviews.unshift(doc);
+  recomputeAziendaRating(az.id);
+  res.status(201).json({
+    ok: true,
+    item: {
+      ...doc,
+      client_name: doc.author_name,
+      voto: doc.rating,
+      commento: doc.comment,
+    },
+  });
 });
 
 apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
@@ -4018,9 +4424,11 @@ apiRouter.get("/annunci", async (req, res) => {
             : sottocategoria.includes(">")
               ? resolveProductCategoryNodeCore("", sottocategoria, "")
               : null;
+        const legacySubSql = getLegacySubcategoryCompatSqlCore(sottocategoria);
+        const legacyClause = legacySubSql ? ` OR (${legacySubSql})` : "";
         if (scopedSubNode && scopedSubNode.depth >= 2) {
           outerConditions.push(
-            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4})`
+            `(LOWER(COALESCE(categoria_slug, '')) = $${pIdx} OR LOWER(COALESCE(categoria_slug, '')) LIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 3} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 4} OR COALESCE(categoria, '') ILIKE $${pIdx + 4}${legacyClause})`
           );
           params.push(
             scopedSubNode.slug,
@@ -4032,7 +4440,7 @@ apiRouter.get("/annunci", async (req, res) => {
           pIdx += 5;
         } else {
           outerConditions.push(
-            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2})`
+            `(COALESCE(sottocategoria, '') ILIKE $${pIdx} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 1} OR COALESCE(sottocategoria, '') ILIKE $${pIdx + 2} OR COALESCE(categoria, '') ILIKE $${pIdx}${legacyClause})`
           );
           params.push(sottocategoria, `${sottocategoria} > %`, `% > ${sottocategoria}`);
           pIdx += 3;
@@ -4262,8 +4670,31 @@ apiRouter.get("/annunci", async (req, res) => {
       }
       if (subLow && subLow !== "tutti") {
         const itemSub = String(a.sottocategoria || "").toLowerCase();
-        if (itemSub !== subLow && !itemSub.startsWith(`${subLow} > `) && !itemSub.endsWith(` > ${subLow}`)) {
-          return false;
+        const itemCatLow = String(a.categoria || "").toLowerCase();
+        const directSubMatch =
+          itemSub === subLow ||
+          itemSub.startsWith(`${subLow} > `) ||
+          itemSub.endsWith(` > ${subLow}`) ||
+          itemCatLow === subLow;
+        if (!directSubMatch) {
+          const hay = `${a.titolo || ""} ${a.descrizione || ""}`.toLowerCase();
+          let legacyOk = false;
+          if (subLow === "carrelli elevatori elettrici") {
+            legacyOk = (itemSub.startsWith("carrelli elevatori e sollevatori telescopici") && hay.includes("elettric")) || (hay.includes("carrell") && hay.includes("elettric"));
+          } else if (subLow === "carrelli elevatori diesel") {
+            legacyOk = (itemSub.startsWith("carrelli elevatori e sollevatori telescopici") && hay.includes("diesel")) || (hay.includes("carrell") && hay.includes("diesel"));
+          } else if (subLow === "miniescavatori") {
+            legacyOk = itemSub.startsWith("movimento terra") && (hay.includes("miniescavator") || hay.includes("escavator"));
+          } else if (subLow === "mini dumper") {
+            legacyOk = itemSub.startsWith("movimento terra") && hay.includes("dumper");
+          } else if (subLow === "stoccatori elettrici autocaricanti") {
+            legacyOk = hay.includes("stoccator") && hay.includes("autocaricant");
+          } else if (subLow === "transpallet") {
+            legacyOk = itemSub.startsWith("transpallet manuali ed elettrici");
+          } else if (subLow === "stoccatori elettrici") {
+            legacyOk = (itemSub.startsWith("transpallet manuali ed elettrici") && hay.includes("stoccator")) || (hay.includes("stoccator") && hay.includes("elettric"));
+          }
+          if (!legacyOk) return false;
         }
       }
       if (zonaLow && !a.zona.toLowerCase().includes(zonaLow)) return false;
@@ -8521,6 +8952,84 @@ apiRouter.post("/admin/aziende/:azienda_id/send-welcome-email", requireAdminAcce
     return;
   }
   res.json({ ok: true, credentials, welcome_email: welcomeEmail });
+});
+
+apiRouter.post("/admin/aziende/:azienda_id/send-review-request", requireAdminAccess, async (req, res) => {
+  const aziendaId = String(req.params.azienda_id || "").trim();
+  const b = req.body || {};
+  const origin = resolveBaseAppOrigin(getRequestOriginForEmail(req));
+  const reviewUrl = `${origin.replace(/\/+$/, "")}/recensione?azienda=${encodeURIComponent(aziendaId)}`;
+
+  if (isNeonConfigured()) {
+    try {
+      let azRow: any = null;
+      const azRes = await neonQuery(`SELECT id, nome, email, pec, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
+      azRow = azRes.rows[0] || null;
+      if (!azRow && aziendaId.startsWith("profilo-")) {
+        const profId = aziendaId.slice("profilo-".length).trim();
+        const profRes = await neonQuery(`SELECT id, name AS nome, email, suspended FROM profili WHERE id::text = $1 LIMIT 1`, [profId]);
+        azRow = profRes.rows[0] || null;
+      }
+      if (!azRow) {
+        res.status(404).json({ detail: "Profilo azienda non trovato." });
+        return;
+      }
+      if (Boolean(azRow.suspended) || azRow.attivo === false) {
+        res.status(400).json({ detail: "L'azienda non è attiva e non può ricevere richieste di recensione." });
+        return;
+      }
+      const targetEmail = String(b.email || azRow.email || azRow.pec || "").trim().toLowerCase();
+      if (!isValidEmail(targetEmail)) {
+        res.status(400).json({ detail: "Nessun indirizzo email o PEC valido disponibile per questa azienda." });
+        return;
+      }
+      const emailRes = await sendReviewRequestEmail({
+        to: targetEmail,
+        companyName: String(azRow.nome || "Azienda"),
+        reviewUrl,
+      });
+      if (!emailRes.ok) {
+        res.status(emailRes.status || 502).json({
+          ok: false,
+          configured: emailRes.status !== 503,
+          detail: emailRes.error || "Invio email richiesta recensione non riuscito.",
+          review_url: reviewUrl,
+        });
+        return;
+      }
+      res.json({ ok: true, to: emailRes.to, id: emailRes.id || null, review_url: reviewUrl });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'invio della richiesta recensione.") });
+      return;
+    }
+  }
+
+  const az = getPublicAziendeStore(true).find((a) => a.id === aziendaId) || db.aziende.find((a) => a.id === aziendaId);
+  if (!az) {
+    res.status(404).json({ detail: "Profilo azienda non trovato." });
+    return;
+  }
+  const targetEmail = String(b.email || az.email || az.pec || "").trim().toLowerCase();
+  if (!isValidEmail(targetEmail)) {
+    res.status(400).json({ detail: "Nessun indirizzo email o PEC valido disponibile per questa azienda." });
+    return;
+  }
+  const emailRes = await sendReviewRequestEmail({
+    to: targetEmail,
+    companyName: String(az.nome || "Azienda"),
+    reviewUrl,
+  });
+  if (!emailRes.ok) {
+    res.status(emailRes.status || 502).json({
+      ok: false,
+      configured: emailRes.status !== 503,
+      detail: emailRes.error || "Invio email richiesta recensione non riuscito.",
+      review_url: reviewUrl,
+    });
+    return;
+  }
+  res.json({ ok: true, to: emailRes.to, id: emailRes.id || null, review_url: reviewUrl });
 });
 
 apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, res) => {

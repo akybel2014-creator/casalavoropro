@@ -397,8 +397,15 @@ const RAW_PRODUCT_CATEGORY_TREE: readonly RawProductTreeDef[] = [
     children: [
       { nome: "Piattaforme aeree" },
       { nome: "Trabatelli e scale professionali" },
+      { nome: "Transpallet" },
       { nome: "Transpallet manuali ed elettrici" },
+      { nome: "Carrelli Elevatori Elettrici" },
+      { nome: "Carrelli Elevatori Diesel" },
+      { nome: "Stoccatori Elettrici" },
+      { nome: "Stoccatori Elettrici Autocaricanti" },
       { nome: "Carrelli elevatori e sollevatori telescopici" },
+      { nome: "Miniescavatori" },
+      { nome: "Mini Dumper" },
       { nome: "Movimento terra (miniescavatori, minipale, dumper)" },
       { nome: "Argani, paranchi e sollevamento carichi" },
       { nome: "Rampe di carico e carrelli trasporto" },
@@ -639,6 +646,13 @@ const LEGACY_ANNUNCIO_TO_MACRO_CORE: Record<string, string> = {
   "trasporto e sollevamento": "Movimentazione",
   "mezzi e attrezzature": "Movimentazione",
   "macchine, utensili e giardinaggio": "Movimentazione",
+  "carrelli elevatori elettrici": "Movimentazione",
+  "carrelli elevatori diesel": "Movimentazione",
+  miniescavatori: "Movimentazione",
+  "mini dumper": "Movimentazione",
+  "stoccatori elettrici autocaricanti": "Movimentazione",
+  transpallet: "Movimentazione",
+  "stoccatori elettrici": "Movimentazione",
   "edilizia e betoniere": "Edilizia",
   "ponteggi e facciate": "Edilizia",
   "lavori in quota": "Movimentazione",
@@ -830,6 +844,33 @@ export function isValidAnnuncioCategory(cat: unknown): boolean {
   return Object.values(CATEGORIE_ANNUNCI_CORE).some((subs) =>
     subs.some((s) => normAnnuncioKeyCore(s) === norm)
   );
+}
+
+export function getLegacySubcategoryCompatSqlCore(rawSub: unknown): string {
+  const n = normAnnuncioKeyCore(rawSub);
+  if (!n) return "";
+  if (n === "carrelli elevatori elettrici") {
+    return "(COALESCE(sottocategoria, '') ILIKE 'Carrelli elevatori e sollevatori telescopici%' AND (titolo ILIKE '%elettric%' OR descrizione ILIKE '%elettric%')) OR (titolo ILIKE '%carrell%' AND titolo ILIKE '%elettric%')";
+  }
+  if (n === "carrelli elevatori diesel") {
+    return "(COALESCE(sottocategoria, '') ILIKE 'Carrelli elevatori e sollevatori telescopici%' AND (titolo ILIKE '%diesel%' OR descrizione ILIKE '%diesel%')) OR (titolo ILIKE '%carrell%' AND titolo ILIKE '%diesel%')";
+  }
+  if (n === "miniescavatori") {
+    return "(COALESCE(sottocategoria, '') ILIKE 'Movimento terra%' AND (titolo ILIKE '%miniescavator%' OR titolo ILIKE '%escavator%' OR descrizione ILIKE '%miniescavator%'))";
+  }
+  if (n === "mini dumper") {
+    return "(COALESCE(sottocategoria, '') ILIKE 'Movimento terra%' AND (titolo ILIKE '%dumper%' OR descrizione ILIKE '%dumper%'))";
+  }
+  if (n === "stoccatori elettrici autocaricanti") {
+    return "(titolo ILIKE '%stoccator%' AND titolo ILIKE '%autocaricant%')";
+  }
+  if (n === "transpallet") {
+    return "COALESCE(sottocategoria, '') ILIKE 'Transpallet manuali ed elettrici%'";
+  }
+  if (n === "stoccatori elettrici") {
+    return "(COALESCE(sottocategoria, '') ILIKE 'Transpallet manuali ed elettrici%' AND titolo ILIKE '%stoccator%') OR (titolo ILIKE '%stoccator%' AND (titolo ILIKE '%elettric%' OR descrizione ILIKE '%elettric%'))";
+  }
+  return "";
 }
 
 export function buildOrderedAnnunciMetaCore(treeRows?: any[] | null) {
@@ -1533,6 +1574,30 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_active_created ON company_reviews (is_active, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_azienda_id ON company_reviews (azienda_id, is_active, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS platform_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id TEXT NOT NULL,
+    user_role TEXT NOT NULL DEFAULT 'privato',
+    azienda_id TEXT,
+    author_name TEXT NOT NULL DEFAULT '',
+    author_label TEXT NOT NULL DEFAULT '',
+    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT NOT NULL DEFAULT '',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE platform_reviews
+    ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS user_role TEXT NOT NULL DEFAULT 'privato',
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT,
+    ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS author_label TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS rating INTEGER,
+    ADD COLUMN IF NOT EXISTS comment TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_reviews_active_created ON platform_reviews (is_active, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_reviews_user_id ON platform_reviews (user_id, created_at DESC)`,
 ];
 
 const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
@@ -2867,6 +2932,56 @@ export function mapCompanyReviewRow(r: any) {
   };
 }
 
+export function mapPlatformReviewRow(r: any) {
+  if (!r) return null;
+  const parsedRating = Number(r.rating);
+  const rating =
+    Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
+      ? Math.round(parsedRating)
+      : null;
+  const rawRole = String(r.user_role || "privato").trim().toLowerCase();
+  const userRole: "privato" | "azienda" = rawRole === "azienda" || rawRole === "company" ? "azienda" : "privato";
+  return {
+    id: String(r.id),
+    user_id: String(r.user_id || "").trim(),
+    user_role: userRole,
+    azienda_id: r.azienda_id ? String(r.azienda_id).trim() : null,
+    author_name: String(r.author_name || "").trim(),
+    author_label:
+      String(r.author_label || "").trim() ||
+      (userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto"),
+    rating,
+    comment: String(r.comment || "").trim(),
+    is_active: r.is_active !== false,
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+  };
+}
+
+export function parsePlatformReviewInputCore(raw: any): {
+  data?: { rating: number; comment: string };
+  error?: string;
+} {
+  const comment = String(raw?.comment ?? raw?.commento ?? raw?.testo ?? "").trim();
+  const rating = parseReviewRatingValue(
+    raw?.rating ?? raw?.voto ?? raw?.stelle ?? raw?.punteggio ?? raw?.stars
+  );
+  if (rating === null || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return { error: "Seleziona una valutazione da 1 a 5 stelle." };
+  }
+  if (comment.length < 5) {
+    return { error: "Scrivi almeno 5 caratteri nella recensione." };
+  }
+  if (comment.length > 1500) {
+    return { error: "Il testo della recensione può contenere al massimo 1500 caratteri." };
+  }
+  return {
+    data: {
+      rating,
+      comment,
+    },
+  };
+}
+
 export function mapRichiestaRow(r: any) {
   if (!r) return null;
   return {
@@ -3135,6 +3250,18 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "location",
     "service_category",
     "period_label",
+    "is_active",
+    "created_at",
+  ],
+  platform_reviews: [
+    "id",
+    "user_id",
+    "user_role",
+    "azienda_id",
+    "author_name",
+    "author_label",
+    "rating",
+    "comment",
     "is_active",
     "created_at",
   ],

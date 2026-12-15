@@ -12,6 +12,7 @@ import { api, extractApiList, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { optimizeRemoteImg, prepareWorkPhotoFile } from "@/lib/img";
 import { resolveCanonicalCategory } from "@/lib/serviceCategories";
+import PlatformReviewBox from "@/components/landing/PlatformReviewBox";
 
 const LINE_EASE = [0.22, 1, 0.36, 1];
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
@@ -688,6 +689,8 @@ export default function Hero() {
                         </div>
                     </motion.div>
                 </div>
+
+                <PlatformReviewBox />
             </div>
         </section>
     );

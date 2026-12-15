@@ -42,6 +42,7 @@ export function formatRelativePeriod(isoStr) {
 export default function ReviewCard({
     review,
     showCompanyName = false,
+    scrollableComment = false,
     className = "",
     testIdPrefix = "company-review-card",
 }) {
@@ -202,28 +203,36 @@ export default function ReviewCard({
                     )}
                 </div>
 
-                {/* Corpo testo recensione */}
-                <p className="mt-3 text-sm text-slate-200 leading-relaxed whitespace-pre-line">
-                    {comment}
-                </p>
+                {/* Corpo testo recensione + blocchi opzionali (scrollabile se abilitato in homepage) */}
+                <div
+                    className={
+                        scrollableComment
+                            ? "mt-3 max-h-[150px] sm:max-h-[200px] overflow-y-auto pr-2 review-scroll"
+                            : ""
+                    }
+                    data-testid={scrollableComment ? `review-scroll-body-${review.id}` : undefined}
+                >
+                    <p className={`${scrollableComment ? "" : "mt-3 "}text-sm text-slate-200 leading-relaxed whitespace-pre-line`}>
+                        {comment}
+                    </p>
 
-                {/* Blocchi opzionali "Positiva" e "Servizi" */}
-                {(positiva || servizi) && (
-                    <div className="mt-4 space-y-2 border-l-2 border-brand/40 pl-3 text-xs">
-                        {positiva && (
-                            <div>
-                                <p className="font-semibold text-white">Positiva</p>
-                                <p className="text-slate-300">{positiva}</p>
-                            </div>
-                        )}
-                        {servizi && (
-                            <div>
-                                <p className="font-semibold text-white">Servizi</p>
-                                <p className="text-slate-300">{servizi}</p>
-                            </div>
-                        )}
-                    </div>
-                )}
+                    {(positiva || servizi) && (
+                        <div className="mt-4 space-y-2 border-l-2 border-brand/40 pl-3 text-xs">
+                            {positiva && (
+                                <div>
+                                    <p className="font-semibold text-white">Positiva</p>
+                                    <p className="text-slate-300">{positiva}</p>
+                                </div>
+                            )}
+                            {servizi && (
+                                <div>
+                                    <p className="font-semibold text-white">Servizi</p>
+                                    <p className="text-slate-300">{servizi}</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
             </div>
 
             {/* Footer in basso con "Mi piace" e "Condividi" */}

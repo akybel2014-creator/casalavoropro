@@ -15,6 +15,7 @@ export default function CompanyReviewsSection({
     variant = "default",
     category = "",
     aziendaId = "",
+    scrollableReviews = false,
     className = "",
 }) {
     const [items, setItems] = useState([]);
@@ -147,7 +148,12 @@ export default function CompanyReviewsSection({
                             data-testid="company-reviews-grid"
                         >
                             {visibleItems.map((rev) => (
-                                <ReviewCard key={rev.id} review={rev} showCompanyName={!aziendaId} />
+                                <ReviewCard
+                                    key={rev.id}
+                                    review={rev}
+                                    showCompanyName={!aziendaId}
+                                    scrollableComment={scrollableReviews}
+                                />
                             ))}
                         </div>
 

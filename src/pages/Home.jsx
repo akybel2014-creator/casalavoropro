@@ -1,4 +1,5 @@
 import { useEffect, lazy, Suspense } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Hero from "@/components/landing/Hero";
 import CategoryGrid from "@/components/landing/CategoryGrid";
 import FeaturedAziende from "@/components/landing/FeaturedAziende";
@@ -15,11 +16,25 @@ const CtaBoxes = lazy(() => import("@/components/landing/CtaBoxes"));
 const FaqSection = lazy(() => import("@/components/landing/FaqSection"));
 
 export default function Home() {
+    const [searchParams] = useSearchParams();
+    const navigate = useNavigate();
+
     useEffect(() => {
+        if (searchParams.get("recensione") === "1") {
+            const azId =
+                searchParams.get("aziendaId") ||
+                searchParams.get("azienda") ||
+                searchParams.get("azienda_id") ||
+                "";
+            navigate(azId ? `/recensione?azienda=${encodeURIComponent(azId)}` : "/recensione", {
+                replace: true,
+            });
+            return;
+        }
         if (window.location.hash) {
             setTimeout(() => scrollToSection(window.location.hash), 400);
         }
-    }, []);
+    }, [searchParams, navigate]);
 
     return (
         <>
@@ -39,7 +54,7 @@ export default function Home() {
                 <Suspense fallback={null}><Emergenze /></Suspense>
             </LazySection>
             <LazySection minHeight={420}>
-                <Suspense fallback={null}><CompanyReviewsSection maxItems={6} /></Suspense>
+                <Suspense fallback={null}><CompanyReviewsSection maxItems={6} scrollableReviews /></Suspense>
             </LazySection>
             <LazySection minHeight={500} anchorId="per-le-aziende">
                 <Suspense fallback={null}><CtaBoxes /></Suspense>

@@ -396,14 +396,14 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         <div className="flex flex-wrap gap-2">
                             {safeFoto.map((p) => (
                                 <div key={p.id} className="relative">
-                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-cover border border-white/10" />
+                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-900/95 p-0.5 border border-white/10" />
                                     <button type="button" onClick={() => delFoto(p.id)} data-testid={`vendi-foto-del-${p.id}`}
                                         className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
                                 </div>
                             ))}
                             {safeStaged.map((s) => (
                                 <div key={s.id} className="relative">
-                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-cover border border-brand/40" />
+                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-900/95 p-0.5 border border-brand/40" />
                                     <span className="absolute bottom-0 inset-x-0 bg-brand/80 text-white text-[8px] text-center font-semibold rounded-b-lg">IN CODA</span>
                                     <button type="button" onClick={() => removeStaged(s.id)} data-testid={`vendi-staged-del-${s.id}`}
                                         className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
@@ -557,8 +557,8 @@ export function VenditePrivato() {
                     const isHidden = a.attivo === false || a.disponibile === false;
                     return (
                         <div key={a.id} className="rounded-2xl border border-white/10 bg-navy-700/60 overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
-                            <div className="relative">
-                                <img src={annuncioImg(a)} alt={a.titolo} className={`h-36 w-full object-cover ${a.venduto || isHidden ? "opacity-50" : ""}`} />
+                            <div className="relative h-40 w-full bg-navy-900/95 flex items-center justify-center p-2">
+                                <img src={annuncioImg(a)} alt={a.titolo} className={`max-h-full max-w-full object-contain ${a.venduto || isHidden ? "opacity-50" : ""}`} />
                                 {a.venduto ? (
                                     <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-navy-900/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
                                 ) : isHidden ? (

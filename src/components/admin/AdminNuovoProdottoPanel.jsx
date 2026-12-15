@@ -5,6 +5,7 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronUp,
+    ClipboardPaste,
     ExternalLink,
     FileSpreadsheet,
     FileUp,
@@ -23,8 +24,9 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageToDataUrl } from "@/lib/img";
+import { compressImageToDataUrl, convertImageUrlToWebP } from "@/lib/img";
 import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
+import SmartPageCatalogImporter from "@/components/admin/SmartPageCatalogImporter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,7 +97,8 @@ export default function AdminNuovoProdottoPanel({
     const [recentLoading, setRecentLoading] = useState(false);
     const [recentTipoFilter, setRecentTipoFilter] = useState("all");
 
-    // Quick CSV/JSON bulk import inside Nuovo tab
+    // Quick CSV/JSON bulk import & smart paste mode inside Nuovo tab
+    const [entryMode, setEntryMode] = useState("manual");
     const [showQuickImport, setShowQuickImport] = useState(false);
     const [quickRaw, setQuickRaw] = useState("");
     const [quickFormat, setQuickFormat] = useState("auto");
@@ -220,16 +223,30 @@ export default function AdminNuovoProdottoPanel({
         }));
     };
 
-    const handleAddImageUrl = () => {
+    const handleAddImageUrl = async () => {
         const url = form.imageInputUrl.trim();
         if (!url) return;
-        const entry = { id: `img-${Date.now()}`, path: url, filename: "immagine.jpg" };
-        setForm((prev) => ({
-            ...prev,
-            foto: [...prev.foto, entry],
-            immagine_url: prev.immagine_url || url,
-            imageInputUrl: "",
-        }));
+        setPhotoBusy(true);
+        try {
+            const converted = await convertImageUrlToWebP(url, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+            const resolvedPath = converted.path || url;
+            const entry = {
+                id: `img-${Date.now()}`,
+                path: resolvedPath,
+                filename: converted.filename || "immagine.webp",
+            };
+            setForm((prev) => ({
+                ...prev,
+                foto: [...prev.foto, entry],
+                immagine_url: prev.immagine_url || resolvedPath,
+                imageInputUrl: "",
+            }));
+            if (converted.converted) {
+                toast.success("Immagine da URL convertita automaticamente in WebP.");
+            }
+        } finally {
+            setPhotoBusy(false);
+        }
     };
 
     const handleUploadPhotos = async (e) => {
@@ -239,11 +256,12 @@ export default function AdminNuovoProdottoPanel({
         try {
             const uploaded = [];
             for (const f of files.slice(0, 6)) {
-                const dataUrl = await compressImageToDataUrl(f, { maxWidth: 960, maxHeight: 720, quality: 0.8 });
+                const dataUrl = await compressImageToDataUrl(f, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+                const baseName = String(f.name || "foto").replace(/\.[^.]+$/, "");
                 uploaded.push({
                     id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     path: dataUrl,
-                    filename: f.name,
+                    filename: `${baseName}.webp`,
                 });
             }
             setForm((prev) => ({
@@ -251,7 +269,7 @@ export default function AdminNuovoProdottoPanel({
                 foto: [...prev.foto, ...uploaded],
                 immagine_url: prev.immagine_url || uploaded[0]?.path || "",
             }));
-            toast.success(`${uploaded.length} ${uploaded.length === 1 ? "foto caricata" : "foto caricate"}.`);
+            toast.success(`${uploaded.length} ${uploaded.length === 1 ? "foto WebP caricata" : "foto WebP caricate"}.`);
         } catch (err) {
             toast.error(err?.message || "Errore durante il caricamento della foto.");
         } finally {
@@ -276,8 +294,12 @@ export default function AdminNuovoProdottoPanel({
             return;
         }
         const isNoleggio = form.tipo === "noleggio";
-        const modalita = isNoleggio ? (form.modalita_prezzo || "giorno") : "fisso";
-        const isChiediInfo = isNoleggio && (modalita === "chiedi_info" || Boolean(form.chiedi_info));
+        const modalita = isNoleggio
+            ? form.modalita_prezzo || "giorno"
+            : form.modalita_prezzo === "chiedi_info" || Boolean(form.chiedi_info)
+              ? "chiedi_info"
+              : "fisso";
+        const isChiediInfo = modalita === "chiedi_info" || Boolean(form.chiedi_info);
         const numPrezzo = form.prezzo !== "" && form.prezzo !== null ? Number(form.prezzo) : NaN;
         if (!isChiediInfo && (form.prezzo === "" || !Number.isFinite(numPrezzo) || numPrezzo < 0)) {
             toast.error("Inserisci un prezzo valido oppure seleziona Chiedi info.");
@@ -293,10 +315,15 @@ export default function AdminNuovoProdottoPanel({
             const isPrivato = form.sellerMode === "privato";
             const finalFoto = [...form.foto];
             if (form.imageInputUrl.trim()) {
+                const converted = await convertImageUrlToWebP(form.imageInputUrl.trim(), {
+                    maxWidth: 1280,
+                    maxHeight: 960,
+                    quality: 0.82,
+                });
                 finalFoto.push({
                     id: `img-${Date.now()}`,
-                    path: form.imageInputUrl.trim(),
-                    filename: "immagine.jpg",
+                    path: converted.path || form.imageInputUrl.trim(),
+                    filename: converted.filename || "immagine.webp",
                 });
             }
             const mainImg = form.immagine_url.trim() || finalFoto[0]?.path || null;
@@ -486,74 +513,58 @@ export default function AdminNuovoProdottoPanel({
 
     return (
         <div className="space-y-6" data-testid="admin-nuovo-panel">
-            {/* Form creazione diretta Nuovo Prodotto Marketplace */}
-            <form
-                onSubmit={handleCreateProduct}
-                className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8 space-y-5"
-                data-testid="admin-nuovo-product-form"
-            >
+            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8 space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h2 className="font-display font-bold text-lg sm:text-xl text-white flex items-center gap-2">
                             <Plus className="h-5 w-5 text-brand" />
-                            Nuovo Prodotto Marketplace
+                            Nuovo Prodotto Marketplace &amp; Noleggio
                         </h2>
                         <p className="text-xs text-slate-400 mt-0.5">
-                            Inserisci un nuovo prodotto (Nuovo, Usato o Noleggio), seleziona la categoria gerarchica e collegalo a un&apos;azienda esistente (es. Rebellato Vasco S.r.l.).
+                            Inserisci manualmente o incolla una pagina/listino copiato da un sito web per estrarre titolo, 8 categorie, tariffa o Chiedi info e foto WebP.
                         </p>
                     </div>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setShowQuickImport((v) => !v)}
-                        data-testid="admin-nuovo-toggle-quick-import"
-                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 text-xs gap-1.5"
-                    >
-                        <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
-                        Import rapido CSV / JSON
-                        {showQuickImport ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                    </Button>
-                </div>
-
-                {/* Modalità prodotto */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 rounded-2xl bg-navy/70 border border-white/10">
-                    {[
-                        { key: "nuovo", label: "Marketplace Nuovo", icon: Package },
-                        { key: "usato", label: "Vendita Usato", icon: Recycle },
-                        { key: "noleggio", label: "Noleggio Mezzo / Attrezzo", icon: Truck },
-                    ].map((opt) => (
-                        <button
-                            key={opt.key}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-xl border border-white/10 bg-navy/70 p-1">
+                            <button
+                                type="button"
+                                onClick={() => setEntryMode("manual")}
+                                data-testid="admin-nuovo-mode-manual"
+                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                    entryMode === "manual"
+                                        ? "bg-brand text-white shadow"
+                                        : "text-slate-300 hover:text-white"
+                                }`}
+                            >
+                                Inserimento manuale
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setEntryMode("smart")}
+                                data-testid="admin-nuovo-mode-smart"
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                    entryMode === "smart"
+                                        ? "bg-brand text-white shadow"
+                                        : "text-slate-300 hover:text-white"
+                                }`}
+                            >
+                                <ClipboardPaste className="h-3.5 w-3.5" />
+                                Incolla testo / pagina copiata
+                            </button>
+                        </div>
+                        <Button
                             type="button"
-                            data-testid={`admin-nuovo-tipo-${opt.key}`}
-                            onClick={() =>
-                                setForm((p) => ({
-                                    ...p,
-                                    tipo: opt.key,
-                                    modalita_prezzo: opt.key === "noleggio" ? "giorno" : "fisso",
-                                    chiedi_info: false,
-                                    unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
-                                    stato:
-                                        opt.key === "nuovo"
-                                            ? "Nuovo"
-                                            : opt.key === "usato"
-                                              ? p.stato === "Nuovo"
-                                                  ? "Buono"
-                                                  : p.stato || "Buono"
-                                              : p.stato,
-                                }))
-                            }
-                            className={`inline-flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-semibold transition-colors ${
-                                form.tipo === opt.key
-                                    ? "bg-brand text-white shadow"
-                                    : "text-slate-400 hover:text-white"
-                            }`}
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShowQuickImport((v) => !v)}
+                            data-testid="admin-nuovo-toggle-quick-import"
+                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 text-xs gap-1.5"
                         >
-                            <opt.icon className="h-4 w-4" />
-                            {opt.label}
-                        </button>
-                    ))}
+                            <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
+                            Import CSV / JSON
+                            {showQuickImport ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        </Button>
+                    </div>
                 </div>
 
                 {/* Collegamento Azienda o Venditore Privato */}
@@ -692,6 +703,101 @@ export default function AdminNuovoProdottoPanel({
                     </div>
                 </div>
 
+                {entryMode === "smart" ? (
+                    <SmartPageCatalogImporter
+                        meta={meta}
+                        adminHeaders={adminHeaders}
+                        onUnauthorized={onUnauthorized}
+                        sellerContext={{
+                            sellerMode: form.sellerMode,
+                            azienda_id: form.azienda_id,
+                            azienda_nome: form.azienda_nome,
+                            contatto_telefono: form.contatto_telefono,
+                            email_contatto: form.email_contatto,
+                            comune: form.comune,
+                        }}
+                        onSavedItems={async (items) => {
+                            if (Array.isArray(items) && items[0]) setLastSaved(items[0]);
+                            await Promise.all([loadRecentProducts(recentTipoFilter), onCountsChanged?.()]);
+                        }}
+                        onApplyToManualForm={(extracted) => {
+                            setForm((prev) => ({
+                                ...prev,
+                                tipo: extracted.tipo || prev.tipo,
+                                titolo: extracted.titolo || "",
+                                descrizione: extracted.descrizione || "",
+                                categoria: extracted.categoria || prev.categoria,
+                                sottocategoria: extracted.sottocategoria || "",
+                                categoria_slug: extracted.categoria_slug || "",
+                                modalita_prezzo: extracted.modalita_prezzo || "giorno",
+                                chiedi_info: Boolean(extracted.chiedi_info),
+                                prezzo:
+                                    extracted.prezzo !== null && extracted.prezzo !== undefined
+                                        ? String(extracted.prezzo)
+                                        : "",
+                                unita_misura: extracted.unita_misura || "giorno",
+                                stato: extracted.stato || prev.stato,
+                                cauzione:
+                                    extracted.cauzione !== null && extracted.cauzione !== undefined
+                                        ? String(extracted.cauzione)
+                                        : "",
+                                comune: extracted.comune || prev.comune,
+                                contatto_telefono: extracted.telefono_whatsapp || prev.contatto_telefono,
+                                email_contatto: extracted.email_contatto || prev.email_contatto,
+                                foto: Array.isArray(extracted.foto) ? extracted.foto : prev.foto,
+                                immagine_url:
+                                    extracted.immagine_url || extracted.foto?.[0]?.path || prev.immagine_url,
+                            }));
+                            setEntryMode("manual");
+                            toast.success("Campi compilati nel modulo manuale: controlla e pubblica.");
+                        }}
+                    />
+                ) : (
+                    <form
+                        onSubmit={handleCreateProduct}
+                        className="space-y-5"
+                        data-testid="admin-nuovo-product-form"
+                    >
+                        {/* Modalità prodotto */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 rounded-2xl bg-navy/70 border border-white/10">
+                            {[
+                                { key: "nuovo", label: "Marketplace Nuovo", icon: Package },
+                                { key: "usato", label: "Vendita Usato", icon: Recycle },
+                                { key: "noleggio", label: "Noleggio Mezzo / Attrezzo", icon: Truck },
+                            ].map((opt) => (
+                                <button
+                                    key={opt.key}
+                                    type="button"
+                                    data-testid={`admin-nuovo-tipo-${opt.key}`}
+                                    onClick={() =>
+                                        setForm((p) => ({
+                                            ...p,
+                                            tipo: opt.key,
+                                            modalita_prezzo: opt.key === "noleggio" ? "giorno" : "fisso",
+                                            chiedi_info: false,
+                                            unita_misura: opt.key === "noleggio" ? "giorno" : "fisso",
+                                            stato:
+                                                opt.key === "nuovo"
+                                                    ? "Nuovo"
+                                                    : opt.key === "usato"
+                                                      ? p.stato === "Nuovo"
+                                                          ? "Buono"
+                                                          : p.stato || "Buono"
+                                                      : p.stato,
+                                        }))
+                                    }
+                                    className={`inline-flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-semibold transition-colors ${
+                                        form.tipo === opt.key
+                                            ? "bg-brand text-white shadow"
+                                            : "text-slate-400 hover:text-white"
+                                    }`}
+                                >
+                                    <opt.icon className="h-4 w-4" />
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+
                 {/* Dati Prodotto + Cascata Categorie */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5 md:col-span-2">
@@ -756,33 +862,50 @@ export default function AdminNuovoProdottoPanel({
                     ) : (
                         <>
                             <div className="space-y-1.5">
-                                <Label className="text-slate-300">Prezzo (€) *</Label>
-                                <Input
-                                    required
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={form.prezzo}
-                                    onChange={(e) => setForm((p) => ({ ...p, prezzo: e.target.value }))}
-                                    placeholder="Es. 249.00"
-                                    data-testid="admin-nuovo-input-prezzo"
-                                    className="bg-navy/80 border-white/10 text-white"
-                                />
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-slate-300">Unità tariffa</Label>
+                                <Label className="text-slate-300">Modalità prezzo *</Label>
                                 <Select
-                                    value={form.unita_misura}
-                                    onValueChange={(v) => setForm((p) => ({ ...p, unita_misura: v }))}
+                                    value={form.modalita_prezzo === "chiedi_info" || form.chiedi_info ? "chiedi_info" : "fisso"}
+                                    onValueChange={(v) =>
+                                        setForm((p) => ({
+                                            ...p,
+                                            modalita_prezzo: v,
+                                            chiedi_info: v === "chiedi_info",
+                                            unita_misura: "fisso",
+                                        }))
+                                    }
                                 >
-                                    <SelectTrigger className="bg-navy/80 border-white/10 text-white">
+                                    <SelectTrigger data-testid="admin-nuovo-modalita-prezzo" className="bg-navy/80 border-white/10 text-white">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                        <SelectItem value="fisso">Prezzo fisso</SelectItem>
+                                        <SelectItem value="fisso">Prezzo fisso (€)</SelectItem>
+                                        <SelectItem value="chiedi_info">Trattativa / Chiedi info (prezzo facoltativo)</SelectItem>
                                     </SelectContent>
                                 </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300">
+                                    {form.modalita_prezzo === "chiedi_info" || form.chiedi_info
+                                        ? "Prezzo (€ opzionale)"
+                                        : "Prezzo (€) *"}
+                                </Label>
+                                <Input
+                                    required={form.modalita_prezzo !== "chiedi_info" && !form.chiedi_info}
+                                    disabled={form.modalita_prezzo === "chiedi_info" || Boolean(form.chiedi_info)}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={form.modalita_prezzo === "chiedi_info" || form.chiedi_info ? "" : form.prezzo}
+                                    onChange={(e) => setForm((p) => ({ ...p, prezzo: e.target.value }))}
+                                    placeholder={
+                                        form.modalita_prezzo === "chiedi_info" || form.chiedi_info
+                                            ? "Trattativa / Chiedi info"
+                                            : "Es. 249.00"
+                                    }
+                                    data-testid="admin-nuovo-input-prezzo"
+                                    className="bg-navy/80 border-white/10 text-white disabled:opacity-60"
+                                />
                             </div>
                         </>
                     )}
@@ -1011,9 +1134,9 @@ export default function AdminNuovoProdottoPanel({
                             {form.foto.map((f, idx) => (
                                 <div
                                     key={f.id || idx}
-                                    className="relative group rounded-xl overflow-hidden border border-white/15 bg-navy aspect-square"
+                                    className="relative group rounded-xl overflow-hidden border border-white/15 bg-navy-900/95 aspect-square p-1.5 flex items-center justify-center"
                                 >
-                                    <img src={resolveFotoPath(f.path)} alt="" className="h-full w-full object-cover" />
+                                    <img src={resolveFotoPath(f.path)} alt="" className="max-h-full max-w-full object-contain" />
                                     <button
                                         type="button"
                                         onClick={() => removePhotoAt(idx)}
@@ -1071,7 +1194,9 @@ export default function AdminNuovoProdottoPanel({
                         {saving ? "Salvataggio…" : "Pubblica Nuovo Prodotto"}
                     </Button>
                 </div>
-            </form>
+                    </form>
+                )}
+            </div>
 
             {lastSaved && (
                 <div
@@ -1276,7 +1401,7 @@ export default function AdminNuovoProdottoPanel({
                                                         src={annuncioImg(item)}
                                                         alt={item.titolo}
                                                         loading="lazy"
-                                                        className="h-10 w-12 shrink-0 rounded-lg object-cover bg-navy border border-white/10"
+                                                        className="h-10 w-12 shrink-0 rounded-lg object-contain bg-navy-900 p-0.5 border border-white/10"
                                                     />
                                                     <div className="min-w-0">
                                                         <p className="font-semibold text-white truncate max-w-[240px]">

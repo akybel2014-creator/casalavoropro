@@ -22,12 +22,14 @@ import {
     ChevronLeft,
     ChevronRight,
     GraduationCap,
+    Package,
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
 import ReviewCard from "@/components/ReviewCard";
+import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
@@ -50,6 +52,8 @@ export default function AziendaDettaglio() {
     const [a, setA] = useState(null);
     const [recensioni, setRecensioni] = useState([]);
     const [offerte, setOfferte] = useState([]);
+    const [prodotti, setProdotti] = useState([]);
+    const [prodottiFilter, setProdottiFilter] = useState("all");
     const [error, setError] = useState("");
     const [lightboxIdx, setLightboxIdx] = useState(null);
     const [copiedContact, setCopiedContact] = useState("");
@@ -69,6 +73,8 @@ export default function AziendaDettaglio() {
     useEffect(() => {
         setError("");
         setA(null);
+        setProdotti([]);
+        setProdottiFilter("all");
         api.get(`/aziende/${id}`)
             .then(({ data }) => setA(data))
             .catch((e) => setError(formatApiError(e)));
@@ -77,6 +83,9 @@ export default function AziendaDettaglio() {
             .catch(() => {});
         api.get(`/aziende/${id}/offerte-lavoro`)
             .then(({ data }) => setOfferte(Array.isArray(data) ? data : []))
+            .catch(() => {});
+        api.get(`/annunci?tipo=usato&azienda_id=${encodeURIComponent(id)}&limit=48`)
+            .then(({ data }) => setProdotti(Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : []))
             .catch(() => {});
     }, [id]);
 
@@ -256,6 +265,63 @@ export default function AziendaDettaglio() {
                                     </div>
                                 </div>
                             )}
+
+                            {prodotti.length > 0 && (() => {
+                                const visibleProdotti = prodotti.filter((p) => {
+                                    if (prodottiFilter === "all") return true;
+                                    const isNuovo = p.condizione === "nuovo" || p.tipo === "nuovo" || p.stato === "Nuovo";
+                                    return prodottiFilter === "nuovo" ? isNuovo : !isNuovo;
+                                });
+                                return (
+                                    <div
+                                        className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8"
+                                        data-testid="company-prodotti-section"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
+                                                    <Package className="h-5 w-5 text-brand" /> Prodotti in vendita
+                                                </h2>
+                                                <p className="text-xs text-slate-400 mt-0.5">
+                                                    Articoli nuovi e usati disponibili sul Marketplace di {a.nome}
+                                                </p>
+                                            </div>
+                                            <div className="inline-flex rounded-xl border border-white/10 bg-navy/70 p-1">
+                                                {[
+                                                    { key: "all", label: `Tutti (${prodotti.length})` },
+                                                    { key: "nuovo", label: "Nuovo" },
+                                                    { key: "usato", label: "Usato" },
+                                                ].map((tab) => (
+                                                    <button
+                                                        key={tab.key}
+                                                        type="button"
+                                                        onClick={() => setProdottiFilter(tab.key)}
+                                                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                                            prodottiFilter === tab.key
+                                                                ? "bg-brand text-white"
+                                                                : "text-slate-300 hover:text-white"
+                                                        }`}
+                                                    >
+                                                        {tab.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {visibleProdotti.length === 0 ? (
+                                            <p className="mt-4 text-sm text-slate-400">
+                                                Nessun prodotto presente per la condizione selezionata.
+                                            </p>
+                                        ) : (
+                                            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+                                                {visibleProdotti.map((prod, idx) => (
+                                                    <AnnuncioCard key={prod.id} annuncio={prod} index={idx} />
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8" data-testid="company-reviews">
                                 <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">

@@ -82,15 +82,23 @@ export default function AnnuncioDettaglio() {
                 {a && (
                     <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8" data-testid="annuncio-detail">
                         <div className="lg:col-span-7">
-                            <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-navy-700/60">
-                                <BlurImage key={images[active]} src={images[active]} alt={a.titolo} loading="eager" imgClassName="w-full h-72 sm:h-[420px] object-cover" data-testid="annuncio-main-img" />
+                            <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-navy-900/95 h-72 sm:h-[420px] flex items-center justify-center p-3 sm:p-5">
+                                <BlurImage
+                                    key={images[active]}
+                                    src={images[active]}
+                                    alt={a.titolo}
+                                    loading="eager"
+                                    className="h-full w-full flex items-center justify-center"
+                                    imgClassName="max-h-full max-w-full w-auto h-auto object-contain object-center"
+                                    data-testid="annuncio-main-img"
+                                />
                             </div>
                             {images.length > 1 && (
                                 <div className="mt-3 grid grid-cols-4 gap-3">
                                     {images.map((src, i) => (
                                         <button key={src} type="button" onClick={() => setActive(i)} data-testid={`annuncio-thumb-${i}`}
-                                            className={`rounded-xl overflow-hidden border transition-colors ${i === active ? "border-brand" : "border-white/10 hover:border-white/30"}`}>
-                                            <img src={src} alt="" loading="lazy" decoding="async" className="h-20 w-full object-cover" />
+                                            className={`rounded-xl overflow-hidden border bg-navy-900/95 p-1 h-20 flex items-center justify-center transition-colors ${i === active ? "border-brand" : "border-white/10 hover:border-white/30"}`}>
+                                            <img src={src} alt="" loading="lazy" decoding="async" className="max-h-full max-w-full w-auto h-auto object-contain" />
                                         </button>
                                     ))}
                                 </div>

@@ -46,6 +46,7 @@ import {
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import LocationPicker from "@/components/LocationPicker";
 import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
+import AziendaProdottiSection, { revokeProdottoDraftPreviews } from "@/components/admin/AziendaProdottiSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -293,6 +294,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const [existingNoleggio, setExistingNoleggio] = useState([]);
     const [existingNoleggioLoading, setExistingNoleggioLoading] = useState(false);
     const [existingNoleggioBusyId, setExistingNoleggioBusyId] = useState(null);
+    const [prodottiExpanded, setProdottiExpanded] = useState(false);
+    const [prodottiDrafts, setProdottiDrafts] = useState([]);
+    const [existingProdotti, setExistingProdotti] = useState([]);
+    const [existingProdottiLoading, setExistingProdottiLoading] = useState(false);
+    const [existingProdottiBusyId, setExistingProdottiBusyId] = useState(null);
     const [geocodingBatchBusy, setGeocodingBatchBusy] = useState(false);
     const [geocodingModalBusy, setGeocodingModalBusy] = useState(false);
     const [geocodeBusyId, setGeocodeBusyId] = useState(null);
@@ -468,9 +474,13 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const closeFormModal = () => {
         revokeNoleggioDraftPreviews(noleggioDrafts);
+        revokeProdottoDraftPreviews(prodottiDrafts);
         setNoleggioDrafts([]);
         setExistingNoleggio([]);
         setNoleggioExpanded(false);
+        setProdottiDrafts([]);
+        setExistingProdotti([]);
+        setProdottiExpanded(false);
         setFormModal(null);
     };
 
@@ -494,6 +504,31 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 }
             } finally {
                 setExistingNoleggioLoading(false);
+            }
+        },
+        [adminHeaders, onUnauthorized]
+    );
+
+    const loadProdottiForCompany = useCallback(
+        async (aziendaId) => {
+            if (!aziendaId) return;
+            setExistingProdottiLoading(true);
+            try {
+                const { data } = await api.get(
+                    `/admin/mercatino?tipo=vendita&azienda_id=${encodeURIComponent(aziendaId)}&limit=100`,
+                    { headers: adminHeaders() }
+                );
+                const list = Array.isArray(data?.items) ? data.items : [];
+                setExistingProdotti(list);
+                if (list.length > 0) {
+                    setProdottiExpanded(true);
+                }
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    await onUnauthorized?.(err);
+                }
+            } finally {
+                setExistingProdottiLoading(false);
             }
         },
         [adminHeaders, onUnauthorized]
@@ -543,13 +578,59 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     };
 
+    const handleToggleExistingProdotto = async (item) => {
+        if (!item?.id) return;
+        const currentlyActive = item.attivo !== false && item.disponibile !== false;
+        const nextActive = !currentlyActive;
+        setExistingProdottiBusyId(item.id);
+        try {
+            const { data } = await api.put(
+                `/admin/mercatino/${encodeURIComponent(item.id)}`,
+                { attivo: nextActive, disponibile: nextActive },
+                { headers: adminHeaders() }
+            );
+            if (data?.item) {
+                setExistingProdotti((prev) => prev.map((x) => (x.id === item.id ? data.item : x)));
+            }
+            toast.success(nextActive ? "Prodotto attivato nel Marketplace." : "Prodotto sospeso.");
+            await onCountsChanged?.();
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setExistingProdottiBusyId(null);
+        }
+    };
+
+    const handleDeleteExistingProdotto = async (item) => {
+        if (!item?.id) return;
+        setExistingProdottiBusyId(item.id);
+        try {
+            await api.delete(`/admin/mercatino/${encodeURIComponent(item.id)}`, {
+                headers: adminHeaders(),
+            });
+            setExistingProdotti((prev) => prev.filter((x) => x.id !== item.id));
+            toast.success("Prodotto in vendita eliminato.");
+            await onCountsChanged?.();
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await onUnauthorized?.(err);
+        } finally {
+            setExistingProdottiBusyId(null);
+        }
+    };
+
     const openCreateModal = () => {
         revokeNoleggioDraftPreviews(noleggioDrafts);
+        revokeProdottoDraftPreviews(prodottiDrafts);
         setFormModal(emptyCompanyForm());
         setCompanyReviews([]);
         setNoleggioDrafts([]);
         setExistingNoleggio([]);
         setNoleggioExpanded(false);
+        setProdottiDrafts([]);
+        setExistingProdotti([]);
+        setProdottiExpanded(false);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
         setModalTestEmailTo("");
@@ -583,6 +664,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
     const openEditModal = (company) => {
         revokeNoleggioDraftPreviews(noleggioDrafts);
+        revokeProdottoDraftPreviews(prodottiDrafts);
         setFormModal({
             mode: "edit",
             id: company.id,
@@ -616,6 +698,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         setNoleggioDrafts([]);
         setExistingNoleggio([]);
         setNoleggioExpanded(false);
+        setProdottiDrafts([]);
+        setExistingProdotti([]);
+        setProdottiExpanded(false);
         setLogoMeta(null);
         setWorkPhotoUrlInput("");
         setModalTestEmailTo(company.email || company.pec || "");
@@ -623,6 +708,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         resetPasteBox();
         loadReviewsForCompany(company.id);
         loadNoleggioForCompany(company.id);
+        loadProdottiForCompany(company.id);
     };
 
     const applyCompressedLogoFile = async (file, successMsg) => {
@@ -1311,6 +1397,33 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             }
         }
 
+        if (prodottiDrafts.length > 0) {
+            let hasInvalidProdDraft = false;
+            const validatedProdDrafts = prodottiDrafts.map((draft) => {
+                const titoloOk = Boolean(String(draft.titolo || "").trim());
+                const modalita =
+                    draft.modalita_prezzo === "chiedi_info" || Boolean(draft.chiedi_info) ? "chiedi_info" : "fisso";
+                const isChiediInfo = modalita === "chiedi_info";
+                const prezzoNum = draft.prezzo === "" || draft.prezzo === null ? NaN : Number(draft.prezzo);
+                const prezzoOk = isChiediInfo ? true : Number.isFinite(prezzoNum) && prezzoNum >= 0;
+                if (!titoloOk) {
+                    hasInvalidProdDraft = true;
+                    return { ...draft, error: "Inserisci il nome del prodotto oppure rimuovi il blocco." };
+                }
+                if (!prezzoOk) {
+                    hasInvalidProdDraft = true;
+                    return { ...draft, error: "Inserisci un prezzo valido (0 o superiore) oppure scegli Trattativa / Chiedi info." };
+                }
+                return { ...draft, error: "" };
+            });
+            setProdottiDrafts(validatedProdDrafts);
+            if (hasInvalidProdDraft) {
+                setProdottiExpanded(true);
+                toast.error("Controlla i campi obbligatori nella sezione Prodotti in vendita.");
+                return;
+            }
+        }
+
         setSaving(true);
         try {
             const payload = {
@@ -1522,10 +1635,123 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 notifyNoleggioUpdated();
             }
 
-            if (failedRentalDrafts.length > 0) {
-                revokeNoleggioDraftPreviews(succeededDrafts);
-                setNoleggioDrafts(failedRentalDrafts);
-                setNoleggioExpanded(true);
+            let createdProdottiCount = 0;
+            const failedProdottiDrafts = [];
+            const succeededProdottiDrafts = [];
+
+            if (prodottiDrafts.length > 0 && savedAziendaId) {
+                for (const draft of prodottiDrafts) {
+                    let uploadedFotoEntries = Array.isArray(draft.uploadedFotoCache) ? [...draft.uploadedFotoCache] : [];
+                    try {
+                        if (uploadedFotoEntries.length === 0 && Array.isArray(draft.pendingFiles) && draft.pendingFiles.length > 0) {
+                            const fd = new FormData();
+                            for (const pf of draft.pendingFiles) {
+                                fd.append("files", pf.file, pf.name || "foto.webp");
+                            }
+                            const uploadRes = await api.post(
+                                `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(savedAziendaId)}`,
+                                fd,
+                                { headers: adminHeaders() }
+                            );
+                            const serverFiles = Array.isArray(uploadRes?.data?.files) ? uploadRes.data.files : [];
+                            uploadedFotoEntries = serverFiles.map((sf, idx) => ({
+                                id: sf.id || `prod-up-${Date.now()}-${idx}`,
+                                path: sf.path,
+                                filename: sf.filename || `foto-${idx + 1}.webp`,
+                            }));
+                        }
+
+                        const urlFotoEntries = (draft.urlPhotos || []).map((u) => ({
+                            id: u.id,
+                            path: u.path,
+                            filename: u.filename,
+                        }));
+                        const allFoto = [...uploadedFotoEntries, ...urlFotoEntries];
+                        const immagineUrl = allFoto[0]?.path || null;
+                        const resolvedNode = resolveProductCategoryNode(
+                            annunciMeta,
+                            draft.categoria,
+                            draft.sottocategoria,
+                            draft.categoria_slug
+                        );
+                        const comuneVal = String(draft.comune || fallbackZone || "").trim();
+                        const modalita =
+                            draft.modalita_prezzo === "chiedi_info" || Boolean(draft.chiedi_info)
+                                ? "chiedi_info"
+                                : "fisso";
+                        const isChiediInfo = modalita === "chiedi_info";
+                        const rawPrezzo = draft.prezzo !== "" && draft.prezzo !== null ? Number(draft.prezzo) : NaN;
+                        const cleanWhatsapp = String(
+                            draft.telefono_whatsapp || formModal.whatsapp || savedAziendaTelefono || ""
+                        ).trim();
+                        const cleanEmail = String(
+                            draft.email_contatto || savedCompany?.email || payload.email || ""
+                        ).trim();
+                        const resolvedTipo = draft.tipo === "usato" ? "usato" : "nuovo";
+
+                        await api.post(
+                            "/admin/mercatino",
+                            {
+                                tipo: resolvedTipo,
+                                condizione: resolvedTipo,
+                                stato: resolvedTipo === "nuovo" ? "Nuovo" : draft.stato || "Buono",
+                                azienda_id: savedAziendaId,
+                                azienda_nome: savedAziendaNome,
+                                azienda_telefono: savedAziendaTelefono,
+                                telefono_whatsapp: cleanWhatsapp,
+                                contatto_telefono: cleanWhatsapp,
+                                email_contatto: cleanEmail,
+                                azienda_verified: savedAziendaVerified,
+                                titolo: String(draft.titolo || "").trim(),
+                                descrizione: String(draft.descrizione || "").trim(),
+                                categoria: resolvedNode?.root_nome || draft.categoria || "Edilizia",
+                                sottocategoria: resolvedNode?.sub_path || draft.sottocategoria || null,
+                                categoria_slug: resolvedNode?.slug || draft.categoria_slug || null,
+                                comune: comuneVal,
+                                zona: comuneVal,
+                                modalita_prezzo: modalita,
+                                chiedi_info: isChiediInfo,
+                                prezzo: isChiediInfo
+                                    ? (Number.isFinite(rawPrezzo) && rawPrezzo > 0 ? rawPrezzo : null)
+                                    : rawPrezzo,
+                                unita_misura: "fisso",
+                                immagine_url: immagineUrl,
+                                foto: allFoto,
+                                disponibile: true,
+                                attivo: true,
+                            },
+                            { headers: adminHeaders() }
+                        );
+                        createdProdottiCount += 1;
+                        succeededProdottiDrafts.push(draft);
+                    } catch (draftErr) {
+                        await onUnauthorized?.(draftErr);
+                        failedProdottiDrafts.push({
+                            ...draft,
+                            uploadedFotoCache: uploadedFotoEntries,
+                            error: formatApiError(draftErr),
+                        });
+                    }
+                }
+            }
+
+            if (failedRentalDrafts.length > 0 || failedProdottiDrafts.length > 0) {
+                if (failedRentalDrafts.length > 0) {
+                    revokeNoleggioDraftPreviews(succeededDrafts);
+                    setNoleggioDrafts(failedRentalDrafts);
+                    setNoleggioExpanded(true);
+                } else if (succeededDrafts.length > 0) {
+                    revokeNoleggioDraftPreviews(succeededDrafts);
+                    setNoleggioDrafts([]);
+                }
+                if (failedProdottiDrafts.length > 0) {
+                    revokeProdottoDraftPreviews(succeededProdottiDrafts);
+                    setProdottiDrafts(failedProdottiDrafts);
+                    setProdottiExpanded(true);
+                } else if (succeededProdottiDrafts.length > 0) {
+                    revokeProdottoDraftPreviews(succeededProdottiDrafts);
+                    setProdottiDrafts([]);
+                }
                 setFormModal((prev) =>
                     prev
                         ? {
@@ -1537,14 +1763,14 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                           }
                         : prev
                 );
-                await loadNoleggioForCompany(savedAziendaId);
-                await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
+                await Promise.all([
+                    loadNoleggioForCompany(savedAziendaId),
+                    loadProdottiForCompany(savedAziendaId),
+                    loadAziende(search, scope, statusFilter),
+                    onCountsChanged?.(),
+                ]);
                 toast.error(
-                    `${wasCreate ? "Azienda salvata" : "Azienda aggiornata"}${
-                        createdRentalCount > 0 ? ` con ${createdRentalCount} mezzi` : ""
-                    }, ma ${failedRentalDrafts.length} ${
-                        failedRentalDrafts.length === 1 ? "mezzo non è stato salvato" : "mezzi non sono stati salvati"
-                    }. Correggi e salva di nuovo.`
+                    `${wasCreate ? "Azienda salvata" : "Azienda aggiornata"}, ma alcune voci collegate (${failedRentalDrafts.length + failedProdottiDrafts.length}) non sono state salvate. Correggi e salva di nuovo.`
                 );
                 return;
             }
@@ -1553,6 +1779,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 createdRentalCount > 0
                     ? ` e ${createdRentalCount} ${createdRentalCount === 1 ? "mezzo a noleggio" : "mezzi a noleggio"}`
                     : "";
+            const prodottiSuffix =
+                createdProdottiCount > 0
+                    ? ` + ${createdProdottiCount} ${createdProdottiCount === 1 ? "prodotto in vendita" : "prodotti in vendita"}`
+                    : "";
             const reviewsSuffix =
                 reviewsCountSaved > 0
                     ? ` + ${reviewsCountSaved} ${reviewsCountSaved === 1 ? "recensione" : "recensioni"}`
@@ -1560,14 +1790,14 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
             if (wasCreate) {
                 toast.success(
-                    createdRentalCount > 0 || reviewsCountSaved > 0
-                        ? `Nuova azienda${rentalSuffix}${reviewsSuffix} salvata su Neon.`
+                    createdRentalCount > 0 || createdProdottiCount > 0 || reviewsCountSaved > 0
+                        ? `Nuova azienda${rentalSuffix}${prodottiSuffix}${reviewsSuffix} salvata su Neon.`
                         : "Nuova azienda inserita nel database Neon."
                 );
             } else {
                 toast.success(
-                    createdRentalCount > 0 || reviewsCountSaved > 0
-                        ? `Profilo azienda aggiornato${rentalSuffix}${reviewsSuffix} su Neon.`
+                    createdRentalCount > 0 || createdProdottiCount > 0 || reviewsCountSaved > 0
+                        ? `Profilo azienda aggiornato${rentalSuffix}${prodottiSuffix}${reviewsSuffix} su Neon.`
                         : "Profilo azienda aggiornato."
                 );
             }
@@ -3812,6 +4042,24 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 onToggleExistingItem={handleToggleExistingNoleggio}
                                 onDeleteExistingItem={handleDeleteExistingNoleggio}
                                 existingBusyId={existingNoleggioBusyId}
+                                meta={annunciMeta}
+                                defaultZone={formModal.zoneText}
+                                defaultWhatsapp={formModal.whatsapp || formModal.telefono}
+                                defaultEmail={formModal.email}
+                            />
+
+                            {/* Prodotti in vendita (opzionale, collegati su mercatino con azienda_id) */}
+                            <AziendaProdottiSection
+                                mode={formModal.mode}
+                                expanded={prodottiExpanded}
+                                onToggleExpanded={setProdottiExpanded}
+                                drafts={prodottiDrafts}
+                                onDraftsChange={setProdottiDrafts}
+                                existingItems={existingProdotti}
+                                existingLoading={existingProdottiLoading}
+                                onToggleExistingItem={handleToggleExistingProdotto}
+                                onDeleteExistingItem={handleDeleteExistingProdotto}
+                                existingBusyId={existingProdottiBusyId}
                                 meta={annunciMeta}
                                 defaultZone={formModal.zoneText}
                                 defaultWhatsapp={formModal.whatsapp || formModal.telefono}

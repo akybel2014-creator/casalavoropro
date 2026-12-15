@@ -696,8 +696,8 @@ function AnnuncioDialog({ meta, azienda, zoneDefault, annuncio, onCreated, onUpd
                             {pendingPhotos.length > 0 && (
                                 <div className="flex flex-wrap gap-2 pt-1">
                                     {pendingPhotos.map((p) => (
-                                        <div key={p.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/15">
-                                            <img src={p.preview} alt={p.name} className="h-full w-full object-cover" />
+                                        <div key={p.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/15 bg-navy-900/95 p-0.5 flex items-center justify-center">
+                                            <img src={p.preview} alt={p.name} className="max-h-full max-w-full object-contain" />
                                             <button
                                                 type="button"
                                                 onClick={() => removePendingPhoto(p.id)}
@@ -1247,7 +1247,9 @@ function AnnuncioRow({ a, meta, azienda, onChange, onDelete }) {
     return (
         <div className={`rounded-3xl border p-5 sm:p-6 ${a.attivo ? "border-white/10 bg-navy-700/70" : "border-white/5 bg-navy-700/40 opacity-80"}`} data-testid={`my-annuncio-${a.id}`}>
             <div className="flex flex-col sm:flex-row gap-5">
-                <img src={annuncioImg(a)} alt={a.titolo} className="h-32 w-full sm:w-44 rounded-2xl object-cover border border-white/10 shrink-0" />
+                <div className="h-32 w-full sm:w-44 rounded-2xl border border-white/10 shrink-0 bg-navy-900/95 p-1.5 flex items-center justify-center overflow-hidden">
+                    <img src={annuncioImg(a)} alt={a.titolo} className="max-h-full max-w-full object-contain" />
+                </div>
                 <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -1311,8 +1313,8 @@ function AnnuncioRow({ a, meta, azienda, onChange, onDelete }) {
                         return (
                             <div className="mt-4 flex flex-wrap items-center gap-2">
                                 {rowFoto.map((f) => (
-                                    <div key={f.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/10" data-testid={`my-annuncio-foto-${f.id}`}>
-                                        <img src={resolveFotoPath(f.path)} alt="" className="h-full w-full object-cover" />
+                                    <div key={f.id} className="relative group h-14 w-14 rounded-lg overflow-hidden border border-white/10 bg-navy-900/95 p-0.5 flex items-center justify-center" data-testid={`my-annuncio-foto-${f.id}`}>
+                                        <img src={resolveFotoPath(f.path)} alt="" className="max-h-full max-w-full object-contain" />
                                         <button type="button" onClick={() => removeFoto(f.id)} aria-label="Elimina foto" data-testid={`my-annuncio-foto-delete-${f.id}`}
                                             className="absolute inset-0 flex items-center justify-center bg-navy/80 text-brand opacity-0 group-hover:opacity-100 transition-opacity">
                                             <Trash2 className="h-4 w-4" />

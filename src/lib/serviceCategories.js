@@ -786,7 +786,8 @@ export function formatAnnuncioPrice(item) {
         (tipo === "noleggio" && (!hasRawValue || !Number.isFinite(rawNum) || rawNum <= 0));
 
     if (isChiediInfo) {
-        return { hasNumericPrice: false, isChiediInfo: true, text: "Chiedi info", priceLabel: "Chiedi info", unitLabel: "" };
+        const labelText = tipo === "noleggio" ? "Chiedi info" : "Trattativa / Info";
+        return { hasNumericPrice: false, isChiediInfo: true, text: labelText, priceLabel: labelText, unitLabel: "" };
     }
 
     const numeric = Number.isFinite(rawNum) && rawNum >= 0 ? rawNum : 0;
@@ -843,11 +844,12 @@ export function buildQuickWhatsAppUrl(phone, toolTitle, aziendaNome = "") {
     return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
 }
 
-export function buildQuickMailtoUrl(email, toolTitle) {
+export function buildQuickMailtoUrl(email, toolTitle, tipo = "noleggio") {
     const cleanEmail = String(email || "").trim();
     if (!cleanEmail || !cleanEmail.includes("@")) return "";
-    const titlePart = String(toolTitle || "Attrezzatura").trim();
-    const subject = `Richiesta info noleggio: ${titlePart}`;
+    const titlePart = String(toolTitle || "Prodotto / Attrezzatura").trim();
+    const isRental = String(tipo || "").trim().toLowerCase() === "noleggio";
+    const subject = isRental ? `Richiesta info noleggio: ${titlePart}` : `Richiesta info prodotto: ${titlePart}`;
     const body = `Ciao,\nvorrei ricevere maggiori informazioni su "${titlePart}" visto su CasaLavoroPRO.`;
     return `mailto:${cleanEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

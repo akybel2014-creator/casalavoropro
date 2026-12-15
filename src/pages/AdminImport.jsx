@@ -1792,6 +1792,24 @@ export default function AdminImport() {
                                         </div>
                                     </div>
 
+                                    {table === "mercatino" && (
+                                        <div className="rounded-2xl border border-brand/30 bg-brand/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                                            <div className="text-xs text-slate-200">
+                                                <strong className="text-white">Hai copiato una pagina web o un listino testuale?</strong>{" "}
+                                                Usa la modalità intelligente &ldquo;Incolla testo / pagina copiata&rdquo; per estrarre automaticamente titolo, categoria, prezzo e foto WebP.
+                                            </div>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                onClick={() => setActiveTab("nuovo")}
+                                                data-testid="admin-import-switch-smart-button"
+                                                className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold text-xs shrink-0"
+                                            >
+                                                Apri Incolla testo / pagina
+                                            </Button>
+                                        </div>
+                                    )}
+
                                     <div className="space-y-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <Label htmlFor="import-payload" className="text-slate-300">

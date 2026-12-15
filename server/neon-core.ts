@@ -2269,19 +2269,40 @@ export function normalizeNoleggioPricingCore(
   chiedi_info: boolean;
 } {
   const tipo = String(raw.tipo || "noleggio").trim().toLowerCase();
+  const rawMod = String(raw.modalita_prezzo || "").trim().toLowerCase();
+  const rawUnita = String(raw.unita || raw.unita_misura || "").trim().toLowerCase();
+  const rawPriceStr = raw.prezzo === null || raw.prezzo === undefined ? "" : String(raw.prezzo).trim().toLowerCase();
+
   if (tipo !== "noleggio") {
-    const num = normalizeNumber(raw.prezzo, 0);
+    const explicitSaleChiediInfo =
+      normalizeBoolean(raw.chiedi_info, false) ||
+      ["chiedi_info", "richiesta", "su richiesta", "trattativa", "info"].includes(rawMod) ||
+      ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(rawPriceStr);
+    if (explicitSaleChiediInfo || rawPriceStr === "") {
+      return {
+        prezzo: null,
+        unita: "fisso",
+        modalita_prezzo: "chiedi_info",
+        chiedi_info: true,
+      };
+    }
+    const num = normalizeNumber(raw.prezzo, null);
+    if (num === null || !Number.isFinite(num) || num < 0) {
+      return {
+        prezzo: null,
+        unita: "fisso",
+        modalita_prezzo: "chiedi_info",
+        chiedi_info: true,
+      };
+    }
     return {
-      prezzo: num !== null && Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : 0,
+      prezzo: Math.round(num * 100) / 100,
       unita: String(raw.unita || raw.unita_misura || "fisso").trim() || "fisso",
       modalita_prezzo: "fisso",
       chiedi_info: false,
     };
   }
 
-  const rawMod = String(raw.modalita_prezzo || "").trim().toLowerCase();
-  const rawUnita = String(raw.unita || raw.unita_misura || "").trim().toLowerCase();
-  const rawPriceStr = raw.prezzo === null || raw.prezzo === undefined ? "" : String(raw.prezzo).trim().toLowerCase();
   const explicitChiediInfo =
     normalizeBoolean(raw.chiedi_info, false) ||
     rawMod === "chiedi_info" ||
@@ -2349,9 +2370,14 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
       rawModalita === "chiedi_info" ||
       numericPrice === null ||
       numericPrice <= 0
-    : false;
+    : Boolean(r.chiedi_info) ||
+      rawModalita === "chiedi_info" ||
+      rawModalita === "trattativa" ||
+      numericPrice === null;
   const modalitaPrezzo: NoleggioModalitaPrezzo = !isNoleggio
-    ? "fisso"
+    ? chiediInfo
+      ? "chiedi_info"
+      : "fisso"
     : chiediInfo
       ? "chiedi_info"
       : rawModalita === "ora" || rawUnita.toLowerCase() === "ora"
@@ -2527,6 +2553,9 @@ export function mapProdottoMarketplaceRow(r: any) {
   const img = r.immagine_url ? String(r.immagine_url).trim() : null;
   const condizione = normalizeProductCondizione(r.condizione ?? r.stato_prodotto ?? r.stato, "nuovo");
   const matchedNode = resolveProductCategoryNodeCore(r.categoria, r.sottocategoria, r.categoria_slug);
+  const rawPrice = r.prezzo !== null && r.prezzo !== undefined && r.prezzo !== "" ? Number(r.prezzo) : null;
+  const numericPrice = rawPrice !== null && Number.isFinite(rawPrice) ? rawPrice : null;
+  const chiediInfo = numericPrice === null;
   return {
     id,
     source_table: "prodotti_marketplace",
@@ -2542,11 +2571,11 @@ export function mapProdottoMarketplaceRow(r: any) {
     categoria_path: r.categoria_path ? String(r.categoria_path).trim() : matchedNode?.path || null,
     comune: r.comune || r.citta || r.zona || "",
     zona: r.zona || r.citta || r.comune || "",
-    prezzo: r.prezzo !== null && r.prezzo !== undefined ? Number(r.prezzo) : null,
+    prezzo: chiediInfo ? null : numericPrice,
     unita: "fisso",
     unita_misura: "fisso",
-    modalita_prezzo: "fisso",
-    chiedi_info: false,
+    modalita_prezzo: chiediInfo ? "chiedi_info" : "fisso",
+    chiedi_info: chiediInfo,
     stato: condizione === "usato" ? "Buono" : "Nuovo",
     condizione,
     stato_prodotto: condizione,
@@ -2573,6 +2602,166 @@ export function mapProdottoMarketplaceRow(r: any) {
         : r.created_at instanceof Date
           ? r.created_at.toISOString()
           : String(r.creato_il || r.created_at || nowIsoCore()),
+  };
+}
+
+export type ParsedCompanySaleProduct = {
+  tipo: "nuovo" | "usato";
+  condizione: "nuovo" | "usato";
+  titolo: string;
+  descrizione: string;
+  categoria: string;
+  sottocategoria: string | null;
+  categoria_slug: string | null;
+  categoria_path: string | null;
+  comune: string;
+  zona: string;
+  prezzo: number | null;
+  unita: string;
+  modalita_prezzo: NoleggioModalitaPrezzo;
+  chiedi_info: boolean;
+  stato: string;
+  immagine_url: string | null;
+  foto: any[];
+  telefono_whatsapp: string;
+  contatto_telefono: string;
+  email_contatto: string;
+  disponibile: boolean;
+  attivo: boolean;
+};
+
+export function parseCompanySaleProductInputCore(
+  raw: any,
+  index = 0,
+  defaults: {
+    defaultZone?: string;
+    defaultWhatsapp?: string;
+    defaultEmail?: string;
+  } = {}
+): { data?: ParsedCompanySaleProduct; skip?: true; error?: string } {
+  if (!raw || typeof raw !== "object") {
+    return { skip: true };
+  }
+  const titolo = String(raw.titolo ?? raw.nome ?? raw.name ?? raw.title ?? "").trim();
+  const descrizione = String(raw.descrizione ?? raw.description ?? "").trim();
+  const rawImgUrl = String(raw.immagine_url ?? raw.immagine ?? raw.image_url ?? "").trim();
+  const rawFoto = normalizeJsonb(raw.foto, [], "foto");
+  const fotoList = Array.isArray(rawFoto) ? rawFoto.filter((f: any) => f && (typeof f === "string" ? f.trim() : f.path || f.url)) : [];
+  const rawPrice = raw.prezzo ?? raw.price;
+  const rawPriceStr = rawPrice === undefined || rawPrice === null ? "" : String(rawPrice).trim();
+
+  if (!titolo && !descrizione && !rawImgUrl && fotoList.length === 0 && !rawPriceStr) {
+    return { skip: true };
+  }
+  if (!titolo) {
+    return { error: `Prodotto in vendita #${index + 1}: inserisci il titolo del prodotto.` };
+  }
+
+  const condRaw = String(raw.condizione ?? raw.stato_prodotto ?? raw.stato ?? raw.tipo ?? "").trim().toLowerCase();
+  const condizione: "nuovo" | "usato" = condRaw === "usato" ? "usato" : "nuovo";
+  const tipo: "nuovo" | "usato" = condizione === "usato" ? "usato" : "nuovo";
+
+  const priceLow = rawPriceStr.toLowerCase();
+  const isTrattativaKeyword = ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(priceLow);
+  const explicitChiediInfo =
+    normalizeBoolean(raw.chiedi_info, false) ||
+    ["chiedi_info", "trattativa", "richiesta", "su richiesta"].includes(String(raw.modalita_prezzo || "").trim().toLowerCase()) ||
+    isTrattativaKeyword;
+
+  let validatedPrezzo: number | null = null;
+  if (!explicitChiediInfo && rawPriceStr !== "") {
+    let cleaned = rawPriceStr.replace(/[€$\s]/g, "");
+    if (cleaned.includes(",") && cleaned.includes(".")) {
+      if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+        cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+      } else {
+        cleaned = cleaned.replace(/,/g, "");
+      }
+    } else if (cleaned.includes(",")) {
+      cleaned = cleaned.replace(",", ".");
+    }
+    const parsedNum = Number(cleaned);
+    if (!Number.isFinite(parsedNum) || parsedNum < 0) {
+      return {
+        error: `Prodotto "${titolo}": inserisci un prezzo valido (0 o superiore) oppure lascia vuoto per Trattativa / Info.`,
+      };
+    }
+    validatedPrezzo = Math.round(parsedNum * 100) / 100;
+  }
+
+  const pricing = normalizeNoleggioPricingCore({
+    tipo,
+    prezzo: validatedPrezzo,
+    modalita_prezzo: explicitChiediInfo || validatedPrezzo === null ? "chiedi_info" : "fisso",
+    chiedi_info: explicitChiediInfo || validatedPrezzo === null,
+  });
+
+  const defaultCat = "Vendita & Usato";
+  const rawCat = String(raw.categoria || "").trim() || defaultCat;
+  const rawSub = raw.sottocategoria ? String(raw.sottocategoria).trim() : null;
+  const rawSlug = raw.categoria_slug ? String(raw.categoria_slug).trim().toLowerCase() : null;
+  const matchedNode = resolveProductCategoryNodeCore(rawCat, rawSub, rawSlug);
+  const resolvedCat = matchedNode ? matchedNode.root_nome : resolveAnnuncioCategoryCore(rawCat) || defaultCat;
+  const resolvedSub = matchedNode ? (matchedNode.sub_path || rawSub || null) : rawSub;
+  const resolvedSlug = matchedNode ? matchedNode.slug : rawSlug;
+  const resolvedPath = matchedNode
+    ? matchedNode.path
+    : resolvedSub
+      ? `${resolvedCat} > ${resolvedSub}`
+      : resolvedCat;
+
+  const normalizedFoto = fotoList.map((f: any, fIdx: number) =>
+    typeof f === "string"
+      ? { id: `prod-img-${Date.now()}-${fIdx}`, path: f.trim(), filename: `prodotto-${fIdx + 1}.jpg` }
+      : {
+          id: String(f.id || `prod-img-${Date.now()}-${fIdx}`),
+          path: String(f.path || f.url || "").trim(),
+          filename: String(f.filename || `prodotto-${fIdx + 1}.jpg`),
+        }
+  );
+  const immagineUrl = rawImgUrl || normalizedFoto[0]?.path || null;
+  if (immagineUrl && !normalizedFoto.some((f) => f.path === immagineUrl)) {
+    normalizedFoto.unshift({
+      id: `prod-main-${Date.now()}-${index}`,
+      path: immagineUrl,
+      filename: "prodotto.jpg",
+    });
+  }
+
+  const comune = String(raw.comune || raw.zona || defaults.defaultZone || "").trim();
+  const zona = String(raw.zona || raw.comune || defaults.defaultZone || "").trim();
+  const whatsapp = String(raw.telefono_whatsapp ?? raw.whatsapp ?? raw.contatto_telefono ?? defaults.defaultWhatsapp ?? "").trim();
+  const contattoTel = String(raw.contatto_telefono ?? whatsapp ?? defaults.defaultWhatsapp ?? "").trim();
+  const emailContatto = String(raw.email_contatto ?? raw.email ?? defaults.defaultEmail ?? "").trim().toLowerCase();
+  const attivo = raw.attivo !== undefined ? Boolean(raw.attivo) : true;
+  const disponibile = raw.disponibile !== undefined ? Boolean(raw.disponibile) : attivo;
+  const stato = condizione === "nuovo" ? "Nuovo" : String(raw.stato || "Buono").trim() || "Buono";
+
+  return {
+    data: {
+      tipo,
+      condizione,
+      titolo,
+      descrizione,
+      categoria: resolvedCat,
+      sottocategoria: resolvedSub,
+      categoria_slug: resolvedSlug,
+      categoria_path: resolvedPath,
+      comune,
+      zona,
+      prezzo: pricing.prezzo,
+      unita: pricing.unita,
+      modalita_prezzo: pricing.modalita_prezzo,
+      chiedi_info: pricing.chiedi_info,
+      stato,
+      immagine_url: immagineUrl,
+      foto: normalizedFoto,
+      telefono_whatsapp: whatsapp,
+      contatto_telefono: contattoTel,
+      email_contatto: emailContatto,
+      disponibile,
+      attivo,
+    },
   };
 }
 

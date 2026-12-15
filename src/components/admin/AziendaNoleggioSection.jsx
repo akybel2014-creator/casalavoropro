@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { prepareWorkPhotoFile } from "@/lib/img";
+import { convertImageUrlToWebP, prepareWorkPhotoFile } from "@/lib/img";
 import {
     DEFAULT_ANNUNCI_META,
     getCascadeLevelsForCategory,
@@ -196,7 +196,7 @@ function NoleggioDraftCard({
         }
     };
 
-    const handleAddPhotoUrl = () => {
+    const handleAddPhotoUrl = async () => {
         const clean = String(draft.urlInput || "").trim();
         if (!clean) return;
         if (!/^(https?:\/\/|\/api\/files\/)/i.test(clean)) {
@@ -211,19 +211,29 @@ function NoleggioDraftCard({
             onChange(draft.draftId, { urlInput: "" });
             return;
         }
-        const filename = clean.split("/").pop()?.split("?")[0] || `foto-${totalPhotos + 1}.jpg`;
-        onChange(draft.draftId, {
-            urlPhotos: [
-                ...(draft.urlPhotos || []),
-                {
-                    id: `nol-url-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    path: clean,
-                    filename,
-                },
-            ],
-            urlInput: "",
-            error: "",
-        });
+        setPhotoBusy(true);
+        try {
+            const converted = clean.startsWith("/api/files/")
+                ? { path: clean, filename: clean.split("/").pop()?.split("?")[0] || `foto-${totalPhotos + 1}.webp`, converted: false }
+                : await convertImageUrlToWebP(clean, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+            onChange(draft.draftId, {
+                urlPhotos: [
+                    ...(draft.urlPhotos || []),
+                    {
+                        id: `nol-url-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        path: converted.path || clean,
+                        filename: converted.filename || `foto-${totalPhotos + 1}.webp`,
+                    },
+                ],
+                urlInput: "",
+                error: "",
+            });
+            if (converted.converted) {
+                toast.success("Immagine da URL convertita automaticamente in WebP.");
+            }
+        } finally {
+            setPhotoBusy(false);
+        }
     };
 
     const handleRemovePendingFile = (fileId) => {
@@ -558,11 +568,13 @@ function NoleggioDraftCard({
                                 key={pic.id}
                                 className="relative group rounded-xl overflow-hidden border border-white/10 bg-navy-900/80"
                             >
-                                <img
-                                    src={pic.src}
-                                    alt={pic.label || `Foto ${picIdx + 1}`}
-                                    className="w-full h-24 object-cover"
-                                />
+                                <div className="h-24 w-full flex items-center justify-center bg-navy-900/95 p-1">
+                                    <img
+                                        src={pic.src}
+                                        alt={pic.label || `Foto ${picIdx + 1}`}
+                                        className="max-h-full max-w-full object-contain"
+                                    />
+                                </div>
                                 {picIdx === 0 && (
                                     <span className="absolute top-1.5 left-1.5 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-white shadow">
                                         Copertina
@@ -712,7 +724,7 @@ export default function AziendaNoleggioSection({
                                                     <img
                                                         src={annuncioImg(item)}
                                                         alt={item.titolo}
-                                                        className="h-12 w-16 rounded-lg object-cover border border-white/10 shrink-0 bg-navy-900"
+                                                        className="h-12 w-16 rounded-lg object-contain border border-white/10 shrink-0 bg-navy-900 p-0.5"
                                                     />
                                                     <div className="min-w-0">
                                                         <div className="flex flex-wrap items-center gap-1.5">

@@ -45,10 +45,91 @@ function estimateDataUrlBytes(dataUrl) {
     return Math.round((payload.length * 3) / 4);
 }
 
-// Ridimensiona proporzionalmente (lato più lungo <= maxWidth/maxHeight) e comprime preservando l'eventuale trasparenza.
-export function compressImageWithMeta(file, { maxWidth = 960, maxHeight = 960, quality = 0.8 } = {}) {
+function canvasToWebpBlob(canvas, quality = 0.82) {
+    return new Promise((resolve) => {
+        if (typeof canvas.toBlob !== "function") {
+            resolve(null);
+            return;
+        }
+        canvas.toBlob(
+            (blob) => {
+                if (blob && blob.type === "image/webp" && blob.size > 0) {
+                    resolve(blob);
+                } else {
+                    resolve(null);
+                }
+            },
+            "image/webp",
+            quality
+        );
+    });
+}
+
+function blobToDataUrlClient(blob) {
     return new Promise((resolve, reject) => {
-        if (!file || !file.type?.startsWith("image/")) {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Impossibile convertire l'immagine ottimizzata."));
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.readAsDataURL(blob);
+    });
+}
+
+function encodeCanvasToWebpSync(canvas, quality = 0.82, hasTransparency = false) {
+    const webpOut = canvas.toDataURL("image/webp", quality);
+    if (webpOut.startsWith("data:image/webp")) return webpOut;
+    return hasTransparency ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", quality);
+}
+
+async function renderImageSourceToWebp(img, { maxWidth = 1280, maxHeight = 960, quality = 0.82, originalSizeBytes = 0, isOpaqueInput = false } = {}) {
+    const originalWidth = img.naturalWidth || img.width || 1;
+    const originalHeight = img.naturalHeight || img.height || 1;
+    let width = originalWidth;
+    let height = originalHeight;
+    if (width > maxWidth || height > maxHeight) {
+        const ratio = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+        throw new Error("Contesto grafico non disponibile per la conversione WebP.");
+    }
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const hasTransparency = isOpaqueInput ? false : canvasHasAlpha(ctx, width, height);
+    let blob = await canvasToWebpBlob(canvas, quality);
+    let dataUrl = "";
+    if (blob) {
+        dataUrl = await blobToDataUrlClient(blob);
+    } else {
+        dataUrl = encodeCanvasToWebpSync(canvas, quality, hasTransparency);
+        blob = dataUrlToBlobClient(dataUrl);
+    }
+
+    return {
+        dataUrl,
+        blob,
+        mime: blob?.type || "image/webp",
+        width,
+        height,
+        originalWidth,
+        originalHeight,
+        sizeBytes: blob?.size || estimateDataUrlBytes(dataUrl),
+        originalSizeBytes,
+        hasTransparency,
+    };
+}
+
+// Ridimensiona proporzionalmente (lato più lungo <= maxWidth/maxHeight) e converte automaticamente in WebP preservando l'eventuale trasparenza.
+export function compressImageWithMeta(file, { maxWidth = 1280, maxHeight = 960, quality = 0.82 } = {}) {
+    return new Promise((resolve, reject) => {
+        if (!file || (!file.type?.startsWith("image/") && !/\.(?:jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(file.name || ""))) {
             reject(new Error("Seleziona un file immagine valido (JPG, PNG, WebP)."));
             return;
         }
@@ -57,64 +138,32 @@ export function compressImageWithMeta(file, { maxWidth = 960, maxHeight = 960, q
         reader.onload = () => {
             const img = new Image();
             img.onerror = () => reject(new Error("Formato immagine non supportato."));
-            img.onload = () => {
-                const originalWidth = img.naturalWidth || img.width;
-                const originalHeight = img.naturalHeight || img.height;
-                let width = originalWidth;
-                let height = originalHeight;
-                if (width > maxWidth || height > maxHeight) {
-                    const ratio = Math.min(maxWidth / width, maxHeight / height);
-                    width = Math.max(1, Math.round(width * ratio));
-                    height = Math.max(1, Math.round(height * ratio));
-                }
-                const canvas = document.createElement("canvas");
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext("2d");
-                if (!ctx) {
+            img.onload = async () => {
+                try {
+                    const isOpaqueInput = file.type === "image/jpeg" || file.type === "image/jpg";
+                    const res = await renderImageSourceToWebp(img, {
+                        maxWidth,
+                        maxHeight,
+                        quality,
+                        originalSizeBytes: file.size || 0,
+                        isOpaqueInput,
+                    });
+                    resolve(res);
+                } catch {
                     const fallback = String(reader.result);
                     resolve({
                         dataUrl: fallback,
-                        width,
-                        height,
-                        originalWidth,
-                        originalHeight,
+                        blob: null,
+                        mime: file.type || "image/jpeg",
+                        width: img.naturalWidth || img.width,
+                        height: img.naturalHeight || img.height,
+                        originalWidth: img.naturalWidth || img.width,
+                        originalHeight: img.naturalHeight || img.height,
                         sizeBytes: estimateDataUrlBytes(fallback),
                         originalSizeBytes: file.size || 0,
                         hasTransparency: false,
                     });
-                    return;
                 }
-                ctx.clearRect(0, 0, width, height);
-                ctx.drawImage(img, 0, 0, width, height);
-
-                const isOpaqueInput = file.type === "image/jpeg" || file.type === "image/jpg";
-                const hasTransparency = isOpaqueInput ? false : canvasHasAlpha(ctx, width, height);
-
-                let out = "";
-                if (hasTransparency) {
-                    const webpOut = canvas.toDataURL("image/webp", quality);
-                    out = webpOut.startsWith("data:image/webp") ? webpOut : canvas.toDataURL("image/png");
-                } else {
-                    const webpOut = canvas.toDataURL("image/webp", quality);
-                    const jpegOut = canvas.toDataURL("image/jpeg", quality);
-                    if (webpOut.startsWith("data:image/webp") && webpOut.length <= jpegOut.length) {
-                        out = webpOut;
-                    } else {
-                        out = jpegOut;
-                    }
-                }
-
-                resolve({
-                    dataUrl: out,
-                    width,
-                    height,
-                    originalWidth,
-                    originalHeight,
-                    sizeBytes: estimateDataUrlBytes(out),
-                    originalSizeBytes: file.size || 0,
-                    hasTransparency,
-                });
             };
             img.src = String(reader.result);
         };
@@ -122,10 +171,50 @@ export function compressImageWithMeta(file, { maxWidth = 960, maxHeight = 960, q
     });
 }
 
-// Ridimensiona e comprime un'immagine locale in Data URL (WebP/JPEG o PNG trasparente) per salvataggio sicuro su Neon/Cloudflare.
-export async function compressImageToDataUrl(file, { maxWidth = 960, maxHeight = 960, quality = 0.8 } = {}) {
+// Ridimensiona e converte un'immagine locale in WebP Data URL (bilanciato per desktop, tablet e mobile).
+export async function compressImageToDataUrl(file, { maxWidth = 1280, maxHeight = 960, quality = 0.82 } = {}) {
     const res = await compressImageWithMeta(file, { maxWidth, maxHeight, quality });
     return res.dataUrl;
+}
+
+// Tenta la conversione in WebP di un URL immagine esterno (se CORS lo consente); altrimenti restituisce l'URL ottimizzato senza errori.
+export async function convertImageUrlToWebP(url, { maxWidth = 1280, maxHeight = 960, quality = 0.82 } = {}) {
+    const clean = String(url || "").trim();
+    if (!clean) return { path: "", converted: false, filename: "immagine.webp" };
+    if (clean.startsWith("data:image/webp")) {
+        return { path: clean, converted: true, filename: "immagine.webp" };
+    }
+    if (typeof window === "undefined") {
+        return { path: optimizeRemoteImg(clean, maxWidth), converted: false, filename: "immagine.jpg" };
+    }
+
+    try {
+        const resp = await fetch(clean, { mode: "cors" });
+        if (resp.ok) {
+            const fetchedBlob = await resp.blob();
+            if (fetchedBlob && fetchedBlob.type?.startsWith("image/")) {
+                const file = new File([fetchedBlob], "remote-image", { type: fetchedBlob.type });
+                const compressed = await compressImageWithMeta(file, { maxWidth, maxHeight, quality });
+                if (compressed?.dataUrl?.startsWith("data:image/webp") && compressed.sizeBytes <= 2.5 * 1024 * 1024) {
+                    const baseName = clean.split("/").pop()?.split("?")[0]?.replace(/\.[^.]+$/, "") || "immagine";
+                    return {
+                        path: compressed.dataUrl,
+                        converted: true,
+                        filename: `${baseName}.webp`,
+                    };
+                }
+            }
+        }
+    } catch {
+        // Fallback silenzioso a URL remoto ottimizzato se il server esterno blocca CORS
+    }
+
+    const fallbackName = clean.split("/").pop()?.split("?")[0] || "immagine.jpg";
+    return {
+        path: optimizeRemoteImg(clean, maxWidth),
+        converted: false,
+        filename: fallbackName,
+    };
 }
 
 const ALLOWED_WORK_IMG_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -168,21 +257,16 @@ export async function prepareWorkPhotoFile(file, { maxBytes = 5 * 1024 * 1024, m
     if (file.size > maxPreCompressBytes) {
         throw new Error(`La foto "${file.name}" supera il limite massimo di 15 MB.`);
     }
-    if (file.size <= 1.5 * 1024 * 1024) {
-        const normalizedFile = file.type === mime ? file : new File([file], file.name || "foto.jpg", { type: mime });
-        return {
-            file: normalizedFile,
-            name: normalizedFile.name || "foto.jpg",
-            size: normalizedFile.size,
-            mime,
-        };
-    }
+
+    // Converte e ottimizza sempre in WebP (anche immagini <= 1.5 MB) per garantire formato WebP uniforme su desktop, tablet e mobile
     try {
-        const compressed = await compressImageWithMeta(
-            file.type?.startsWith("image/") ? file : new File([file], file.name || "foto.jpg", { type: mime }),
-            { maxWidth: 1600, maxHeight: 1600, quality: 0.84 }
-        );
-        const blob = dataUrlToBlobClient(compressed.dataUrl);
+        const sourceFile = file.type?.startsWith("image/") ? file : new File([file], file.name || "foto.jpg", { type: mime });
+        const compressed = await compressImageWithMeta(sourceFile, {
+            maxWidth: 1280,
+            maxHeight: 960,
+            quality: 0.82,
+        });
+        const blob = compressed.blob || dataUrlToBlobClient(compressed.dataUrl);
         if (blob && blob.size > 0 && blob.size <= maxBytes) {
             const ext = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
             const baseName = String(file.name || "foto").replace(/\.[^.]+$/, "");
@@ -197,6 +281,7 @@ export async function prepareWorkPhotoFile(file, { maxBytes = 5 * 1024 * 1024, m
     } catch {
         // fallback al check diretto sotto
     }
+
     if (file.size > maxBytes) {
         throw new Error(`La foto "${file.name}" supera il limite di 5 MB anche dopo l'ottimizzazione.`);
     }

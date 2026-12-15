@@ -60,7 +60,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
     const telefono = a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "";
     const emailVenditore = a.email_contatto || a.azienda_email || a.email || "";
     const waHref = buildQuickWhatsAppUrl(telefono, a.titolo, a.azienda_nome);
-    const mailHref = buildQuickMailtoUrl(emailVenditore, a.titolo);
+    const mailHref = buildQuickMailtoUrl(emailVenditore, a.titolo, a.tipo);
     const priceInfo = formatAnnuncioPrice(a);
     const comuneRitiro = a.comune || a.zona;
     const haCauzione = a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0;
@@ -74,16 +74,17 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
         >
             <Link
                 to={`/annunci/${itemId}`}
-                className="relative block h-48 overflow-hidden bg-navy-900"
+                className="relative flex items-center justify-center h-48 sm:h-52 overflow-hidden bg-navy-900/95 p-2.5 sm:p-3"
                 data-testid={`annuncio-img-link-${itemId}`}
             >
                 <BlurImage
                     src={annuncioImg(a)}
                     alt={a.titolo}
                     loading="lazy"
-                    imgClassName="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    className="h-full w-full flex items-center justify-center"
+                    imgClassName="max-h-full max-w-full w-auto h-auto object-contain object-center group-hover:scale-[1.03] transition-transform duration-500"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-navy via-navy/20 to-transparent" aria-hidden="true" />
+                <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-navy-900/85 to-transparent pointer-events-none" aria-hidden="true" />
                 
                 {/* Badge tipologia / condizione */}
                 <span
@@ -228,7 +229,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                                     className="inline-flex items-center rounded-lg border border-brand/40 bg-brand/15 px-2.5 py-0.5 font-display font-bold text-brand text-sm whitespace-nowrap mt-0.5"
                                     data-testid={`annuncio-price-${a.id}`}
                                 >
-                                    Chiedi info
+                                    {priceInfo.text}
                                 </span>
                             ) : (
                                 <span

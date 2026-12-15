@@ -83,6 +83,7 @@ import {
   normalizeProductCondizione,
   normalizeReviewCreatedAt,
   normalizeTextArray,
+  parseCompanySaleProductInputCore,
   parseImportPayload,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
@@ -90,6 +91,7 @@ import {
   sanitizePgError,
   type GeoJsonPoint,
   type NormalizedMarketplaceProduct,
+  type ParsedCompanySaleProduct,
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
@@ -3944,6 +3946,7 @@ apiRouter.get("/annunci", async (req, res) => {
   const categoriaSlug = String(req.query.categoria_slug || "").trim().toLowerCase();
   const zona = String(req.query.zona || req.query.comune || "").trim();
   const q = String(req.query.q || "").trim();
+  const aziendaIdFilter = String(req.query.azienda_id || "").trim();
   const prezzoMin = req.query.prezzo_min !== undefined && req.query.prezzo_min !== "" ? Number(req.query.prezzo_min) : null;
   const prezzoMax = req.query.prezzo_max !== undefined && req.query.prezzo_max !== "" ? Number(req.query.prezzo_max) : null;
   const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
@@ -4061,6 +4064,10 @@ apiRouter.get("/annunci", async (req, res) => {
         params.push(`%${q}%`);
         pIdx++;
       }
+      if (aziendaIdFilter) {
+        outerConditions.push(`COALESCE(azienda_id, '') = $${pIdx++}`);
+        params.push(aziendaIdFilter);
+      }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
         outerConditions.push(`(prezzo IS NOT NULL AND prezzo >= $${pIdx++})`);
         params.push(prezzoMin);
@@ -4092,6 +4099,7 @@ apiRouter.get("/annunci", async (req, res) => {
               WHEN m.tipo = 'noleggio' AND COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
               WHEN m.tipo = 'noleggio' AND LOWER(COALESCE(m.unita, m.unita_misura, '')) = 'ora' THEN 'ora'
               WHEN m.tipo = 'noleggio' THEN 'giorno'
+              WHEN m.prezzo IS NULL OR COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
               ELSE 'fisso'
             END
           )::text AS modalita_prezzo,
@@ -4149,8 +4157,8 @@ apiRouter.get("/annunci", async (req, res) => {
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
-          'fisso'::text AS modalita_prezzo,
-          FALSE AS chiedi_info,
+          (CASE WHEN pm.prezzo IS NULL THEN 'chiedi_info' ELSE 'fisso' END)::text AS modalita_prezzo,
+          (pm.prezzo IS NULL) AS chiedi_info,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'
@@ -4225,6 +4233,7 @@ apiRouter.get("/annunci", async (req, res) => {
   const filtered = db.annunci
     .filter((a) => {
       if (!a.attivo || a.venduto) return false;
+      if (aziendaIdFilter && String(a.azienda_id || "") !== aziendaIdFilter) return false;
       if ((tipo === "usato" || tipo === "marketplace" || tipo === "vendita") && a.tipo === "noleggio") return false;
       if (tipo === "nuovo" && (a.tipo === "noleggio" || (a.condizione || (a.stato === "Nuovo" ? "nuovo" : "usato")) !== "nuovo")) {
         return false;
@@ -7353,6 +7362,23 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const sendWelcomeEmail = Boolean(b.send_welcome_email);
   const createdAt = nowIso();
 
+  const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : Array.isArray(b.products) ? b.products : [];
+  const parsedProdotti: ParsedCompanySaleProduct[] = [];
+  for (let i = 0; i < rawProdotti.length; i++) {
+    const prodCheck = parseCompanySaleProductInputCore(rawProdotti[i], i, {
+      defaultZone: zone[0] || "",
+      defaultWhatsapp: whatsapp || telefono,
+      defaultEmail: email || pec,
+    });
+    if (prodCheck.error) {
+      res.status(400).json({ detail: prodCheck.error });
+      return;
+    }
+    if (prodCheck.data) {
+      parsedProdotti.push(prodCheck.data);
+    }
+  }
+
   if (sendWelcomeEmail && !shouldCreateAccount) {
     res.status(400).json({ detail: "Attiva la generazione della password temporanea per inviare l'email di benvenuto." });
     return;
@@ -7472,6 +7498,66 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       const mapped = mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false);
       db.aziende.unshift(mapped);
 
+      const insertedProdotti: any[] = [];
+      for (const prod of parsedProdotti) {
+        const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
+        const prodCatId = await resolveProductCategoryIdExpress(prod.categoria_slug);
+        const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", id, { allowNull: true });
+        const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", ownerId, { allowNull: true });
+        const prodRes = await neonQuery(
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+             venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
+             $21, $22, $23, $24, $25, $26, $27,
+             FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+           )
+           RETURNING *`,
+          [
+            prodId,
+            prod.tipo,
+            prod.titolo,
+            prod.descrizione,
+            prod.categoria,
+            prod.sottocategoria,
+            prodCatId,
+            prod.categoria_slug,
+            prod.categoria_path,
+            prod.comune,
+            prod.zona,
+            prod.prezzo,
+            prod.unita,
+            prod.unita,
+            prod.modalita_prezzo,
+            prod.chiedi_info,
+            prod.stato,
+            prod.condizione,
+            prod.disponibile,
+            prod.attivo,
+            prodAzId,
+            nome,
+            verified,
+            telefono,
+            prod.contatto_telefono || telefono,
+            prod.telefono_whatsapp || whatsapp || telefono,
+            prod.email_contatto || email || pec,
+            prodOwnerId,
+            prod.immagine_url,
+            JSON.stringify(prod.foto),
+            createdAt,
+          ]
+        );
+        const mappedProd = mapMercatinoRow(prodRes.rows[0], false);
+        insertedProdotti.push(mappedProd);
+        db.annunci.unshift({ ...mappedProd, zona: mappedProd.zona || mappedProd.comune });
+      }
+
       const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
       let welcomeEmailStatus: any = null;
       if (shouldCreateAccount && sendWelcomeEmail) {
@@ -7495,6 +7581,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         ok: true,
         item: mapped,
         reviews: insertedReviews,
+        prodotti: insertedProdotti,
         credentials: shouldCreateAccount
           ? {
               profile_id: ownerId,
@@ -7607,6 +7694,51 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     recomputeAziendaRating(id);
   }
 
+  const createdProdotti: any[] = [];
+  for (const prod of parsedProdotti) {
+    const prodDoc: any = {
+      id: newUuidOrHex(),
+      tipo: prod.tipo,
+      titolo: prod.titolo,
+      descrizione: prod.descrizione,
+      categoria: prod.categoria,
+      sottocategoria: prod.sottocategoria,
+      categoria_slug: prod.categoria_slug,
+      categoria_path: prod.categoria_path,
+      comune: prod.comune,
+      zona: prod.zona,
+      prezzo: prod.prezzo,
+      unita: prod.unita,
+      unita_misura: prod.unita,
+      modalita_prezzo: prod.modalita_prezzo,
+      chiedi_info: prod.chiedi_info,
+      stato: prod.stato,
+      condizione: prod.condizione,
+      cauzione: null,
+      disponibile: prod.disponibile,
+      attivo: prod.attivo,
+      venduto: false,
+      azienda_id: id,
+      azienda_nome: nome,
+      azienda_verified: verified,
+      azienda_telefono: telefono,
+      contatto_telefono: prod.contatto_telefono || telefono,
+      telefono_whatsapp: prod.telefono_whatsapp || whatsapp || telefono,
+      email_contatto: prod.email_contatto || email || pec,
+      azienda_email: prod.email_contatto || email || pec,
+      venditore_privato: false,
+      owner_id: memOwnerId,
+      immagine_url: prod.immagine_url,
+      foto: prod.foto,
+      rating: 0,
+      recensioni: 0,
+      created_by_admin: true,
+      created_at: createdAt,
+    };
+    db.annunci.unshift(prodDoc);
+    createdProdotti.push(prodDoc);
+  }
+
   const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
   let welcomeEmailStatus: any = null;
   if (shouldCreateAccount && sendWelcomeEmail) {
@@ -7630,6 +7762,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     ok: true,
     item: cleanAzienda(doc, false),
     reviews: createdReviews,
+    prodotti: createdProdotti,
     credentials: shouldCreateAccount
       ? {
           profile_id: memOwnerId,
@@ -7738,6 +7871,24 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
         return;
       }
       const nextTelefono = b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || "";
+      const nextWhatsapp = b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "";
+
+      const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : Array.isArray(b.products) ? b.products : [];
+      const parsedProdotti: ParsedCompanySaleProduct[] = [];
+      for (let i = 0; i < rawProdotti.length; i++) {
+        const prodCheck = parseCompanySaleProductInputCore(rawProdotti[i], i, {
+          defaultZone: nextZones[0] || "",
+          defaultWhatsapp: nextWhatsapp || nextTelefono,
+          defaultEmail: nextEmail || nextPec,
+        });
+        if (prodCheck.error) {
+          res.status(400).json({ detail: prodCheck.error });
+          return;
+        }
+        if (prodCheck.data) {
+          parsedProdotti.push(prodCheck.data);
+        }
+      }
 
       const generateCredentials = Boolean(b.generate_credentials || b.create_account);
       const sendWelcomeEmail = Boolean(b.send_welcome_email);
@@ -7871,6 +8022,66 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
       const idx = db.aziende.findIndex((a) => a.id === aziendaId);
       if (idx >= 0) db.aziende[idx] = mapped;
 
+      const insertedProdotti: any[] = [];
+      for (const prod of parsedProdotti) {
+        const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
+        const prodCatId = await resolveProductCategoryIdExpress(prod.categoria_slug);
+        const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", aziendaId, { allowNull: true });
+        const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", nextOwnerId, { allowNull: true });
+        const prodRes = await neonQuery(
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+             venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
+             $21, $22, $23, $24, $25, $26, $27,
+             FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+           )
+           RETURNING *`,
+          [
+            prodId,
+            prod.tipo,
+            prod.titolo,
+            prod.descrizione,
+            prod.categoria,
+            prod.sottocategoria,
+            prodCatId,
+            prod.categoria_slug,
+            prod.categoria_path,
+            prod.comune,
+            prod.zona,
+            prod.prezzo,
+            prod.unita,
+            prod.unita,
+            prod.modalita_prezzo,
+            prod.chiedi_info,
+            prod.stato,
+            prod.condizione,
+            prod.disponibile,
+            prod.attivo,
+            prodAzId,
+            nextNome,
+            nextVerified,
+            nextTelefono,
+            prod.contatto_telefono || nextTelefono,
+            prod.telefono_whatsapp || nextWhatsapp || nextTelefono,
+            prod.email_contatto || nextEmail || nextPec,
+            prodOwnerId,
+            prod.immagine_url,
+            JSON.stringify(prod.foto),
+            nowIso(),
+          ]
+        );
+        const mappedProd = mapMercatinoRow(prodRes.rows[0], false);
+        insertedProdotti.push(mappedProd);
+        db.annunci.unshift({ ...mappedProd, zona: mappedProd.zona || mappedProd.comune });
+      }
+
       const loginUrl = resolveLoginUrl(getRequestOriginForEmail(req));
       let welcomeEmailStatus: any = null;
       if (generateCredentials && sendWelcomeEmail) {
@@ -7893,6 +8104,7 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
       res.json({
         ok: true,
         item: mapped,
+        prodotti: insertedProdotti,
         credentials: generateCredentials
           ? {
               profile_id: nextOwnerId,
@@ -8002,7 +8214,66 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
   }
   const explicitMemLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
   if (explicitMemLoc) az.location = explicitMemLoc;
-  res.json({ ok: true, item: cleanAzienda(az, false), credentials: null, welcome_email: null });
+
+  const rawMemProdotti = Array.isArray(b.prodotti) ? b.prodotti : Array.isArray(b.products) ? b.products : [];
+  const createdMemProdotti: any[] = [];
+  for (let i = 0; i < rawMemProdotti.length; i++) {
+    const prodCheck = parseCompanySaleProductInputCore(rawMemProdotti[i], i, {
+      defaultZone: az.zone?.[0] || "",
+      defaultWhatsapp: az.whatsapp || az.telefono || "",
+      defaultEmail: az.email || az.pec || "",
+    });
+    if (prodCheck.error) {
+      res.status(400).json({ detail: prodCheck.error });
+      return;
+    }
+    if (prodCheck.data) {
+      const prod = prodCheck.data;
+      const prodDoc: any = {
+        id: newUuidOrHex(),
+        tipo: prod.tipo,
+        titolo: prod.titolo,
+        descrizione: prod.descrizione,
+        categoria: prod.categoria,
+        sottocategoria: prod.sottocategoria,
+        categoria_slug: prod.categoria_slug,
+        categoria_path: prod.categoria_path,
+        comune: prod.comune,
+        zona: prod.zona,
+        prezzo: prod.prezzo,
+        unita: prod.unita,
+        unita_misura: prod.unita,
+        modalita_prezzo: prod.modalita_prezzo,
+        chiedi_info: prod.chiedi_info,
+        stato: prod.stato,
+        condizione: prod.condizione,
+        cauzione: null,
+        disponibile: prod.disponibile,
+        attivo: prod.attivo,
+        venduto: false,
+        azienda_id: aziendaId,
+        azienda_nome: az.nome,
+        azienda_verified: Boolean(az.verified),
+        azienda_telefono: az.telefono || "",
+        contatto_telefono: prod.contatto_telefono || az.telefono || "",
+        telefono_whatsapp: prod.telefono_whatsapp || az.whatsapp || az.telefono || "",
+        email_contatto: prod.email_contatto || az.email || az.pec || "",
+        azienda_email: prod.email_contatto || az.email || az.pec || "",
+        venditore_privato: false,
+        owner_id: az.owner_id || "",
+        immagine_url: prod.immagine_url,
+        foto: prod.foto,
+        rating: 0,
+        recensioni: 0,
+        created_by_admin: true,
+        created_at: nowIso(),
+      };
+      db.annunci.unshift(prodDoc);
+      createdMemProdotti.push(prodDoc);
+    }
+  }
+
+  res.json({ ok: true, item: cleanAzienda(az, false), prodotti: createdMemProdotti, credentials: null, welcome_email: null });
 };
 
 apiRouter.put("/admin/aziende/:azienda_id", requireAdminAccess, handleAdminUpdateAziendaExpress);
@@ -8997,7 +9268,7 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
   const q = String(req.query.q || "").trim();
   const aziendaId = String(req.query.azienda_id || "").trim();
   const tipoRaw = String(req.query.tipo || "all").trim().toLowerCase();
-  const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
+  const tipo = ["noleggio", "usato", "nuovo", "vendita", "marketplace"].includes(tipoRaw) ? tipoRaw : "all";
   const statusRaw = String(req.query.status || "all").trim().toLowerCase();
   const statusFilter = ["active", "suspended", "sold"].includes(statusRaw) ? statusRaw : "all";
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
@@ -9009,7 +9280,11 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
       const params: any[] = [];
       let pIdx = 1;
 
-      if (tipo === "nuovo") {
+      if (tipo === "vendita" || tipo === "marketplace") {
+        conditions.push(
+          `(tipo IN ('vendita', 'usato', 'marketplace', 'nuovo') OR LOWER(COALESCE(condizione, '')) IN ('nuovo', 'usato')) AND LOWER(COALESCE(tipo, '')) <> 'noleggio'`
+        );
+      } else if (tipo === "nuovo") {
         conditions.push(
           `(tipo = 'nuovo' OR LOWER(COALESCE(condizione, '')) = 'nuovo' OR (tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(stato, '')) = 'nuovo'))`
         );
@@ -9092,6 +9367,7 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
       a.tipo === "nuovo" ||
       String(a.condizione || "").toLowerCase() === "nuovo" ||
       (a.tipo !== "noleggio" && String(a.stato || "").toLowerCase() === "nuovo");
+    if ((tipo === "vendita" || tipo === "marketplace") && String(a.tipo || "").toLowerCase() === "noleggio") return false;
     if (tipo === "nuovo" && !isNuovo) return false;
     if (tipo === "usato" && (a.tipo === "noleggio" || isNuovo)) return false;
     if (tipo === "noleggio" && a.tipo !== "noleggio") return false;
@@ -9187,17 +9463,15 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
         : "usato";
   const isNoleggio = tipo === "noleggio";
   const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-  if (!isNoleggio) {
-    const pNum = Number(b.prezzo);
-    if (!Number.isFinite(pNum) || pNum < 0) {
-      res.status(400).json({ detail: "Inserisci un prezzo valido." });
-      return;
-    }
-  } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
-    const pRaw = Number(b.prezzo);
-    if (Number.isFinite(pRaw) && pRaw < 0) {
-      res.status(400).json({ detail: "Inserisci un prezzo valido." });
-      return;
+  if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+    const rawStr = String(b.prezzo).trim().toLowerCase();
+    const isTrattativaKeyword = ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(rawStr);
+    if (!isTrattativaKeyword) {
+      const pNum = Number(b.prezzo);
+      if (!Number.isFinite(pNum) || pNum < 0) {
+        res.status(400).json({ detail: "Inserisci un prezzo valido." });
+        return;
+      }
     }
   }
   const pricing = normalizeNoleggioPricingCore({
@@ -9425,13 +9699,19 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           : nextTipo === "nuovo"
             ? "nuovo"
             : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
-      if (nextTipo !== "noleggio" && b.prezzo !== undefined) {
-        const pNum = Number(b.prezzo);
-        if (!Number.isFinite(pNum) || pNum < 0) {
-          res.status(400).json({ detail: "Prezzo non valido." });
-          return;
+      if (nextTipo !== "noleggio" && b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+        const rawStr = String(b.prezzo).trim().toLowerCase();
+        const isTrattativaKeyword = ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(rawStr);
+        if (!isTrattativaKeyword) {
+          const pNum = Number(b.prezzo);
+          if (!Number.isFinite(pNum) || pNum < 0) {
+            res.status(400).json({ detail: "Prezzo non valido." });
+            return;
+          }
         }
       }
+      const hasExplicitSalePrice =
+        b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "";
       const pricing =
         nextTipo === "noleggio"
           ? normalizeNoleggioPricingCore({
@@ -9442,17 +9722,28 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
               modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
               chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
             })
-          : {
-              prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
-              unita: "fisso",
-              modalita_prezzo: "fisso" as const,
-              chiedi_info: false,
-            };
+          : normalizeNoleggioPricingCore({
+              tipo: nextTipo,
+              prezzo:
+                b.prezzo !== undefined
+                  ? b.prezzo
+                  : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info"
+                    ? null
+                    : cur.prezzo,
+              modalita_prezzo:
+                b.modalita_prezzo !== undefined
+                  ? b.modalita_prezzo
+                  : hasExplicitSalePrice && b.chiedi_info !== true
+                    ? "fisso"
+                    : cur.modalita_prezzo,
+              chiedi_info:
+                b.chiedi_info !== undefined
+                  ? b.chiedi_info
+                  : hasExplicitSalePrice
+                    ? false
+                    : cur.chiedi_info,
+            });
       const nextPrezzo = pricing.prezzo;
-      if (nextTipo !== "noleggio" && (!Number.isFinite(nextPrezzo) || Number(nextPrezzo) < 0)) {
-        res.status(400).json({ detail: "Prezzo non valido." });
-        return;
-      }
       const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
       const nextDisponibile =
         b.disponibile !== undefined
@@ -9674,16 +9965,40 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
     item.modalita_prezzo = pricing.modalita_prezzo;
     item.chiedi_info = pricing.chiedi_info;
   } else {
-    if (b.prezzo !== undefined) {
+    if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
       const p = Number(b.prezzo);
       if (!Number.isFinite(p) || p < 0) {
         res.status(400).json({ detail: "Prezzo non valido." });
         return;
       }
-      item.prezzo = p;
     }
-    item.modalita_prezzo = "fisso";
-    item.chiedi_info = false;
+    const hasExplicitSalePrice = b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "";
+    const pricing = normalizeNoleggioPricingCore({
+      tipo: item.tipo,
+      prezzo:
+        b.prezzo !== undefined
+          ? b.prezzo
+          : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info"
+            ? null
+            : item.prezzo,
+      modalita_prezzo:
+        b.modalita_prezzo !== undefined
+          ? b.modalita_prezzo
+          : hasExplicitSalePrice && b.chiedi_info !== true
+            ? "fisso"
+            : item.modalita_prezzo,
+      chiedi_info:
+        b.chiedi_info !== undefined
+          ? b.chiedi_info
+          : hasExplicitSalePrice
+            ? false
+            : item.chiedi_info,
+    });
+    item.prezzo = pricing.prezzo;
+    item.unita = pricing.unita;
+    item.unita_misura = pricing.unita;
+    item.modalita_prezzo = pricing.modalita_prezzo;
+    item.chiedi_info = pricing.chiedi_info;
   }
   if (b.stato !== undefined) item.stato = b.stato ? String(b.stato).trim() : null;
   if (b.cauzione !== undefined) {

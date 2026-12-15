@@ -28,6 +28,7 @@ import {
   NEON_SCHEMA_STATEMENTS,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
+  type ParsedCompanySaleProduct,
   REGISTERED_AZIENDA_SQL,
   REQUIRED_SCHEMA_COLUMNS,
   SERVICE_CATEGORIES_CORE,
@@ -84,6 +85,7 @@ import {
   normalizeReviewCreatedAt,
   normalizeTextArray,
   nowIsoCore,
+  parseCompanySaleProductInputCore,
   parseImportPayload,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
@@ -1463,6 +1465,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return [];
         };
 
+        const rawZoneList = parseArrayField(b.zone);
+        const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : [];
+        const parsedProdotti: ParsedCompanySaleProduct[] = [];
+        for (let i = 0; i < rawProdotti.length; i++) {
+          const check = parseCompanySaleProductInputCore(rawProdotti[i], i, {
+            defaultZone: rawZoneList[0] || "",
+            defaultWhatsapp: String(b.whatsapp || b.telefono || "").trim(),
+            defaultEmail: String(b.email ?? b.email_ordinaria ?? b.pec ?? b.email_pec ?? "").trim(),
+          });
+          if ("error" in check && check.error) {
+            return jsonRes({ detail: check.error }, 400);
+          }
+          if (check.data) {
+            parsedProdotti.push(check.data);
+          }
+        }
+
         const id = adaptIdForColumn(schemaMeta, "aziende", "id", b.id, { allowNull: false, generateIfEmpty: true })!;
         const categorie = parseArrayField(b.categorie);
         const sottocategorie = parseArrayField(b.sottocategorie);
@@ -1621,6 +1640,64 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           ? await edgeQuery(`SELECT * FROM aziende WHERE id::text = $1 LIMIT 1`, [id])
           : inserted;
 
+        const insertedProdotti: any[] = [];
+        for (const prod of parsedProdotti) {
+          const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
+          const prodCatId = await resolveProductCategoryIdEdge(prod.categoria_slug);
+          const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", id, { allowNull: true });
+          const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", ownerId, { allowNull: true });
+          const prodRes = await edgeQuery(
+            `INSERT INTO mercatino (
+               id, tipo, titolo, descrizione, categoria, sottocategoria,
+               categoria_id, categoria_slug, categoria_path, comune, zona,
+               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+               azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+               venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10, $11,
+               $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
+               $21, $22, $23, $24, $25, $26, $27,
+               FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+             )
+             RETURNING *`,
+            [
+              prodId,
+              prod.tipo,
+              prod.titolo,
+              prod.descrizione,
+              prod.categoria,
+              prod.sottocategoria,
+              prodCatId,
+              prod.categoria_slug,
+              prod.categoria_path,
+              prod.comune,
+              prod.zona,
+              prod.prezzo,
+              prod.unita,
+              prod.unita,
+              prod.modalita_prezzo,
+              prod.chiedi_info,
+              prod.stato,
+              prod.condizione,
+              prod.disponibile,
+              prod.attivo,
+              prodAzId,
+              nome,
+              verified,
+              telefono,
+              prod.contatto_telefono || telefono,
+              prod.telefono_whatsapp || whatsapp || telefono,
+              prod.email_contatto || email || pec,
+              prodOwnerId,
+              prod.immagine_url,
+              JSON.stringify(prod.foto),
+              createdAt,
+            ]
+          );
+          insertedProdotti.push(mapMercatinoRow(prodRes.rows[0], false));
+        }
+
         const loginUrl = resolveLoginUrl(getEdgeRequestOrigin(req));
         let welcomeEmailStatus: any = null;
         if (shouldCreateAccount && sendWelcomeEmail) {
@@ -1645,6 +1722,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ok: true,
             item: mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false),
             reviews: insertedReviews,
+            prodotti: insertedProdotti,
             credentials: shouldCreateAccount
               ? {
                   profile_id: ownerId,
@@ -1787,6 +1865,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const nextCats = parseArrayField(b.categorie, normalizeTextArray(cur.categorie));
         const nextSubcats = parseArrayField(b.sottocategorie, normalizeTextArray(cur.sottocategorie));
         const nextZones = parseArrayField(b.zone, normalizeTextArray(cur.zone));
+        const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : [];
+        const parsedProdotti: ParsedCompanySaleProduct[] = [];
+        for (let i = 0; i < rawProdotti.length; i++) {
+          const check = parseCompanySaleProductInputCore(rawProdotti[i], i, {
+            defaultZone: nextZones[0] || "",
+            defaultWhatsapp:
+              (b.whatsapp !== undefined ? String(b.whatsapp).trim() : cur.whatsapp || "") ||
+              (b.telefono !== undefined ? String(b.telefono).trim() : cur.telefono || ""),
+            defaultEmail: b.email !== undefined ? String(b.email).trim() : cur.email || cur.pec || "",
+          });
+          if ("error" in check && check.error) {
+            return jsonRes({ detail: check.error }, 400);
+          }
+          if (check.data) {
+            parsedProdotti.push(check.data);
+          }
+        }
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", nextCats);
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", nextSubcats);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", nextZones);
@@ -1985,6 +2080,64 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           await edgeQuery(`UPDATE company_reviews SET azienda_nome = $1 WHERE azienda_id::text = $2`, [nextNome, aziendaId]).catch(() => {});
         }
 
+        const insertedProdotti: any[] = [];
+        for (const prod of parsedProdotti) {
+          const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
+          const prodCatId = await resolveProductCategoryIdEdge(prod.categoria_slug);
+          const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", aziendaId, { allowNull: true });
+          const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", nextOwnerId, { allowNull: true });
+          const prodRes = await edgeQuery(
+            `INSERT INTO mercatino (
+               id, tipo, titolo, descrizione, categoria, sottocategoria,
+               categoria_id, categoria_slug, categoria_path, comune, zona,
+               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+               azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+               venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10, $11,
+               $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
+               $21, $22, $23, $24, $25, $26, $27,
+               FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+             )
+             RETURNING *`,
+            [
+              prodId,
+              prod.tipo,
+              prod.titolo,
+              prod.descrizione,
+              prod.categoria,
+              prod.sottocategoria,
+              prodCatId,
+              prod.categoria_slug,
+              prod.categoria_path,
+              prod.comune,
+              prod.zona,
+              prod.prezzo,
+              prod.unita,
+              prod.unita,
+              prod.modalita_prezzo,
+              prod.chiedi_info,
+              prod.stato,
+              prod.condizione,
+              prod.disponibile,
+              prod.attivo,
+              prodAzId,
+              nextNome,
+              nextVerified,
+              nextTelefono,
+              prod.contatto_telefono || nextTelefono,
+              prod.telefono_whatsapp || String(b.whatsapp !== undefined ? b.whatsapp : cur.whatsapp || "") || nextTelefono,
+              prod.email_contatto || nextEmail || nextPec,
+              prodOwnerId,
+              prod.immagine_url,
+              JSON.stringify(prod.foto),
+              nowIsoCore(),
+            ]
+          );
+          insertedProdotti.push(mapMercatinoRow(prodRes.rows[0], false));
+        }
+
         const loginUrl = resolveLoginUrl(getEdgeRequestOrigin(req));
         let welcomeEmailStatus: any = null;
         if (generateCredentials && sendWelcomeEmail) {
@@ -2007,6 +2160,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes({
           ok: true,
           item: mapAziendaRow(updated.rows[0], false),
+          prodotti: insertedProdotti,
           credentials: generateCredentials
             ? {
                 profile_id: nextOwnerId,
@@ -2412,7 +2566,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const q = String(url.searchParams.get("q") || "").trim();
         const aziendaId = String(url.searchParams.get("azienda_id") || "").trim();
         const tipoRaw = String(url.searchParams.get("tipo") || "all").trim().toLowerCase();
-        const tipo = ["noleggio", "usato", "nuovo"].includes(tipoRaw) ? tipoRaw : "all";
+        const tipo = ["noleggio", "usato", "nuovo", "vendita", "marketplace"].includes(tipoRaw) ? tipoRaw : "all";
         const statusRaw = String(url.searchParams.get("status") || "all").trim().toLowerCase();
         const statusFilter = ["active", "suspended", "sold"].includes(statusRaw) ? statusRaw : "all";
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") || 100)));
@@ -2430,6 +2584,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           conditions.push(
             `(tipo IN ('vendita', 'usato', 'marketplace') AND LOWER(COALESCE(condizione, '')) <> 'nuovo' AND LOWER(COALESCE(stato, '')) <> 'nuovo')`
           );
+        } else if (tipo === "vendita" || tipo === "marketplace") {
+          conditions.push(`tipo IN ('vendita', 'usato', 'marketplace', 'nuovo')`);
         } else if (tipo === "noleggio") {
           conditions.push(`(tipo = 'noleggio' OR tipo IS NULL OR tipo = '')`);
         }
@@ -2556,15 +2712,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               : "usato";
         const isNoleggio = tipo === "noleggio";
         const condizione = isNoleggio ? null : tipo === "nuovo" ? "nuovo" : normalizeProductCondizione(b.condizione ?? b.stato, "usato");
-        if (!isNoleggio) {
-          const pNum = Number(b.prezzo);
-          if (!Number.isFinite(pNum) || pNum < 0) {
-            return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
-          }
-        } else if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
-          const pRaw = Number(b.prezzo);
-          if (Number.isFinite(pRaw) && pRaw < 0) {
-            return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+        if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+          const rawStr = String(b.prezzo).trim().toLowerCase();
+          const isTrattativaKeyword = ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(rawStr);
+          if (!isTrattativaKeyword) {
+            const pNum = Number(b.prezzo);
+            if (!Number.isFinite(pNum) || pNum < 0) {
+              return jsonRes({ detail: "Inserisci un prezzo valido." }, 400);
+            }
           }
         }
         const pricing = normalizeNoleggioPricingCore({
@@ -2720,12 +2875,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             : nextTipo === "nuovo"
               ? "nuovo"
               : normalizeProductCondizione(b.condizione ?? b.stato ?? cur.condizione ?? cur.stato, "usato");
-        if (nextTipo !== "noleggio" && b.prezzo !== undefined) {
-          const pNum = Number(b.prezzo);
-          if (!Number.isFinite(pNum) || pNum < 0) {
-            return jsonRes({ detail: "Prezzo non valido." }, 400);
+        if (nextTipo !== "noleggio" && b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
+          const rawStr = String(b.prezzo).trim().toLowerCase();
+          const isTrattativaKeyword = ["chiedi info", "chiedi_info", "trattativa", "trattativa riservata", "su richiesta", "info", "da concordare", "n/d"].includes(rawStr);
+          if (!isTrattativaKeyword) {
+            const pNum = Number(b.prezzo);
+            if (!Number.isFinite(pNum) || pNum < 0) {
+              return jsonRes({ detail: "Prezzo non valido." }, 400);
+            }
           }
         }
+        const hasExplicitSalePrice =
+          b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "";
         const pricing =
           nextTipo === "noleggio"
             ? normalizeNoleggioPricingCore({
@@ -2736,16 +2897,28 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
                 chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
               })
-            : {
-                prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
-                unita: "fisso",
-                modalita_prezzo: "fisso" as const,
-                chiedi_info: false,
-              };
+            : normalizeNoleggioPricingCore({
+                tipo: nextTipo,
+                prezzo:
+                  b.prezzo !== undefined
+                    ? b.prezzo
+                    : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info"
+                      ? null
+                      : cur.prezzo,
+                modalita_prezzo:
+                  b.modalita_prezzo !== undefined
+                    ? b.modalita_prezzo
+                    : hasExplicitSalePrice && b.chiedi_info !== true
+                      ? "fisso"
+                      : cur.modalita_prezzo,
+                chiedi_info:
+                  b.chiedi_info !== undefined
+                    ? b.chiedi_info
+                    : hasExplicitSalePrice
+                      ? false
+                      : cur.chiedi_info,
+              });
         const nextPrezzo = pricing.prezzo;
-        if (nextTipo !== "noleggio" && (!Number.isFinite(nextPrezzo) || Number(nextPrezzo) < 0)) {
-          return jsonRes({ detail: "Prezzo non valido." }, 400);
-        }
         const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
         const nextDisponibile =
           b.disponibile !== undefined
@@ -4843,6 +5016,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const categoriaSlug = String(url.searchParams.get("categoria_slug") || "").trim().toLowerCase();
       const zona = String(url.searchParams.get("zona") || url.searchParams.get("comune") || "").trim();
       const q = String(url.searchParams.get("q") || "").trim();
+      const aziendaIdFilter = String(url.searchParams.get("azienda_id") || "").trim();
       const pMinStr = url.searchParams.get("prezzo_min");
       const pMaxStr = url.searchParams.get("prezzo_max");
       const prezzoMin = pMinStr !== null && pMinStr !== "" ? Number(pMinStr) : null;
@@ -4964,6 +5138,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         params.push(`%${q}%`);
         pIdx++;
       }
+      if (aziendaIdFilter) {
+        outerConditions.push(`COALESCE(azienda_id, '') = $${pIdx++}`);
+        params.push(aziendaIdFilter);
+      }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
         outerConditions.push(`(prezzo IS NOT NULL AND prezzo >= $${pIdx++})`);
         params.push(prezzoMin);
@@ -4995,6 +5173,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               WHEN m.tipo = 'noleggio' AND COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
               WHEN m.tipo = 'noleggio' AND LOWER(COALESCE(m.unita, m.unita_misura, '')) = 'ora' THEN 'ora'
               WHEN m.tipo = 'noleggio' THEN 'giorno'
+              WHEN m.prezzo IS NULL OR COALESCE(m.chiedi_info, FALSE) = TRUE THEN 'chiedi_info'
               ELSE 'fisso'
             END
           )::text AS modalita_prezzo,
@@ -5052,8 +5231,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           pm.prezzo::numeric AS prezzo,
           'fisso'::text AS unita,
           'fisso'::text AS unita_misura,
-          'fisso'::text AS modalita_prezzo,
-          FALSE AS chiedi_info,
+          (CASE WHEN pm.prezzo IS NULL THEN 'chiedi_info' ELSE 'fisso' END)::text AS modalita_prezzo,
+          (pm.prezzo IS NULL) AS chiedi_info,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'

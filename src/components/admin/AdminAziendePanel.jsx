@@ -34,6 +34,7 @@ import {
 import { api, formatApiError } from "@/lib/api";
 import { compressImageWithMeta } from "@/lib/img";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
+import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
 import {
     DEFAULT_ANNUNCI_META,
@@ -719,7 +720,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         if (!file || !formModal) return;
         setLogoBusy(true);
         try {
-            const res = await compressImageWithMeta(file, { maxWidth: 512, maxHeight: 512, quality: 0.8 });
+            const res = await compressImageWithMeta(file, { kind: "logo", maxWidth: 400, maxHeight: 400, quality: 0.7 });
             setFormModal((prev) => (prev ? { ...prev, logo_url: res.dataUrl } : prev));
             setLogoMeta({
                 width: res.width,
@@ -738,7 +739,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const handleLogoUpload = async (e) => {
         const file = e.target.files?.[0];
         e.target.value = "";
-        await applyCompressedLogoFile(file, "Logo ridimensionato e compresso (max 512px).");
+        await applyCompressedLogoFile(file, "Logo ridimensionato e compresso (max 400px WebP).");
     };
 
     const handleLogoClipboardPaste = async (e) => {
@@ -748,7 +749,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         const file = imageItem.getAsFile();
         if (!file) return;
         e.preventDefault();
-        await applyCompressedLogoFile(file, "Logo incollato, ridimensionato e compresso (max 512px).");
+        await applyCompressedLogoFile(file, "Logo incollato, ridimensionato e compresso (max 400px WebP).");
     };
 
     const handleAddWorkPhotoUrls = () => {
@@ -783,11 +784,11 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             const added = [];
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
-                const res = await compressImageWithMeta(file, { maxWidth: 1400, maxHeight: 1400, quality: 0.8 });
+                const res = await compressImageWithMeta(file, { kind: "photo", maxWidth: 800, maxHeight: 800, quality: 0.7 });
                 added.push({
                     id: `file-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
                     path: res.dataUrl,
-                    filename: file.name || `lavoro-${i + 1}.jpg`,
+                    filename: file.name || `lavoro-${i + 1}.webp`,
                     _meta: {
                         width: res.width,
                         height: res.height,
@@ -798,7 +799,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             setFormModal((prev) => (prev ? { ...prev, foto: [...(prev.foto || []), ...added] } : prev));
             toast.success(
                 successLabel ||
-                    `${added.length} ${added.length === 1 ? "foto ridimensionata e pronta" : "foto ridimensionate e pronte"} (max 1400px).`
+                    `${added.length} ${added.length === 1 ? "foto ridimensionata e pronta" : "foto ridimensionate e pronte"} (max 800px WebP).`
             );
         } catch (err) {
             toast.error(err?.message || "Errore durante il caricamento delle foto.");
@@ -826,7 +827,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
         await appendCompressedWorkPhotoFiles(
             files,
-            `${files.length} ${files.length === 1 ? "foto lavoro incollata e ridimensionata" : "foto lavori incollate e ridimensionate"} (max 1400px).`
+            `${files.length} ${files.length === 1 ? "foto lavoro incollata e ridimensionata" : "foto lavori incollate e ridimensionate"} (max 800px WebP).`
         );
     };
 
@@ -910,7 +911,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     };
 
     const compressAvatarFile = async (file) =>
-        compressImageWithMeta(file, { maxWidth: 512, maxHeight: 512, quality: 0.8 });
+        compressImageWithMeta(file, { kind: "logo", maxWidth: 400, maxHeight: 400, quality: 0.7 });
 
     const handleReviewAvatarUpload = async (e) => {
         const file = e.target.files?.[0];
@@ -924,7 +925,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 height: res.height,
                 sizeBytes: res.sizeBytes,
             });
-            toast.success("Foto profilo ridimensionata e compressa (max 512px).");
+            toast.success("Foto profilo ridimensionata e compressa (max 400px WebP).");
         } catch (err) {
             toast.error(err?.message || "Errore durante il caricamento della foto profilo.");
         } finally {
@@ -952,7 +953,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 height: res.height,
                 sizeBytes: res.sizeBytes,
             });
-            toast.success("Immagine profilo incollata, ridimensionata e compressa (max 512px).");
+            toast.success("Immagine profilo incollata, ridimensionata e compressa (max 400px WebP).");
         } catch (err) {
             toast.error(err?.message || "Impossibile leggere l'immagine incollata.");
         } finally {
@@ -1373,10 +1374,19 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             return;
         }
 
+        const seenCatalogKeys = new Set(
+            [...(existingNoleggio || []), ...(existingProdotti || [])]
+                .map((it) => normalizeCatalogDuplicateKey(it?.titolo))
+                .filter(Boolean)
+        );
+
         if (noleggioDrafts.length > 0) {
             let hasInvalidDraft = false;
             const validatedDrafts = noleggioDrafts.map((draft) => {
                 const titoloOk = Boolean(String(draft.titolo || "").trim());
+                const dupKey = normalizeCatalogDuplicateKey(draft.titolo);
+                const isDup = Boolean(dupKey && seenCatalogKeys.has(dupKey));
+                if (dupKey && !isDup) seenCatalogKeys.add(dupKey);
                 const modalita =
                     draft.modalita_prezzo ||
                     (draft.chiedi_info ? "chiedi_info" : draft.unita_misura === "ora" ? "ora" : "giorno");
@@ -1387,6 +1397,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                     hasInvalidDraft = true;
                     return { ...draft, error: "Inserisci il titolo del mezzo a noleggio oppure rimuovi il blocco." };
                 }
+                if (isDup) {
+                    hasInvalidDraft = true;
+                    return { ...draft, error: "Titolo duplicato: esiste già un articolo uguale per questa azienda." };
+                }
                 if (!prezzoOk) {
                     hasInvalidDraft = true;
                     return { ...draft, error: "Inserisci un prezzo di noleggio valido (0 o superiore) oppure scegli Chiedi info." };
@@ -1396,7 +1410,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             setNoleggioDrafts(validatedDrafts);
             if (hasInvalidDraft) {
                 setNoleggioExpanded(true);
-                toast.error("Controlla i campi obbligatori nella sezione Noleggio mezzi.");
+                toast.error("Controlla i campi obbligatori o i duplicati nella sezione Noleggio mezzi.");
                 return;
             }
         }
@@ -1405,6 +1419,9 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             let hasInvalidProdDraft = false;
             const validatedProdDrafts = prodottiDrafts.map((draft) => {
                 const titoloOk = Boolean(String(draft.titolo || "").trim());
+                const dupKey = normalizeCatalogDuplicateKey(draft.titolo);
+                const isDup = Boolean(dupKey && seenCatalogKeys.has(dupKey));
+                if (dupKey && !isDup) seenCatalogKeys.add(dupKey);
                 const modalita =
                     draft.modalita_prezzo === "chiedi_info" || Boolean(draft.chiedi_info) ? "chiedi_info" : "fisso";
                 const isChiediInfo = modalita === "chiedi_info";
@@ -1413,6 +1430,10 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                 if (!titoloOk) {
                     hasInvalidProdDraft = true;
                     return { ...draft, error: "Inserisci il nome del prodotto oppure rimuovi il blocco." };
+                }
+                if (isDup) {
+                    hasInvalidProdDraft = true;
+                    return { ...draft, error: "Prodotto duplicato: esiste già un articolo uguale per questa azienda." };
                 }
                 if (!prezzoOk) {
                     hasInvalidProdDraft = true;
@@ -1423,7 +1444,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             setProdottiDrafts(validatedProdDrafts);
             if (hasInvalidProdDraft) {
                 setProdottiExpanded(true);
-                toast.error("Controlla i campi obbligatori nella sezione Prodotti in vendita.");
+                toast.error("Controlla i campi obbligatori o i duplicati nella sezione Prodotti in vendita.");
                 return;
             }
         }
@@ -1613,6 +1634,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 prezzo: isChiediInfo
                                     ? (Number.isFinite(rawPrezzo) && rawPrezzo > 0 ? rawPrezzo : null)
                                     : rawPrezzo,
+                                iva_inclusa: Boolean(draft.iva_inclusa),
                                 unita_misura: modalita === "ora" ? "ora" : "giorno",
                                 cauzione: draft.cauzione !== "" && draft.cauzione !== null ? Number(draft.cauzione) : null,
                                 immagine_url: immagineUrl,
@@ -1718,6 +1740,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 prezzo: isChiediInfo
                                     ? (Number.isFinite(rawPrezzo) && rawPrezzo > 0 ? rawPrezzo : null)
                                     : rawPrezzo,
+                                iva_inclusa: Boolean(draft.iva_inclusa),
                                 unita_misura: "fisso",
                                 immagine_url: immagineUrl,
                                 foto: allFoto,
@@ -2891,7 +2914,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                 setFormModal((p) => ({ ...p, logo_url: e.target.value }));
                                             }}
                                             placeholder="https://… oppure carica/incolla un file logo"
-                                            className="flex-1 min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
+                                            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
                                         />
                                         <input
                                             ref={logoInputRef}
@@ -3239,7 +3262,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                             onChange={(e) => setModalTestEmailTo(e.target.value)}
                                             placeholder="Email destinatario per test (es. info@azienda.it)"
                                             data-testid="admin-azienda-test-email-input"
-                                            className="flex-1 min-w-[200px] h-9 bg-navy/80 border-white/10 text-white text-xs"
+                                            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] h-9 bg-navy/80 border-white/10 text-white text-xs"
                                         />
                                         <Button
                                             type="button"
@@ -3461,7 +3484,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                     </div>
                                     {(formModal.foto || []).some((p) => p._meta) && (
                                         <p className="text-[11px] text-emerald-400" data-testid="admin-azienda-work-photos-resized-notice">
-                                            Anteprima aggiornata: foto ridimensionate (max 1400px) e compresse, pronte per il salvataggio su Neon.
+                                            Anteprima aggiornata: foto ridimensionate (max 800px WebP) e compresse, pronte per il salvataggio su Neon.
                                         </p>
                                     )}
                                 </div>
@@ -3829,7 +3852,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                                         }))
                                                                     }
                                                                     placeholder="Nome autore"
-                                                                    className="flex-1 min-w-[160px] bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                                                    className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[160px] bg-navy/80 border-white/10 text-white h-8 text-xs"
                                                                 />
                                                                 <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-navy/80 px-2 h-8">
                                                                     {[1, 2, 3, 4, 5].map((starVal) => (
@@ -3952,7 +3975,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                                 }}
                                                 placeholder="Foto profilo (opzionale): incolla immagine/URL oppure carica file"
                                                 data-testid="admin-azienda-review-avatar-url"
-                                                className="flex-1 min-w-[180px] bg-navy/80 border-white/10 text-white h-8 text-xs"
+                                                className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] bg-navy/80 border-white/10 text-white h-8 text-xs"
                                             />
                                             <input
                                                 ref={reviewAvatarInputRef}

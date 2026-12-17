@@ -58,16 +58,26 @@ export default function Header() {
         }
         let alive = true;
         let intervalId = null;
+        let lastFetchAt = 0;
+        let consecutiveServerErrors = 0;
         const stopPolling = () => {
             if (intervalId) {
                 clearInterval(intervalId);
                 intervalId = null;
             }
         };
-        const fetchCount = async () => {
+        const fetchCount = async ({ force = false } = {}) => {
+            if (!alive) return;
+            if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") {
+                return;
+            }
+            const now = Date.now();
+            if (!force && now - lastFetchAt < 15000) return;
+            lastFetchAt = now;
             try {
                 const { data } = await api.get("/chat/unread-count");
                 if (!alive) return;
+                consecutiveServerErrors = 0;
                 if (data?.authenticated === false) {
                     setUnread(0);
                     stopPolling();
@@ -76,20 +86,33 @@ export default function Header() {
                 const nextTotal = Number(data?.total ?? 0);
                 setUnread(Number.isFinite(nextTotal) && nextTotal >= 0 ? nextTotal : 0);
             } catch (err) {
-                const status = err?.response?.status;
-                if (status === 401 || status === 403) {
-                    if (alive) setUnread(0);
+                const status = Number(err?.response?.status || 0);
+                if (status === 401 || status === 402 || status === 403 || status === 503) {
+                    if (alive && (status === 401 || status === 403)) setUnread(0);
+                    stopPolling();
+                    return;
+                }
+                consecutiveServerErrors += 1;
+                if (consecutiveServerErrors >= 2) {
                     stopPolling();
                 }
             }
         };
-        fetchCount();
-        intervalId = setInterval(fetchCount, 20000);
-        window.addEventListener("chat-read", fetchCount);
+        const onChatRead = () => fetchCount({ force: true });
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                fetchCount();
+            }
+        };
+        fetchCount({ force: true });
+        intervalId = setInterval(() => fetchCount(), 60000);
+        window.addEventListener("chat-read", onChatRead);
+        document.addEventListener("visibilitychange", onVisibilityChange);
         return () => {
             alive = false;
             stopPolling();
-            window.removeEventListener("chat-read", fetchCount);
+            window.removeEventListener("chat-read", onChatRead);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
         };
     }, [authLoading, user?.id]);
 

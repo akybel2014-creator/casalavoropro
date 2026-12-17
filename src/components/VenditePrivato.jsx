@@ -9,6 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
 import { annuncioImg, prezzoLabel, FILES_BASE, resolveFotoPath } from "@/components/AnnuncioCard";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
+import { prepareWorkPhotoFile } from "@/lib/img";
 import { useAuth } from "@/context/AuthContext";
 import {
     DEFAULT_ANNUNCI_META,
@@ -22,7 +24,7 @@ import {
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const MAX = 10;
 const LEVEL_NONE_VALUE = "__none__";
-const EMPTY = { titolo: "", descrizione: "", categoria: "", sottocategoria: "", categoria_slug: "", zona: "", prezzo: "", stato: "Buono", telefono: "" };
+const EMPTY = { titolo: "", descrizione: "", categoria: "", sottocategoria: "", categoria_slug: "", zona: "", prezzo: "", iva_inclusa: true, stato: "Buono", telefono: "" };
 const rid = () => Math.random().toString(36).slice(2);
 
 function VendiDialog({ meta, record, onSaved, trigger }) {
@@ -54,6 +56,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                 setF({
                     titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: finalCat,
                     sottocategoria: finalSub, categoria_slug: finalSlug, zona: record.zona || "", prezzo: record.prezzo ?? "",
+                    iva_inclusa: record.iva_inclusa !== undefined ? Boolean(record.iva_inclusa) : true,
                     stato: record.stato || "Buono", telefono: record.azienda_telefono || "",
                 });
                 setCustomSubMode(Boolean(finalSub) && !resolvedNode && !subList.includes(finalSub));
@@ -117,11 +120,17 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         setUploading(true);
         try {
             const fd = new FormData();
-            files.forEach((file) => fd.append("files", file));
+            let validCount = 0;
+            for (const rawFile of files) {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                fd.append("files", prepared.file, prepared.name);
+                validCount++;
+            }
+            if (validCount === 0) return;
             const { data } = await api.post(`/annunci/${id}/foto`, fd);
             setFoto(Array.isArray(data?.foto) ? data.foto : []); onSaved?.();
-            toast.success("Foto caricate.");
-        } catch (err) { toast.error(formatApiError(err)); }
+            toast.success("Foto convertite in WebP leggero e caricate.");
+        } catch (err) { toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento foto.")); }
         finally { setUploading(false); }
     };
     const uploadUrlsNow = async (id, urls) => {
@@ -138,14 +147,31 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     // ---------- Foto: handlers (staging prima della pubblicazione) ----------
     const parseUrls = (raw) => (raw || "").split(/[\r\n,;]+/).map((u) => String(u).trim().replace(/^["']|["']$/g, "")).filter((u) => /^https?:\/\//i.test(u));
 
-    const onFiles = (e) => {
+    const onFiles = async (e) => {
         const files = Array.from(e.target.files || []);
         e.target.value = "";
         if (!files.length) return;
         if (currentId) return uploadFilesNow(currentId, files);
         const room = MAX - total;
         if (room <= 0) return toast.error(`Massimo ${MAX} foto.`);
-        setStaged((prev) => [...prev, ...files.slice(0, room).map((file) => ({ id: rid(), kind: "file", file, preview: URL.createObjectURL(file) }))]);
+        setUploading(true);
+        try {
+            const nextStaged = [];
+            for (const rawFile of files.slice(0, room)) {
+                const prepared = await prepareWorkPhotoFile(rawFile);
+                nextStaged.push({
+                    id: rid(),
+                    kind: "file",
+                    file: prepared.file,
+                    preview: URL.createObjectURL(prepared.file),
+                });
+            }
+            setStaged((prev) => [...prev, ...nextStaged]);
+        } catch (err) {
+            toast.error(err?.message || "Formato foto non valido (JPG, PNG, WebP).");
+        } finally {
+            setUploading(false);
+        }
     };
 
     const onAddUrls = () => {
@@ -213,6 +239,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                 categoria_slug: String(f.categoria_slug || "").trim() || null,
                 zona: f.zona.trim(),
                 prezzo: Number(f.prezzo),
+                iva_inclusa: Boolean(f.iva_inclusa),
                 stato: f.stato,
                 telefono: f.telefono.trim(),
             };
@@ -374,6 +401,13 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                             <Input data-testid="vendi-prezzo" type="number" min="1" value={f.prezzo} onChange={(e) => set("prezzo", e.target.value)} placeholder="180" className={inputCls} />
                         </div>
                     </div>
+                    <PrezzoIva
+                        prezzo={f.prezzo}
+                        ivaInclusa={Boolean(f.iva_inclusa)}
+                        onChangeIvaInclusa={(val) => set("iva_inclusa", val)}
+                        compact
+                        testIdPrefix="vendi-prezzo-iva"
+                    />
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Stato</Label>
@@ -577,7 +611,14 @@ export function VenditePrivato() {
                                     <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-brand" /> {a.zona}</span>
                                     <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
                                 </div>
-                                <p className="mt-2 font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
+                                <div className="mt-2">
+                                    <p className="font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
+                                    <PrezzoIvaLine
+                                        prezzo={a.prezzo}
+                                        ivaInclusa={a.iva_inclusa !== undefined ? Boolean(a.iva_inclusa) : true}
+                                        testIdPrefix={`vendi-card-iva-${a.id}`}
+                                    />
+                                </div>
                                 <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
                                     <Button size="sm" variant="outline" onClick={() => toggleVenduto(a)} data-testid={`vendita-venduto-${a.id}`}
                                         className={`rounded-full ${a.venduto ? "border-brand/40 text-brand hover:bg-brand/10" : "border-white/20 text-white hover:bg-white/10"}`}>

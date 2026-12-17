@@ -1,3 +1,5 @@
+import { formatPrezzoIvaBreakdown, normalizeIvaInclusaFlag } from "@/lib/prezzo";
+
 export const CORSI_FORMAZIONE_CATEGORY = "Corsi di formazione";
 
 export const CORSI_FORMAZIONE_OPTIONS = [
@@ -816,7 +818,15 @@ export function mergeAnnunciMeta(remoteMeta) {
 
 export function formatAnnuncioPrice(item) {
     if (!item) {
-        return { hasNumericPrice: false, isChiediInfo: true, text: "Chiedi info", priceLabel: "Chiedi info", unitLabel: "" };
+        return {
+            hasNumericPrice: false,
+            isChiediInfo: true,
+            text: "Chiedi info",
+            priceLabel: "Chiedi info",
+            unitLabel: "",
+            ivaInclusa: false,
+            ivaBreakdown: null,
+        };
     }
     const tipo = String(item.tipo || "").trim().toLowerCase();
     const modalita = String(item.modalita_prezzo || "").trim().toLowerCase();
@@ -829,9 +839,18 @@ export function formatAnnuncioPrice(item) {
 
     if (isChiediInfo) {
         const labelText = tipo === "noleggio" ? "Chiedi info" : "Trattativa / Info";
-        return { hasNumericPrice: false, isChiediInfo: true, text: labelText, priceLabel: labelText, unitLabel: "" };
+        return {
+            hasNumericPrice: false,
+            isChiediInfo: true,
+            text: labelText,
+            priceLabel: labelText,
+            unitLabel: "",
+            ivaInclusa: false,
+            ivaBreakdown: null,
+        };
     }
 
+    const ivaInclusa = normalizeIvaInclusaFlag(item.iva_inclusa, false);
     const numeric = Number.isFinite(rawNum) && rawNum >= 0 ? rawNum : 0;
     const formatted = `€ ${numeric.toLocaleString("it-IT", {
         minimumFractionDigits: numeric % 1 === 0 ? 0 : 2,
@@ -841,13 +860,16 @@ export function formatAnnuncioPrice(item) {
     if (tipo === "noleggio") {
         const rawUnit = modalita === "ora" ? "ora" : modalita === "giorno" ? "giorno" : String(item.unita || "giorno").trim().toLowerCase() || "giorno";
         const unit = rawUnit === "fisso" ? "giorno" : rawUnit;
+        const unitLabel = `/ ${unit}`;
         return {
             hasNumericPrice: true,
             isChiediInfo: false,
             text: `${formatted} / ${unit}`,
             priceLabel: formatted,
-            unitLabel: `/ ${unit}`,
+            unitLabel,
             unit,
+            ivaInclusa,
+            ivaBreakdown: formatPrezzoIvaBreakdown(numeric, ivaInclusa, unitLabel),
         };
     }
 
@@ -858,6 +880,8 @@ export function formatAnnuncioPrice(item) {
         priceLabel: formatted,
         unitLabel: "",
         unit: "fisso",
+        ivaInclusa,
+        ivaBreakdown: formatPrezzoIvaBreakdown(numeric, ivaInclusa, ""),
     };
 }
 

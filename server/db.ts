@@ -2,6 +2,7 @@ import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg
 import { getNeonConnectionString } from "./env.ts";
 import {
   ALLOWED_IMPORT_TABLES,
+  AZIENDA_HERO_SUMMARY_COLUMNS,
   type AllowedImportTable,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
@@ -18,6 +19,7 @@ import {
   type ParsedCompanySaleProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
   PRODUCT_CATEGORY_TREE_CORE,
+  PROFILO_PUBLIC_SAFE_COLUMNS,
   PUBLIC_AZIENDA_SQL,
   REGISTERED_AZIENDA_SQL,
   REQUIRED_SCHEMA_COLUMNS,
@@ -49,6 +51,7 @@ import {
   isJsonColumn,
   isLikelyPecAddress,
   isNeonConfiguredCore,
+  isNeonQuotaErrorCore,
   isUuidColumn,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
@@ -69,8 +72,10 @@ import {
   newUuidOrHex,
   normalizeBoolean,
   normalizeCompanyEmailAndPec,
+  normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
+  normalizeIvaInclusaCore,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNeonConnectionString,
@@ -82,6 +87,7 @@ import {
   normalizeTextArray,
   parseCompanySaleProductInputCore,
   parseCsvRows,
+  parseImageDataUrlCore,
   parseImportPayload,
   parsePlatformReviewInputCore,
   parseReviewRatingValue,
@@ -92,6 +98,7 @@ import {
 
 export {
   ALLOWED_IMPORT_TABLES,
+  AZIENDA_HERO_SUMMARY_COLUMNS,
   type AllowedImportTable,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
@@ -105,6 +112,7 @@ export {
   type ParsedCompanySaleProduct,
   PRODUCT_CATEGORY_FLAT_CORE,
   PRODUCT_CATEGORY_TREE_CORE,
+  PROFILO_PUBLIC_SAFE_COLUMNS,
   PUBLIC_AZIENDA_SQL,
   REGISTERED_AZIENDA_SQL,
   REQUIRED_SCHEMA_COLUMNS,
@@ -134,6 +142,7 @@ export {
   isIntegerColumn,
   isJsonColumn,
   isLikelyPecAddress,
+  isNeonQuotaErrorCore,
   isUuidColumn,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
@@ -154,8 +163,10 @@ export {
   newUuidOrHex,
   normalizeBoolean,
   normalizeCompanyEmailAndPec,
+  normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
+  normalizeIvaInclusaCore,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNoleggioPricingCore,
@@ -166,6 +177,7 @@ export {
   normalizeTextArray,
   parseCompanySaleProductInputCore,
   parseCsvRows,
+  parseImageDataUrlCore,
   parseImportPayload,
   parsePlatformReviewInputCore,
   parseReviewRatingValue,
@@ -178,6 +190,26 @@ let pool: Pool | null = null;
 let schemaReady = false;
 let schemaInitPromise: Promise<void> | null = null;
 let cachedSchemaMeta: NeonSchemaMeta | null = null;
+const NEON_QUOTA_COOLDOWN_MS = 60_000;
+let quotaBlockedUntilMs = 0;
+
+function createQuotaCooldownError() {
+  const err: any = new Error("Quota temporanea database Neon raggiunta. Riprova tra poco.");
+  err.status = 402;
+  err.code = "NEON_QUOTA_EXCEEDED";
+  return err;
+}
+
+function recordQuotaErrorIfNeeded(err: any) {
+  if (isNeonQuotaErrorCore(err)) {
+    quotaBlockedUntilMs = Date.now() + NEON_QUOTA_COOLDOWN_MS;
+    if (err && typeof err === "object") {
+      err.status = 402;
+    }
+    return true;
+  }
+  return false;
+}
 
 export function isNeonConfigured(): boolean {
   return isNeonConfiguredCore();
@@ -238,6 +270,9 @@ export async function neonQuery<T extends QueryResultRow = any>(
   text: string,
   params: any[] = []
 ): Promise<QueryResult<T>> {
+  if (Date.now() < quotaBlockedUntilMs) {
+    throw createQuotaCooldownError();
+  }
   const p = getPool();
   if (!p) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
@@ -246,6 +281,9 @@ export async function neonQuery<T extends QueryResultRow = any>(
   try {
     return await executeWithTimeout(() => p.query<T>(text, params), NEON_QUERY_TIMEOUT_MS, "Neon query");
   } catch (err: any) {
+    if (recordQuotaErrorIfNeeded(err)) {
+      throw err;
+    }
     const code = String(err?.code || "").toUpperCase();
     const lowMsg = String(err?.message || "").toLowerCase();
     if (
@@ -265,6 +303,9 @@ export async function neonQuery<T extends QueryResultRow = any>(
 }
 
 export async function withNeonTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  if (Date.now() < quotaBlockedUntilMs) {
+    throw createQuotaCooldownError();
+  }
   const p = getPool();
   if (!p) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
@@ -277,6 +318,7 @@ export async function withNeonTransaction<T>(fn: (client: PoolClient) => Promise
     await client.query("COMMIT");
     return result;
   } catch (err) {
+    recordQuotaErrorIfNeeded(err);
     await client.query("ROLLBACK").catch(() => {});
     throw err;
   } finally {
@@ -286,6 +328,9 @@ export async function withNeonTransaction<T>(fn: (client: PoolClient) => Promise
 
 export async function ensureNeonSchema(): Promise<void> {
   if (schemaReady) return;
+  if (Date.now() < quotaBlockedUntilMs) {
+    throw createQuotaCooldownError();
+  }
   if (schemaInitPromise) return schemaInitPromise;
 
   const p = getPool();
@@ -296,6 +341,9 @@ export async function ensureNeonSchema(): Promise<void> {
       try {
         await p.query(stmt);
       } catch (err: any) {
+        if (recordQuotaErrorIfNeeded(err)) {
+          throw err;
+        }
         const code = String(err?.code || "").toUpperCase();
         // Ignora errori DDL innocui/idempotenti su tabelle legacy pre-esistenti (colonna/tabella/indice già esistenti)
         if (code === "42701" || code === "42P07" || code === "42710" || code === "42P16" || code === "23505") {
@@ -307,6 +355,7 @@ export async function ensureNeonSchema(): Promise<void> {
     await refreshSchemaMeta(p);
     schemaReady = true;
   })().catch((err) => {
+    recordQuotaErrorIfNeeded(err);
     schemaInitPromise = null;
     throw err;
   });
@@ -318,6 +367,7 @@ export function resetSchemaCacheForTests() {
   schemaReady = false;
   schemaInitPromise = null;
   cachedSchemaMeta = null;
+  quotaBlockedUntilMs = 0;
 }
 
 export async function importRowsIntoNeon(
@@ -445,11 +495,94 @@ export async function importRowsIntoNeon(
     }
   }
 
+  async function storeDataUrlInBlobs(client: PoolClient, rawUrl: unknown, prefix: string, ownerId = "import"): Promise<string | null> {
+    const str = String(rawUrl || "").trim();
+    if (!str) return null;
+    const parsed = parseImageDataUrlCore(str);
+    if (!parsed) return str;
+    const hexId = newUuidOrHex().replace(/[^a-zA-Z0-9]/g, "").slice(0, 24) || `${Date.now()}`;
+    const blobPath = `casalavoripro/${prefix}/${hexId}.${parsed.ext}`;
+    const fname = `media-${hexId.slice(0, 8)}.${parsed.ext}`;
+    const createdAt = new Date().toISOString();
+    await client.query(
+      `INSERT INTO file_blobs (path, owner_id, content_type, filename, data_base64, size_bytes, is_public, is_deleted, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE, FALSE, $7::timestamptz)
+       ON CONFLICT (path) DO NOTHING`,
+      [blobPath, ownerId || "import", parsed.mime, fname, parsed.base64, parsed.sizeBytes, createdAt]
+    );
+    return `/api/files/${blobPath}`;
+  }
+
   return withNeonTransaction(async (client) => {
     let imported = 0;
     let skipped = 0;
+    const seenMercKeys = new Set<string>();
+
+    if (table === "mercatino") {
+      try {
+        const existingRes = await client.query(
+          `SELECT titolo, azienda_id::text AS azienda_id, LOWER(COALESCE(azienda_nome, '')) AS azienda_nome, owner_id::text AS owner_id FROM mercatino`
+        );
+        for (const r of existingRes.rows) {
+          const tKey = normalizeDuplicateTitleKeyCore(r.titolo);
+          if (!tKey) continue;
+          const scopeKey = String(r.azienda_id || r.azienda_nome || r.owner_id || "global").trim().toLowerCase();
+          seenMercKeys.add(`${scopeKey}::${tKey}`);
+        }
+      } catch {
+        // ignore if mercatino is empty
+      }
+    }
 
     for (const row of normalized) {
+      if (table === "aziende") {
+        const azOwner = String(row.owner_id || row.id || "import");
+        if (row.logo_url) {
+          row.logo_url = await storeDataUrlInBlobs(client, row.logo_url, `logo/${row.id}`, azOwner);
+        }
+        if (Array.isArray(row.foto) && row.foto.length > 0) {
+          const nextFoto: any[] = [];
+          for (const f of row.foto) {
+            if (typeof f === "string") {
+              const extUrl = await storeDataUrlInBlobs(client, f, `gallery/${row.id}`, azOwner);
+              if (extUrl) nextFoto.push({ id: newUuidOrHex(), path: extUrl, filename: "foto.webp", created_at: row.created_at });
+            } else if (f && typeof f === "object" && f.path) {
+              const extUrl = await storeDataUrlInBlobs(client, f.path, `gallery/${row.id}`, azOwner);
+              if (extUrl) nextFoto.push({ ...f, path: extUrl });
+            }
+          }
+          row.foto = nextFoto;
+        }
+      } else if (table === "mercatino") {
+        const tKey = normalizeDuplicateTitleKeyCore(row.titolo);
+        const scopeKey = String(row.azienda_id || row.azienda_nome || row.owner_id || "global").trim().toLowerCase();
+        const dupKey = `${scopeKey}::${tKey}`;
+        if (!tKey || seenMercKeys.has(dupKey)) {
+          skipped++;
+          continue;
+        }
+        seenMercKeys.add(dupKey);
+        const azFolder = String(row.azienda_id || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+        const owner = String(row.owner_id || "import");
+        if (row.immagine_url) {
+          row.immagine_url = await storeDataUrlInBlobs(client, row.immagine_url, `noleggio/${azFolder}`, owner);
+        }
+        if (Array.isArray(row.foto) && row.foto.length > 0) {
+          const nextFoto: any[] = [];
+          for (const f of row.foto) {
+            if (typeof f === "string") {
+              const extUrl = await storeDataUrlInBlobs(client, f, `noleggio/${azFolder}`, owner);
+              if (extUrl) nextFoto.push({ id: newUuidOrHex(), path: extUrl, filename: "foto.webp", created_at: row.created_at });
+            } else if (f && typeof f === "object" && f.path) {
+              const extUrl = await storeDataUrlInBlobs(client, f.path, `noleggio/${azFolder}`, owner);
+              if (extUrl) nextFoto.push({ ...f, path: extUrl });
+            }
+          }
+          row.foto = nextFoto;
+          if (!row.immagine_url && nextFoto[0]?.path) row.immagine_url = nextFoto[0].path;
+        }
+      }
+
       const stmt = buildImportStatement(table, row, mode, schemaMeta);
       const res = await client.query(stmt.text, stmt.params);
       if ((res.rowCount || 0) > 0) imported++;

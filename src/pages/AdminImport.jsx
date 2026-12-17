@@ -951,7 +951,7 @@ export default function AdminImport() {
         <div className="min-h-screen bg-navy grid-pattern px-4 py-12 sm:py-16" data-testid="admin-import-page">
             <div className="max-w-7xl mx-auto">
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
-                    <div>
+                    <div className="min-w-0 max-w-full">
                         <Link
                             to="/"
                             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-brand transition-colors"
@@ -959,15 +959,15 @@ export default function AdminImport() {
                             <ArrowLeft className="h-3.5 w-3.5" /> Torna al sito
                         </Link>
                         <h1 className="mt-2 font-display font-black text-2xl sm:text-3xl text-white flex items-center gap-2.5">
-                            <Database className="h-7 w-7 text-brand" />
-                            Hub Amministratore &amp; Gestione Neon
+                            <Database className="h-7 w-7 text-brand shrink-0" />
+                            <span>Hub Amministratore &amp; Gestione Neon</span>
                         </h1>
                         <p className="mt-1 text-sm text-slate-400">
                             Gestisci aziende, modera prodotti del marketplace ed esegui importazioni CSV/JSON su Neon PostgreSQL.
                         </p>
                     </div>
                     {status?.authorized && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 max-w-full">
                             <Button
                                 type="button"
                                 variant="outline"

@@ -16,12 +16,14 @@ import {
     X,
 } from "lucide-react";
 import { annuncioImg, prezzoLabel } from "@/components/AnnuncioCard";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { convertImageUrlToWebP, prepareWorkPhotoFile } from "@/lib/img";
+import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
 import {
     DEFAULT_ANNUNCI_META,
     getCascadeLevelsForCategory,
@@ -54,6 +56,7 @@ export function createEmptyProdottoDraft(defaultZone = "", defaultWhatsapp = "",
         modalita_prezzo: "fisso",
         chiedi_info: false,
         prezzo: "",
+        iva_inclusa: false,
         comune: String(defaultZone || "").trim(),
         telefono_whatsapp: String(defaultWhatsapp || "").trim(),
         email_contatto: String(defaultEmail || "").trim(),
@@ -90,6 +93,7 @@ function ProdottoDraftCard({
     draft,
     index,
     meta,
+    isDuplicateTitle = false,
     onChange,
     onRemove,
 }) {
@@ -173,9 +177,10 @@ function ProdottoDraftCard({
             const preparedList = [];
             for (const file of files.slice(0, remaining)) {
                 const prepared = await prepareWorkPhotoFile(file, {
-                    maxWidth: 1280,
-                    maxHeight: 960,
-                    quality: 0.82,
+                    kind: "photo",
+                    maxWidth: 800,
+                    maxHeight: 800,
+                    quality: 0.7,
                 });
                 const preview = URL.createObjectURL(prepared.file);
                 preparedList.push({
@@ -220,7 +225,7 @@ function ProdottoDraftCard({
         try {
             const converted = clean.startsWith("/api/files/")
                 ? { path: clean, filename: clean.split("/").pop()?.split("?")[0] || `foto-${totalPhotos + 1}.webp`, converted: false }
-                : await convertImageUrlToWebP(clean, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+                : await convertImageUrlToWebP(clean, { kind: "photo", maxWidth: 800, maxHeight: 800, quality: 0.7 });
             onChange(draft.draftId, {
                 urlPhotos: [
                     ...(draft.urlPhotos || []),
@@ -317,6 +322,12 @@ function ProdottoDraftCard({
                         data-testid={`admin-azienda-prodotti-titolo-${index}`}
                         className="bg-navy-800 border-white/10 text-white text-xs"
                     />
+                    {isDuplicateTitle && (
+                        <p className="rounded-lg border border-brand/40 bg-brand/15 px-2.5 py-1 text-[11px] text-slate-100 flex items-center gap-1.5">
+                            <AlertTriangle className="h-3.5 w-3.5 text-brand shrink-0" />
+                            Prodotto già presente per questa azienda.
+                        </p>
+                    )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -457,6 +468,17 @@ function ProdottoDraftCard({
                         placeholder={isChiediInfo ? "Trattativa / Info diretta" : "Es. 290.00"}
                         data-testid={`admin-azienda-prodotti-prezzo-${index}`}
                         className="bg-navy-800 border-white/10 text-white text-xs disabled:opacity-60"
+                    />
+                </div>
+
+                <div className="md:col-span-2">
+                    <PrezzoIva
+                        prezzo={draft.prezzo}
+                        ivaInclusa={Boolean(draft.iva_inclusa)}
+                        chiediInfo={isChiediInfo}
+                        onChangeIvaInclusa={(val) => onChange(draft.draftId, { iva_inclusa: val })}
+                        compact
+                        testIdPrefix={`admin-azienda-prodotti-prezzo-iva-${index}`}
                     />
                 </div>
 
@@ -749,6 +771,12 @@ export default function AziendaProdottiSection({
                                                             <span className="font-semibold text-brand">
                                                                 {prezzoLabel(item)}
                                                             </span>
+                                                            <PrezzoIvaLine
+                                                                prezzo={item.prezzo}
+                                                                ivaInclusa={Boolean(item.iva_inclusa)}
+                                                                chiediInfo={Boolean(item.chiedi_info) || item.modalita_prezzo === "chiedi_info"}
+                                                                className="inline"
+                                                            />
                                                             <span>·</span>
                                                             <span>{item.categoria_path || item.categoria}</span>
                                                             {(item.comune || item.zona) && (
@@ -808,16 +836,28 @@ export default function AziendaProdottiSection({
 
                     {drafts.length > 0 ? (
                         <div className="space-y-3">
-                            {drafts.map((draft, idx) => (
-                                <ProdottoDraftCard
-                                    key={draft.draftId}
-                                    draft={draft}
-                                    index={idx}
-                                    meta={meta}
-                                    onChange={handleChangeDraft}
-                                    onRemove={handleRemoveDraft}
-                                />
-                            ))}
+                            {(() => {
+                                const existingKeys = new Set(
+                                    (existingItems || []).map((it) => normalizeCatalogDuplicateKey(it?.titolo)).filter(Boolean)
+                                );
+                                const seenDraftKeys = new Set();
+                                return drafts.map((draft, idx) => {
+                                    const dk = normalizeCatalogDuplicateKey(draft.titolo);
+                                    const isDup = Boolean(dk && (existingKeys.has(dk) || seenDraftKeys.has(dk)));
+                                    if (dk) seenDraftKeys.add(dk);
+                                    return (
+                                        <ProdottoDraftCard
+                                            key={draft.draftId}
+                                            draft={draft}
+                                            index={idx}
+                                            meta={meta}
+                                            isDuplicateTitle={isDup}
+                                            onChange={handleChangeDraft}
+                                            onRemove={handleRemoveDraft}
+                                        />
+                                    );
+                                });
+                            })()}
                         </div>
                     ) : (
                         mode === "create" && (

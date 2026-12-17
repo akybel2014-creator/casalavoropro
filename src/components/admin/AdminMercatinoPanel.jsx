@@ -23,7 +23,9 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageToDataUrl, convertImageUrlToWebP } from "@/lib/img";
+import { convertImageUrlToWebpFileOrPath, uploadMediaFileToApi } from "@/lib/media";
+import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
 import SmartPageCatalogImporter from "@/components/admin/SmartPageCatalogImporter";
 import { Button } from "@/components/ui/button";
@@ -51,6 +53,7 @@ function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Edi
         chiedi_info: false,
         titolo: "",
         prezzo: "",
+        iva_inclusa: false,
         unita_misura: "fisso",
         stato: "Nuovo",
         cauzione: "",
@@ -218,6 +221,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             chiedi_info: modalita === "chiedi_info",
             titolo: item.titolo || "",
             prezzo: item.prezzo !== undefined && item.prezzo !== null ? String(item.prezzo) : "",
+            iva_inclusa: Boolean(item.iva_inclusa),
             unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
             stato: isNuovo ? "Nuovo" : item.stato || "Buono",
             cauzione: item.cauzione !== undefined && item.cauzione !== null ? String(item.cauzione) : "",
@@ -256,13 +260,23 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
         );
     };
 
+    const getModalUploadEndpoint = (modalState) =>
+        modalState?.sellerMode === "azienda" && modalState?.azienda_id
+            ? `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(modalState.azienda_id)}`
+            : "/admin/mercatino/upload-foto";
+
     const handleAddImageUrl = async () => {
         if (!formModal) return;
         const url = formModal.imageInputUrl.trim();
         if (!url) return;
         setPhotoBusy(true);
         try {
-            const converted = await convertImageUrlToWebP(url, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+            const converted = await convertImageUrlToWebpFileOrPath(url, {
+                kind: "photo",
+                apiClient: api,
+                uploadEndpoint: getModalUploadEndpoint(formModal),
+                headers: adminHeaders(),
+            });
             const resolvedPath = converted.path || url;
             const entry = {
                 id: `img-${Date.now()}`,
@@ -282,6 +296,8 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             if (converted.converted) {
                 toast.success("Immagine da URL convertita automaticamente in WebP.");
             }
+        } catch (err) {
+            toast.error(err?.message || "Impossibile convertire l'URL immagine.");
         } finally {
             setPhotoBusy(false);
         }
@@ -292,14 +308,18 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
         if (!files.length || !formModal) return;
         setPhotoBusy(true);
         try {
+            const uploadEndpoint = getModalUploadEndpoint(formModal);
             const uploaded = [];
             for (const f of files.slice(0, 6)) {
-                const dataUrl = await compressImageToDataUrl(f, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
-                const baseName = String(f.name || "foto").replace(/\.[^.]+$/, "");
+                const res = await uploadMediaFileToApi(api, f, {
+                    endpoint: uploadEndpoint,
+                    kind: "photo",
+                    headers: adminHeaders(),
+                });
                 uploaded.push({
-                    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    path: dataUrl,
-                    filename: `${baseName}.webp`,
+                    id: res.id || `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: res.path,
+                    filename: res.filename,
                 });
             }
             setFormModal((prev) => {
@@ -338,6 +358,19 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             toast.error("Il titolo del prodotto è obbligatorio.");
             return;
         }
+        const candidateKey = normalizeCatalogDuplicateKey(formModal.titolo);
+        if (candidateKey && formModal.sellerMode === "azienda" && formModal.azienda_id) {
+            const dupItem = items.find(
+                (it) =>
+                    String(it.azienda_id || "") === String(formModal.azienda_id) &&
+                    String(it.id || "") !== String(formModal.id || "") &&
+                    normalizeCatalogDuplicateKey(it.titolo) === candidateKey
+            );
+            if (dupItem) {
+                toast.error("Esiste già un articolo con questo titolo per l'azienda selezionata.");
+                return;
+            }
+        }
         const isNoleggio = formModal.tipo === "noleggio";
         const modalita = isNoleggio
             ? formModal.modalita_prezzo || "giorno"
@@ -360,10 +393,11 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             const isPrivato = formModal.sellerMode === "privato";
             const finalFoto = [...formModal.foto];
             if (formModal.imageInputUrl.trim()) {
-                const converted = await convertImageUrlToWebP(formModal.imageInputUrl.trim(), {
-                    maxWidth: 1280,
-                    maxHeight: 960,
-                    quality: 0.82,
+                const converted = await convertImageUrlToWebpFileOrPath(formModal.imageInputUrl.trim(), {
+                    kind: "photo",
+                    apiClient: api,
+                    uploadEndpoint: getModalUploadEndpoint(formModal),
+                    headers: adminHeaders(),
                 });
                 finalFoto.push({
                     id: `img-${Date.now()}`,
@@ -394,6 +428,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                 modalita_prezzo: modalita,
                 chiedi_info: isChiediInfo,
                 prezzo: isChiediInfo ? null : numPrezzo,
+                iva_inclusa: Boolean(formModal.iva_inclusa),
                 unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato:
                     formModal.tipo === "nuovo"
@@ -680,6 +715,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                 extracted.prezzo !== null && extracted.prezzo !== undefined
                                     ? String(extracted.prezzo)
                                     : "",
+                            iva_inclusa: Boolean(extracted.iva_inclusa),
                             unita_misura: extracted.unita_misura || "giorno",
                             stato: extracted.stato || "Buono",
                             cauzione:
@@ -812,6 +848,12 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                                 <p className="font-display font-black text-brand text-base">
                                                     {prezzoLabel(item)}
                                                 </p>
+                                                <PrezzoIvaLine
+                                                    prezzo={item.prezzo}
+                                                    ivaInclusa={Boolean(item.iva_inclusa)}
+                                                    chiediInfo={Boolean(item.chiedi_info) || item.modalita_prezzo === "chiedi_info"}
+                                                    unitLabel={isNoleggio ? (item.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                                                />
                                                 {item.cauzione !== null &&
                                                     item.cauzione !== undefined &&
                                                     Number(item.cauzione) > 0 && (
@@ -1161,6 +1203,23 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                     </>
                                 )}
 
+                                <div className="sm:col-span-2">
+                                    <PrezzoIva
+                                        prezzo={formModal.prezzo}
+                                        ivaInclusa={Boolean(formModal.iva_inclusa)}
+                                        chiediInfo={formModal.modalita_prezzo === "chiedi_info" || Boolean(formModal.chiedi_info)}
+                                        onChangeIvaInclusa={(val) => setFormModal((p) => (p ? { ...p, iva_inclusa: val } : p))}
+                                        unitLabel={
+                                            formModal.tipo === "noleggio"
+                                                ? formModal.modalita_prezzo === "ora"
+                                                    ? "ora"
+                                                    : "giorno"
+                                                : ""
+                                        }
+                                        testIdPrefix="admin-mercatino-prezzo-iva"
+                                    />
+                                </div>
+
                                 <div className="space-y-1.5">
                                     <Label className="text-slate-300">Categoria *</Label>
                                     <Select
@@ -1444,7 +1503,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
                                             setFormModal((p) => ({ ...p, imageInputUrl: e.target.value }))
                                         }
                                         placeholder="Incolla URL immagine (https://…) e premi Aggiungi"
-                                        className="flex-1 min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
+                                        className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
                                     />
                                     <Button
                                         type="button"

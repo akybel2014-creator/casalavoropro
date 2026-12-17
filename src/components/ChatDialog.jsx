@@ -21,20 +21,61 @@ export default function ChatDialog({ rispostaId, titolo, counterpart, senderRole
     const [sending, setSending] = useState(false);
     const bottomRef = useRef(null);
 
-    const load = useCallback(async () => {
+    const load = useCallback(async ({ force = false } = {}) => {
+        if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") {
+            return { ok: true };
+        }
         try {
             const { data } = await api.get(`/risposte/${rispostaId}/messaggi`);
-            setMessages(data);
-        } catch {
-            /* silenzioso: il poll riprova */
+            setMessages(Array.isArray(data) ? data : []);
+            return { ok: true };
+        } catch (err) {
+            const status = Number(err?.response?.status || 0);
+            return { ok: false, status };
         }
     }, [rispostaId]);
 
     useEffect(() => {
         if (!open) return undefined;
-        load();
-        const t = setInterval(load, 4000);
-        return () => clearInterval(t);
+        let alive = true;
+        let timer = null;
+        let consecutiveFailures = 0;
+        const stopPolling = () => {
+            if (timer) {
+                clearInterval(timer);
+                timer = null;
+            }
+        };
+        const runPoll = async (force = false) => {
+            if (!alive) return;
+            const res = await load({ force });
+            if (!alive) return;
+            if (res.ok) {
+                consecutiveFailures = 0;
+                return;
+            }
+            if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 404 || res.status === 503) {
+                stopPolling();
+                return;
+            }
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= 2) {
+                stopPolling();
+            }
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                runPoll(true);
+            }
+        };
+        runPoll(true);
+        timer = setInterval(() => runPoll(false), 10000);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        return () => {
+            alive = false;
+            stopPolling();
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+        };
     }, [open, load]);
 
     useEffect(() => {

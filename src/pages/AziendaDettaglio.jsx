@@ -245,11 +245,11 @@ export default function AziendaDettaglio() {
 
                 {a && (
                     <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8" data-testid="company-detail">
-                        <div className="lg:col-span-8 space-y-6">
-                            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8">
+                        <div className="lg:col-span-8 min-w-0 space-y-6">
+                            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-4 sm:p-8">
                                 <div className="flex flex-col sm:flex-row sm:items-start gap-5">
                                     <AziendaAvatar nome={a.nome} logo={a.logo} foto={a.foto} verified={isVerified} size="h-20 w-20 text-2xl" />
-                                    <div className="flex-1">
+                                    <div className="flex-1 min-w-0">
                                         <div className="flex flex-wrap items-center gap-2.5">
                                             <h1 className="font-display font-black text-2xl sm:text-3xl text-white tracking-tight">{a.nome}</h1>
                                             <VerifiedBadge verified={isVerified} />
@@ -434,7 +434,7 @@ export default function AziendaDettaglio() {
                                         ) : (
                                             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
                                                 {visibleProdotti.map((prod, idx) => (
-                                                    <AnnuncioCard key={prod.id} annuncio={prod} index={idx} />
+                                                    <AnnuncioCard key={prod.id} a={prod} index={idx} />
                                                 ))}
                                             </div>
                                         )}
@@ -675,8 +675,8 @@ export default function AziendaDettaglio() {
                             </div>
                         </div>
 
-                        <aside className="lg:col-span-4">
-                            <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8">
+                        <aside className="lg:col-span-4 min-w-0">
+                            <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-4 sm:p-8">
                                 <h3 className="font-display font-black text-white text-xl">Richiedi un preventivo</h3>
                                 <p className="mt-2 text-sm text-slate-300">
                                     Racconta il lavoro da fare: riceverai un'offerta gratuita e senza impegno da questa azienda.

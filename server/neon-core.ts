@@ -73,6 +73,40 @@ export function normalizeNeonConnectionString(rawConn: string, stripChannelBindi
   }
 }
 
+export function isNeonQuotaErrorCore(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as Record<string, any>;
+  const status = Number(
+    anyErr.status ??
+      anyErr.statusCode ??
+      anyErr.httpStatus ??
+      anyErr.sourceError?.status ??
+      anyErr.sourceError?.statusCode ??
+      0
+  );
+  if (status === 402) return true;
+  const code = String(anyErr.code || anyErr.pgCode || anyErr.sourceError?.code || "").toUpperCase();
+  if (code === "402" || code === "NEON_QUOTA_EXCEEDED") return true;
+  const msg = String(
+    anyErr.message || anyErr.detail || anyErr.sourceError?.message || ""
+  ).toLowerCase();
+  return (
+    /\b402\b/.test(msg) ||
+    msg.includes("quota") ||
+    msg.includes("compute time") ||
+    msg.includes("data transfer") ||
+    msg.includes("limit exceeded") ||
+    msg.includes("endpoint is disabled") ||
+    msg.includes("exceeded the compute")
+  );
+}
+
+export const PROFILO_PUBLIC_SAFE_COLUMNS =
+  "id, email, name, nome, cognome, full_name, role, telefono, citta, provincia, cap, indirizzo, avatar_url, verificato, verified, attivo, active, suspended, created_at";
+
+export const AZIENDA_HERO_SUMMARY_COLUMNS =
+  "id, owner_id, nome, logo_url, foto, verified, verificata, is_verified, is_claimed, is_premium, plan, piano, suspended, attivo, rating, recensioni_count, created_by_admin, created_at";
+
 export const SERVICE_CATEGORY_CATALOG_CORE: ReadonlyArray<{
   slug: string;
   name: string;
@@ -1389,6 +1423,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     unita_misura TEXT NOT NULL DEFAULT 'giorno',
     modalita_prezzo TEXT DEFAULT 'giorno',
     chiedi_info BOOLEAN NOT NULL DEFAULT FALSE,
+    iva_inclusa BOOLEAN NOT NULL DEFAULT FALSE,
     stato TEXT,
     condizione TEXT,
     cauzione NUMERIC(12,2),
@@ -1427,6 +1462,7 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS unita_misura TEXT NOT NULL DEFAULT 'giorno',
     ADD COLUMN IF NOT EXISTS modalita_prezzo TEXT DEFAULT 'giorno',
     ADD COLUMN IF NOT EXISTS chiedi_info BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS iva_inclusa BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS stato TEXT,
     ADD COLUMN IF NOT EXISTS condizione TEXT,
     ADD COLUMN IF NOT EXISTS cauzione NUMERIC(12,2),
@@ -1654,6 +1690,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     stato_prodotto TEXT NOT NULL DEFAULT 'nuovo',
     descrizione TEXT,
     prezzo NUMERIC(10,2),
+    iva_inclusa BOOLEAN NOT NULL DEFAULT FALSE,
     disponibilita BOOLEAN DEFAULT TRUE,
     immagine_url TEXT,
     creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -1671,6 +1708,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS stato_prodotto TEXT DEFAULT 'nuovo',
     ADD COLUMN IF NOT EXISTS descrizione TEXT,
     ADD COLUMN IF NOT EXISTS prezzo NUMERIC(10,2),
+    ADD COLUMN IF NOT EXISTS iva_inclusa BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS disponibilita BOOLEAN DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS immagine_url TEXT,
     ADD COLUMN IF NOT EXISTS creato_il TIMESTAMP WITH TIME ZONE DEFAULT NOW()`,
@@ -1927,6 +1965,10 @@ export function sanitizePgError(error: any, _fallback?: string): string {
   const rawMsg = String(error.message || error.detail || error.sourceError?.message || "").trim();
   const msg = rawMsg.replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, "postgresql://[redacted]");
   const low = msg.toLowerCase();
+
+  if (isNeonQuotaErrorCore(error)) {
+    return "Quota temporanea database Neon raggiunta. Riprova tra poco.";
+  }
 
   if (code === "3D000") {
     return "Database indicato nella connection string non trovato su Neon (3D000).";
@@ -2315,6 +2357,49 @@ export function filterAndSortAziendeCore(
     .sort((a: any, b: any) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
 }
 
+export function normalizeDuplicateTitleKeyCore(title: unknown): string {
+  return String(title || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeIvaInclusaCore(value: unknown, fallback = false): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value === 1;
+  if (typeof value === "string") {
+    const s = value.trim().toLowerCase();
+    if (["true", "1", "si", "sì", "inclusa", "iva_inclusa", "incl"].includes(s)) return true;
+    if (["false", "0", "no", "esclusa", "iva_esclusa", "+iva", "escl"].includes(s)) return false;
+  }
+  return fallback;
+}
+
+const DATA_URL_IMG_RE = /^data:(image\/(?:webp|jpeg|jpg|png|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+export function parseImageDataUrlCore(rawUrl: unknown): {
+  mime: string;
+  ext: string;
+  base64: string;
+  sizeBytes: number;
+} | null {
+  const s = String(rawUrl || "").trim();
+  if (!s.startsWith("data:image/")) return null;
+  const m = s.match(DATA_URL_IMG_RE);
+  if (!m) return null;
+  const rawMime = m[1].toLowerCase();
+  const mime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+  const ext = mime === "image/webp" ? "webp" : mime === "image/png" ? "png" : mime === "image/gif" ? "gif" : "jpg";
+  const base64 = m[2].replace(/\s+/g, "");
+  if (!base64) return null;
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  const sizeBytes = Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+  return { mime, ext, base64, sizeBytes };
+}
+
 export type NoleggioModalitaPrezzo = "giorno" | "ora" | "chiedi_info" | "fisso";
 
 export function normalizeNoleggioPricingCore(
@@ -2325,6 +2410,7 @@ export function normalizeNoleggioPricingCore(
     unita_misura?: unknown;
     modalita_prezzo?: unknown;
     chiedi_info?: unknown;
+    iva_inclusa?: unknown;
   },
   fallbackModalita: "giorno" | "ora" | "chiedi_info" = "giorno"
 ): {
@@ -2332,11 +2418,13 @@ export function normalizeNoleggioPricingCore(
   unita: string;
   modalita_prezzo: NoleggioModalitaPrezzo;
   chiedi_info: boolean;
+  iva_inclusa: boolean;
 } {
   const tipo = String(raw.tipo || "noleggio").trim().toLowerCase();
   const rawMod = String(raw.modalita_prezzo || "").trim().toLowerCase();
   const rawUnita = String(raw.unita || raw.unita_misura || "").trim().toLowerCase();
   const rawPriceStr = raw.prezzo === null || raw.prezzo === undefined ? "" : String(raw.prezzo).trim().toLowerCase();
+  const iva_inclusa = normalizeIvaInclusaCore(raw.iva_inclusa, false);
 
   if (tipo !== "noleggio") {
     const explicitSaleChiediInfo =
@@ -2349,6 +2437,7 @@ export function normalizeNoleggioPricingCore(
         unita: "fisso",
         modalita_prezzo: "chiedi_info",
         chiedi_info: true,
+        iva_inclusa,
       };
     }
     const num = normalizeNumber(raw.prezzo, null);
@@ -2358,6 +2447,7 @@ export function normalizeNoleggioPricingCore(
         unita: "fisso",
         modalita_prezzo: "chiedi_info",
         chiedi_info: true,
+        iva_inclusa,
       };
     }
     return {
@@ -2365,6 +2455,7 @@ export function normalizeNoleggioPricingCore(
       unita: String(raw.unita || raw.unita_misura || "fisso").trim() || "fisso",
       modalita_prezzo: "fisso",
       chiedi_info: false,
+      iva_inclusa,
     };
   }
 
@@ -2384,6 +2475,7 @@ export function normalizeNoleggioPricingCore(
       unita: rawUnita === "ora" ? "ora" : "giorno",
       modalita_prezzo: "chiedi_info",
       chiedi_info: true,
+      iva_inclusa,
     };
   }
 
@@ -2394,6 +2486,7 @@ export function normalizeNoleggioPricingCore(
       unita: rawUnita === "ora" ? "ora" : "giorno",
       modalita_prezzo: "chiedi_info",
       chiedi_info: true,
+      iva_inclusa,
     };
   }
 
@@ -2410,6 +2503,7 @@ export function normalizeNoleggioPricingCore(
     unita,
     modalita_prezzo,
     chiedi_info: false,
+    iva_inclusa,
   };
 }
 
@@ -2470,6 +2564,7 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     unita_misura: resolvedUnita,
     modalita_prezzo: modalitaPrezzo,
     chiedi_info: chiediInfo,
+    iva_inclusa: normalizeIvaInclusaCore(r.iva_inclusa, false),
     stato: r.stato || null,
     condizione:
       r.condizione ||
@@ -2514,6 +2609,7 @@ export type NormalizedMarketplaceProduct = {
   stato_prodotto: "nuovo" | "usato";
   descrizione: string | null;
   prezzo: number | null;
+  iva_inclusa: boolean;
   disponibilita: boolean;
   immagine_url: string | null;
 };
@@ -2606,6 +2702,7 @@ export function normalizeMarketplaceProductInput(
     stato_prodotto: condizione,
     descrizione,
     prezzo,
+    iva_inclusa: normalizeIvaInclusaCore(raw.iva_inclusa, false),
     disponibilita,
     immagine_url: imgRaw || null,
   };
@@ -2641,6 +2738,7 @@ export function mapProdottoMarketplaceRow(r: any) {
     unita_misura: "fisso",
     modalita_prezzo: chiediInfo ? "chiedi_info" : "fisso",
     chiedi_info: chiediInfo,
+    iva_inclusa: normalizeIvaInclusaCore(r.iva_inclusa, false),
     stato: condizione === "usato" ? "Buono" : "Nuovo",
     condizione,
     stato_prodotto: condizione,
@@ -2685,6 +2783,7 @@ export type ParsedCompanySaleProduct = {
   unita: string;
   modalita_prezzo: NoleggioModalitaPrezzo;
   chiedi_info: boolean;
+  iva_inclusa: boolean;
   stato: string;
   immagine_url: string | null;
   foto: any[];
@@ -2759,6 +2858,7 @@ export function parseCompanySaleProductInputCore(
     prezzo: validatedPrezzo,
     modalita_prezzo: explicitChiediInfo || validatedPrezzo === null ? "chiedi_info" : "fisso",
     chiedi_info: explicitChiediInfo || validatedPrezzo === null,
+    iva_inclusa: raw.iva_inclusa,
   });
 
   const defaultCat = "Vendita & Usato";
@@ -2818,6 +2918,7 @@ export function parseCompanySaleProductInputCore(
       unita: pricing.unita,
       modalita_prezzo: pricing.modalita_prezzo,
       chiedi_info: pricing.chiedi_info,
+      iva_inclusa: pricing.iva_inclusa,
       stato,
       immagine_url: immagineUrl,
       foto: normalizedFoto,
@@ -3211,6 +3312,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "unita_misura",
     "modalita_prezzo",
     "chiedi_info",
+    "iva_inclusa",
     "stato",
     "condizione",
     "disponibile",
@@ -3290,6 +3392,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "stato_prodotto",
     "descrizione",
     "prezzo",
+    "iva_inclusa",
     "disponibilita",
     "immagine_url",
     "creato_il",
@@ -4031,6 +4134,7 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       unita_misura: raw.unita_misura,
       modalita_prezzo: raw.modalita_prezzo ?? raw.modalita,
       chiedi_info: raw.chiedi_info,
+      iva_inclusa: raw.iva_inclusa,
     });
     const unita = pricing.unita;
     const stato = isNoleggio
@@ -4081,6 +4185,7 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       unita_misura: unita,
       modalita_prezzo: pricing.modalita_prezzo,
       chiedi_info: pricing.chiedi_info,
+      iva_inclusa: pricing.iva_inclusa,
       stato,
       condizione,
       cauzione: normalizeNumber(raw.cauzione, null),
@@ -4357,6 +4462,7 @@ export function buildImportStatement(
              unita_misura = EXCLUDED.unita_misura,
              modalita_prezzo = EXCLUDED.modalita_prezzo,
              chiedi_info = EXCLUDED.chiedi_info,
+             iva_inclusa = EXCLUDED.iva_inclusa,
              stato = EXCLUDED.stato,
              condizione = EXCLUDED.condizione,
              cauzione = EXCLUDED.cauzione,
@@ -4382,7 +4488,7 @@ export function buildImportStatement(
       text: `INSERT INTO mercatino (
          id, tipo, titolo, descrizione, categoria, sottocategoria,
          categoria_id, categoria_slug, categoria_path, comune, zona,
-         prezzo, unita, unita_misura, modalita_prezzo, chiedi_info,
+         prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa,
          stato, condizione, cauzione, disponibile, attivo, venduto,
          azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono,
          telefono_whatsapp, email_contatto,
@@ -4391,12 +4497,12 @@ export function buildImportStatement(
        ) VALUES (
          $1, $2, $3, $4, $5, $6,
          $7, $8, $9, $10, $11,
-         $12, $13, $14, $15, $16,
-         $17, $18, $19, $20, $21, $22,
-         $23, $24, $25, $26, $27,
-         $28, $29,
-         $30, $31, $32, $33::jsonb, $34, $35,
-         $36, $37::timestamptz
+         $12, $13, $14, $15, $16, $17,
+         $18, $19, $20, $21, $22, $23,
+         $24, $25, $26, $27, $28,
+         $29, $30,
+         $31, $32, $33, $34::jsonb, $35, $36,
+         $37, $38::timestamptz
        ) ${conflictSql}`,
       params: [
         mercIdVal,
@@ -4415,6 +4521,7 @@ export function buildImportStatement(
         row.unita_misura,
         row.modalita_prezzo || (row.chiedi_info ? "chiedi_info" : row.tipo === "noleggio" ? "giorno" : "fisso"),
         Boolean(row.chiedi_info),
+        normalizeIvaInclusaCore(row.iva_inclusa, false),
         row.stato,
         row.condizione ?? null,
         row.cauzione,

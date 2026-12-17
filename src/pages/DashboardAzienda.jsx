@@ -19,6 +19,7 @@ import {
 } from "@/lib/serviceCategories";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import { prepareWorkPhotoFile } from "@/lib/img";
+import { compressLogoToWebpFile } from "@/lib/media";
 import LocationPicker from "@/components/LocationPicker";
 import ChatDialog from "@/components/ChatDialog";
 import { AnnunciPanel } from "@/components/AnnunciPanel";
@@ -295,7 +296,7 @@ export default function DashboardAzienda() {
         if (!file) return;
         setLogoBusy(true);
         try {
-            const prepared = await prepareWorkPhotoFile(file);
+            const prepared = await compressLogoToWebpFile(file);
             const fd = new FormData();
             fd.append("file", prepared.file, prepared.name);
             const { data } = await api.post("/aziende/mine/logo", fd);
@@ -387,22 +388,22 @@ export default function DashboardAzienda() {
         <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24" data-testid="dashboard-azienda">
             <div className="max-w-5xl mx-auto">
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
+                    <div className="min-w-0 max-w-full">
                         <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Area aziende</p>
-                        <h1 className="mt-1 font-display font-black text-3xl text-white tracking-tight">{mine?.nome}</h1>
+                        <h1 className="mt-1 font-display font-black text-2xl sm:text-3xl text-white tracking-tight break-words">{mine?.nome}</h1>
                         {(mine?.email || mine?.pec) && (
-                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300 max-w-full">
                                 {mine?.email && (
-                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-navy-700/70 px-2.5 py-1">
-                                        <Mail className="h-3.5 w-3.5 text-brand" />
-                                        <span className="text-slate-400">Email:</span>
-                                        <span className="text-slate-100">{mine.email}</span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-navy-700/70 px-2.5 py-1 max-w-full min-w-0">
+                                        <Mail className="h-3.5 w-3.5 text-brand shrink-0" />
+                                        <span className="text-slate-400 shrink-0">Email:</span>
+                                        <span className="text-slate-100 break-all">{mine.email}</span>
                                     </span>
                                 )}
                                 {mine?.pec && (
-                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1">
-                                        <span className="font-bold uppercase tracking-wider text-brand text-[10px]">PEC</span>
-                                        <span className="text-slate-100">{mine.pec}</span>
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 max-w-full min-w-0">
+                                        <span className="font-bold uppercase tracking-wider text-brand text-[10px] shrink-0">PEC</span>
+                                        <span className="text-slate-100 break-all">{mine.pec}</span>
                                     </span>
                                 )}
                             </div>

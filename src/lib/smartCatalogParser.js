@@ -256,7 +256,39 @@ function parseItalianPriceNumber(rawNumStr) {
     return Math.round(n * 100) / 100;
 }
 
-export function extractPricingFromText(text, forcedTipo = "auto") {
+const SPURIOUS_LINE_PATTERNS = [
+    /^\s*(?:#\s*\d+|n\.?\s*\d+|\d{1,6}(?:[.,]\d{1,2})?)\s*$/i,
+    /^\s*(?:pag(?:ina)?\.?\s*\d+(?:\s*(?:di|su|\/)\s*\d+)?|\d+\s*\/\s*\d+|\d+\s*[-–]\s*\d+\s*(?:di|su)\s*\d+)\s*$/i,
+    /^\s*\(?\d{1,5}\)?\s*(?:prodotti|articoli|mezzi|risultati|annunci|elementi|schede|foto|immagini|recensioni|voti|preferiti)(?:\s+trovat[ioe])?\s*$/i,
+    /^\s*(?:risultati|prodotti|articoli|totale)\s*[:\-]?\s*\d{1,5}\s*$/i,
+    /^\s*[(\[]\s*\d{1,4}\s*[)\]]\s*$/,
+    /^\s*(?:€|eur|euro|\+|-|•|\.\.\.|…)\s*$/i,
+    /^\s*(?:disponibile|non\s+disponibile|in\s+stock|esaurito|confronta(?:\s*\(\d+\))?|vedi\s+scheda|apri\s+scheda|mostra\s+altro|carica\s+altri|filtri\s+attivi|azzera\s+filtri)\s*$/i,
+];
+
+export function isSpuriousCatalogLine(line) {
+    const clean = String(line || "").trim();
+    if (!clean) return false;
+    if (/^[-=*_]{3,}$/.test(clean) || /^https?:\/\//i.test(clean)) return false;
+    if (SPURIOUS_LINE_PATTERNS.some((re) => re.test(clean))) return true;
+    const hasPriceCue = /(?:€|eur|euro)\s*\d|\d\s*(?:€|eur|euro)/i.test(clean);
+    if (!hasPriceCue && !/[a-zà-ù]{2,}/i.test(clean)) {
+        return true;
+    }
+    return false;
+}
+
+export function normalizeCatalogDuplicateKey(title) {
+    return String(title || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+export function extractPricingFromText(text, forcedTipo = "auto", defaultIvaInclusa = false) {
     const raw = String(text || "");
     const lower = raw.toLowerCase();
 
@@ -270,6 +302,10 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
 
     // Rimuovi righe/frammenti cauzione dal testo per la lettura del prezzo principale
     const withoutCauzione = raw.replace(/\bcauzione\s*[:\-]?\s*(?:€|eur|euro)?\s*\d[\d.,]*(?:\s*€)?/gi, " ");
+
+    const hasIvaInclusaCue = /\b(?:iva\s*(?:inclusa|compresa|incl\.?)|inclus[oa]\s*iva|compres[oa]\s*iva|i\.i\.?)\b/i.test(withoutCauzione);
+    const hasIvaEsclusaCue = /(?:\+\s*iva\b|\biva\s*(?:esclusa|escl\.?)|\besclus[oa]\s*iva|\bpi[uù]\s*iva|\bi\.e\.?\b)/i.test(withoutCauzione);
+    const iva_inclusa = hasIvaInclusaCue && !hasIvaEsclusaCue ? true : hasIvaEsclusaCue ? false : Boolean(defaultIvaInclusa);
 
     const hasHourlyCue = /\b(?:all['’]ora|l['’]ora|per\s+ora|orari[oa]|\/\s*ora|\/\s*h\b|€\s*\/\s*h\b)/i.test(withoutCauzione);
     const hasDailyCue = /\b(?:al\s+giorno|giornalier[oa]|per\s+giorno|a\s+giornata|\/\s*giorno|\/\s*gg\b|\/\s*d[iì]\b)/i.test(withoutCauzione);
@@ -299,8 +335,8 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
 
     // 1. Cerca tariffe orarie esplicite
     const hourlyPatterns = [
-        /(?:€|eur|euro)\s*(\d[\d.,]*)\s*(?:\+\s*iva)?\s*(?:\/|al|all['’]|per)?\s*(?:ora|ore|h)\b/i,
-        /(\d[\d.,]*)\s*(?:€|eur|euro)\s*(?:\+\s*iva)?\s*(?:\/|al|all['’]|per)?\s*(?:ora|ore|h)\b/i,
+        /(?:€|eur|euro)\s*(\d[\d.,]*)\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa|compresa))?\s*(?:\/|al|all['’]|per)?\s*(?:ora|ore|h)\b/i,
+        /(\d[\d.,]*)\s*(?:€|eur|euro)\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa|compresa))?\s*(?:\/|al|all['’]|per)?\s*(?:ora|ore|h)\b/i,
         /(?:tariffa\s+oraria|prezzo\s+orario|all['’]ora)\s*[:\-]?\s*(?:€|eur|euro)?\s*(\d[\d.,]*)/i,
     ];
     for (const re of hourlyPatterns) {
@@ -314,6 +350,7 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
                     unita_misura: tipo === "noleggio" || !forcedTipo || forcedTipo === "auto" ? "ora" : "fisso",
                     chiedi_info: false,
                     prezzo: String(p),
+                    iva_inclusa,
                     cauzione,
                 };
             }
@@ -322,8 +359,8 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
 
     // 2. Cerca tariffe giornaliere esplicite
     const dailyPatterns = [
-        /(?:€|eur|euro)\s*(\d[\d.,]*)\s*(?:\+\s*iva)?\s*(?:\/|al|a|per)?\s*(?:giorno|giornata|gg|d[iì])\b/i,
-        /(\d[\d.,]*)\s*(?:€|eur|euro)\s*(?:\+\s*iva)?\s*(?:\/|al|a|per)?\s*(?:giorno|giornata|gg|d[iì])\b/i,
+        /(?:€|eur|euro)\s*(\d[\d.,]*)\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa|compresa))?\s*(?:\/|al|a|per)?\s*(?:giorno|giornata|gg|d[iì])\b/i,
+        /(\d[\d.,]*)\s*(?:€|eur|euro)\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa|compresa))?\s*(?:\/|al|a|per)?\s*(?:giorno|giornata|gg|d[iì])\b/i,
         /(?:tariffa\s+giornaliera|prezzo\s+al\s+giorno|al\s+giorno)\s*[:\-]?\s*(?:€|eur|euro)?\s*(\d[\d.,]*)/i,
     ];
     for (const re of dailyPatterns) {
@@ -337,6 +374,7 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
                     unita_misura: tipo === "noleggio" || !forcedTipo || forcedTipo === "auto" ? "giorno" : "fisso",
                     chiedi_info: false,
                     prezzo: String(p),
+                    iva_inclusa,
                     cauzione,
                 };
             }
@@ -346,8 +384,8 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
     // 3. Cerca prezzo generico con valuta o etichetta
     const genericPatterns = [
         /(?:prezzo|tariffa|costo|listino|vendita)\s*[:\-]?\s*(?:€|eur|euro)?\s*(\d[\d.,]*)/i,
-        /(?:€|eur|euro)\s*(\d[\d.,]*)/i,
-        /(\d[\d.,]*)\s*(?:€|eur|euro)\b/i,
+        /(?:€|(?:eur|euro)\b)\s*(\d[\d.,]*)/i,
+        /(\d[\d.,]*)\s*(?:€|(?:eur|euro)\b)/i,
     ];
     for (const re of genericPatterns) {
         const m = withoutCauzione.match(re);
@@ -362,6 +400,7 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
                     unita_misura: isRent ? rentMode : "fisso",
                     chiedi_info: false,
                     prezzo: String(p),
+                    iva_inclusa,
                     cauzione,
                 };
             }
@@ -376,6 +415,7 @@ export function extractPricingFromText(text, forcedTipo = "auto") {
         unita_misura: isRent ? "giorno" : "fisso",
         chiedi_info: true,
         prezzo: "",
+        iva_inclusa,
         cauzione,
         inferredInfoOnly: asksForInfo || true,
     };
@@ -426,7 +466,7 @@ export function extractContactsAndLocation(text, defaults = {}) {
 
 function isNavOnlyLine(line) {
     const clean = String(line || "").trim();
-    if (!clean || !/[a-zà-ù]{2,}/i.test(clean) || /^[-=*_]{3,}$/.test(clean) || /[€$]|\d+\s*(?:€|eur|euro)\b/i.test(clean)) {
+    if (!clean || !/[a-zà-ù]{2,}/i.test(clean) || /^[-=*_]{3,}$/.test(clean) || /[€$]|\d+\s*(?:€|(?:eur|euro)\b)/i.test(clean)) {
         return false;
     }
     // Controlla prima separazione con pipe / bullet (es. "Menu | Carrello | Home")
@@ -465,7 +505,7 @@ export function cleanCopiedNoiseLines(rawText) {
             continue;
         }
 
-        if (NOISE_LINE_PATTERNS.some((re) => re.test(original)) || isNavOnlyLine(original)) {
+        if (NOISE_LINE_PATTERNS.some((re) => re.test(original)) || isNavOnlyLine(original) || isSpuriousCatalogLine(original)) {
             noiseRemovedCount++;
             continue;
         }
@@ -476,7 +516,7 @@ export function cleanCopiedNoiseLines(rawText) {
             .replace(/\s*[|•·]{2,}\s*/g, " ")
             .trim();
 
-        if (!line || NOISE_LINE_PATTERNS.some((re) => re.test(line)) || isNavOnlyLine(line)) {
+        if (!line || NOISE_LINE_PATTERNS.some((re) => re.test(line)) || isNavOnlyLine(line) || isSpuriousCatalogLine(line)) {
             noiseRemovedCount++;
             continue;
         }
@@ -495,7 +535,7 @@ function isPriceOrTariffLine(line) {
     const clean = String(line || "").trim();
     if (!clean) return false;
     return (
-        /(?:€|eur|euro)\s*\d|\d\s*(?:€|eur|euro)\b/i.test(clean) ||
+        /(?:€|(?:eur|euro)\b)\s*\d|\d\s*(?:€|(?:eur|euro)\b)/i.test(clean) ||
         /\b(?:chiedi\s+info|prezzo\s+su\s+richiesta|su\s+richiesta|trattativa)\b/i.test(clean)
     );
 }
@@ -548,8 +588,6 @@ export function splitCatalogBlocks(cleanedLines) {
     if (paragraphs.length >= 2) {
         const priceBearingCount = paragraphs.filter((p) => isPriceOrTariffLine(p)).length;
         if (priceBearingCount >= 2) {
-            // Unisce eventuali paragrafi senza prezzo al blocco precedente se troppo corti,
-            // altrimenti mantiene i paragrafi che sembrano schede autonome
             const merged = [];
             for (const p of paragraphs) {
                 const lines = p.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -583,10 +621,9 @@ function cleanTitleText(rawTitle) {
         .replace(/^[•▪▫▸►–—-]\s+/, "")
         .replace(/\s+/g, " ")
         .trim();
-    // Se una singola riga contiene anche il prezzo alla fine (es. "Miniescavatore Bobcat E19 - 120 €/giorno"), pulisci il suffisso prezzo dal titolo
     t = t
-        .replace(/\s*[-–|•]\s*(?:prezzo|tariffa)?\s*(?:€|eur|euro)?\s*\d[\d.,]*(?:\s*(?:€|eur|euro))?(?:\s*(?:\/|al|all['’])\s*(?:giorno|ora|h|gg))?.*$/i, "")
-        .replace(/\s*[-–|•]\s*(?:chiedi\s+info|su\s+richiesta|a\s+richiesta|trattativa(?:\s+riservata)?).*$/i, "")
+        .replace(/(?:\s+[-–|•]\s*|\s*[-–|•]\s+)(?:(?:prezzo|tariffa)\s*(?:[:\-]\s*)?)?(?:(?:€|(?:eur|euro)\b)\s*\d[\d.,]*|\d[\d.,]*\s*(?:€|(?:eur|euro)\b))(?:\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa)))?(?:\s*(?:\/|al|all['’])\s*(?:giorno|ora|h|gg))?.*$/i, "")
+        .replace(/(?:\s+[-–|•]\s*|\s*[-–|•]\s+)(?:chiedi\s+info|su\s+richiesta|a\s+richiesta|trattativa(?:\s+riservata)?).*$/i, "")
         .trim();
     return t.slice(0, 140);
 }
@@ -595,7 +632,9 @@ function parseSingleBlock(blockText, index, options = {}) {
     const lines = String(blockText || "")
         .split("\n")
         .map((s) => s.trim())
-        .filter(Boolean);
+        .filter((s) => Boolean(s) && !isSpuriousCatalogLine(s));
+
+    if (lines.length === 0) return null;
 
     // Estrai eventuali URL immagine incollati nel testo
     const imgUrls = [];
@@ -604,37 +643,40 @@ function parseSingleBlock(blockText, index, options = {}) {
         if (!imgUrls.includes(u)) imgUrls.push(u);
     }
 
-    // 1. Titolo
+    // 1. Titolo (ignora numeri isolati, contatori o righe solo prezzo/url)
     let titolo = "";
     const labeledTitleLineIdx = lines.findIndex((l) =>
         /^(?:titolo|prodotto|mezzo|articolo|nome(?:\s+prodotto|\s+mezzo)?)\s*[:\-]/i.test(l)
     );
     let titleLineIdx = -1;
     if (labeledTitleLineIdx !== -1) {
-        titolo = cleanTitleText(lines[labeledTitleLineIdx]);
-        titleLineIdx = labeledTitleLineIdx;
-    } else {
+        const cleanedLabeled = cleanTitleText(lines[labeledTitleLineIdx]);
+        if (cleanedLabeled.length >= 3 && /[a-zà-ù]{2,}/i.test(cleanedLabeled) && !isSpuriousCatalogLine(cleanedLabeled)) {
+            titolo = cleanedLabeled;
+            titleLineIdx = labeledTitleLineIdx;
+        }
+    }
+    if (!titolo) {
         for (let i = 0; i < lines.length; i++) {
             const candidate = lines[i];
             if (/^https?:\/\//i.test(candidate)) continue;
-            if (/^(?:tel|cell|whatsapp|email|e-mail|comune|zona|prezzo|tariffa|categoria|descrizione)\s*[:\-]/i.test(candidate)) {
+            if (/^(?:tel|cell|whatsapp|email|e-mail|comune|zona|prezzo|tariffa|categoria|descrizione|cauzione)\s*[:\-]/i.test(candidate)) {
                 continue;
             }
             const stripped = cleanTitleText(candidate);
-            if (stripped.length >= 3) {
+            if (stripped.length >= 3 && /[a-zà-ù]{2,}/i.test(stripped) && !isSpuriousCatalogLine(stripped)) {
                 titolo = stripped;
                 titleLineIdx = i;
                 break;
             }
         }
     }
-    if (!titolo && lines[0]) {
-        titolo = cleanTitleText(lines[0]) || `Articolo #${index + 1}`;
-        titleLineIdx = 0;
+    if (!titolo) {
+        return null;
     }
 
-    // 2. Pricing & Tipo
-    const pricing = extractPricingFromText(blockText, options.defaultTipo || "auto");
+    // 2. Pricing, IVA & Tipo
+    const pricing = extractPricingFromText(blockText, options.defaultTipo || "auto", Boolean(options.defaultIvaInclusa));
 
     // 3. Contatti e Località
     const contacts = extractContactsAndLocation(blockText, {
@@ -665,9 +707,8 @@ function parseSingleBlock(blockText, index, options = {}) {
             continue;
         }
         const cleanedLine = l.replace(/^descrizione\s*[:\-]\s*/i, "").trim();
-        if (!cleanedLine) continue;
-        // Evita di duplicare riga composta solo dal prezzo già estratto
-        if (/^(?:prezzo|tariffa)\s*[:\-]?\s*(?:€|eur|euro)?\s*\d[\d.,]*(?:\s*(?:€|eur|euro))?(?:\s*\/\s*(?:giorno|ora|gg|h))?$/i.test(cleanedLine)) {
+        if (!cleanedLine || isSpuriousCatalogLine(cleanedLine)) continue;
+        if (/^(?:prezzo|tariffa)\s*[:\-]?\s*(?:€|eur|euro)?\s*\d[\d.,]*(?:\s*(?:€|eur|euro))?(?:\s*(?:\+\s*iva|iva\s*(?:esclusa|inclusa)))?(?:\s*\/\s*(?:giorno|ora|gg|h))?$/i.test(cleanedLine)) {
             continue;
         }
         descParts.push(cleanedLine);
@@ -683,13 +724,14 @@ function parseSingleBlock(blockText, index, options = {}) {
 
     return {
         draftId: `smart-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-        titolo: titolo || `Articolo estratto #${index + 1}`,
+        titolo,
         tipo: pricing.tipo,
         condizione: pricing.tipo === "nuovo" ? "nuovo" : pricing.tipo === "usato" ? "usato" : null,
         stato: pricing.tipo === "nuovo" ? "Nuovo" : pricing.tipo === "usato" ? "Buono" : null,
         modalita_prezzo: pricing.modalita_prezzo,
         chiedi_info: pricing.chiedi_info,
         prezzo: pricing.prezzo,
+        iva_inclusa: Boolean(pricing.iva_inclusa),
         unita_misura: pricing.unita_misura,
         cauzione: pricing.cauzione || "",
         categoria: catResult.categoria,
@@ -711,23 +753,57 @@ function parseSingleBlock(blockText, index, options = {}) {
 export function parseCopiedCatalogText(rawText, options = {}) {
     const trimmed = String(rawText || "").trim();
     if (!trimmed) {
-        return { items: [], totalBlocks: 0, noiseRemovedCount: 0 };
+        return {
+            items: [],
+            totalBlocks: 0,
+            noiseRemovedCount: 0,
+            duplicatesRemovedCount: 0,
+            existingDuplicatesCount: 0,
+        };
     }
 
     const { cleanedLines, noiseRemovedCount } = cleanCopiedNoiseLines(trimmed);
     const blocks = splitCatalogBlocks(cleanedLines);
-    const items = blocks
-        .map((block, idx) => parseSingleBlock(block, idx, options))
-        .filter((item) => item && item.titolo);
+    const existingSet = new Set(
+        Array.isArray(options.existingTitles)
+            ? options.existingTitles.map((t) => normalizeCatalogDuplicateKey(t)).filter(Boolean)
+            : []
+    );
+
+    const seenInPaste = new Set();
+    const items = [];
+    let duplicatesRemovedCount = 0;
+    let existingDuplicatesCount = 0;
+
+    for (let idx = 0; idx < blocks.length; idx++) {
+        const parsed = parseSingleBlock(blocks[idx], idx, options);
+        if (!parsed || !parsed.titolo) continue;
+        const dupKey = normalizeCatalogDuplicateKey(parsed.titolo);
+        if (!dupKey) continue;
+        if (seenInPaste.has(dupKey)) {
+            duplicatesRemovedCount++;
+            continue;
+        }
+        seenInPaste.add(dupKey);
+        if (existingSet.has(dupKey)) {
+            existingDuplicatesCount++;
+            parsed.isDuplicateExisting = true;
+            parsed.error = "Già presente nel catalogo di questa azienda.";
+        }
+        items.push(parsed);
+    }
 
     return {
         items,
         totalBlocks: blocks.length,
         noiseRemovedCount,
+        duplicatesRemovedCount,
+        existingDuplicatesCount,
     };
 }
 
 export const SMART_PAGE_SAMPLE_TEXT = `Accetta tutti i cookie  |  Privacy Policy  |  Menu  |  Carrello
+1 / 12
 Miniescavatore Bobcat E19 - 19 q.li con benna
 Motore diesel 3 cilindri, carro allargabile idraulico, impianto martello demolitore incluso.
 Tariffa: 130 €/giorno + IVA - Cauzione: 300 €
@@ -735,7 +811,7 @@ Ritiro: Vicenza (VI) - WhatsApp: +39 333 1234567 - Email: noleggio@edilenord.it
 ---
 Piattaforma aerea pantografo elettrica 10m
 Altezza di lavoro 10 metri, ideale per interni e capannoni industriali, batteria lunga durata.
-Tariffa oraria: 28 €/ora
+Tariffa oraria: 28 €/ora IVA inclusa
 ---
 Gruppo elettrogeno silenziato 15 kVA trifase
 Disponibile per cantieri ed eventi all'aperto, quadro prese CEE integrato.

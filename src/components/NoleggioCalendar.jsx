@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { formatAnnuncioPrice } from "@/lib/serviceCategories";
+import { calcolaPrezzoOpzioneIva, formatEuroValue } from "@/lib/prezzo";
 
 export function stimaTotale(prezzo, unita, giorni, modalitaPrezzo = "") {
     if (prezzo === null || prezzo === undefined || Number(prezzo) <= 0) return null;
@@ -29,6 +30,11 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
     const [range, setRange] = useState();
     const [nota, setNota] = useState("");
     const [busy, setBusy] = useState(false);
+    const [applicaIva, setApplicaIva] = useState(!Boolean(annuncio?.iva_inclusa));
+
+    useEffect(() => {
+        setApplicaIva(!Boolean(annuncio?.iva_inclusa));
+    }, [annuncio?.id, annuncio?.iva_inclusa]);
 
     const loadDisp = () => api.get(`/annunci/${annuncio.id}/disponibilita`).then(({ data }) => setOccupati(data)).catch(() => {});
     useEffect(() => { loadDisp(); }, [annuncio.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -42,6 +48,9 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
     const giorni = range?.from && range?.to ? differenceInCalendarDays(range.to, range.from) + 1 : range?.from ? 1 : 0;
     const totale = giorni && !priceInfo.isChiediInfo
         ? stimaTotale(annuncio.prezzo, annuncio.unita, giorni, annuncio.modalita_prezzo)
+        : null;
+    const totaleCalc = totale !== null && !priceInfo.isChiediInfo
+        ? calcolaPrezzoOpzioneIva(totale, applicaIva)
         : null;
 
     const overlapsBooked = (from, to) => occupati.some((o) => parseISO(o.dal) <= to && parseISO(o.al) >= from);
@@ -75,13 +84,13 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
     };
 
     return (
-        <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8" data-testid="noleggio-calendar">
+        <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-4 sm:p-8" data-testid="noleggio-calendar">
             <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
                 <CalendarDays className="h-5 w-5 text-brand" /> Disponibilità e prenotazione
             </h2>
             <p className="mt-1 text-sm text-slate-400">Seleziona il primo e l'ultimo giorno di noleggio. I giorni in grigio sono già occupati.</p>
             <div className="mt-5 flex flex-col lg:flex-row gap-6">
-                <div className="rounded-2xl border border-white/10 bg-navy/60 p-2 self-start">
+                <div className="rounded-2xl border border-white/10 bg-navy/60 p-2 self-start w-full lg:w-auto max-w-full overflow-x-auto">
                     <Calendar
                         mode="range"
                         locale={it}
@@ -120,13 +129,40 @@ export function NoleggioCalendar({ annuncio, onBooked }) {
                                 <p className="mt-1 text-slate-400" data-testid="noleggio-giorni">
                                     {giorni} {giorni === 1 ? "giorno" : "giorni"} · {priceInfo.isChiediInfo ? "Tariffa su richiesta" : priceInfo.text}
                                 </p>
-                                <p className="mt-2 font-display font-black text-2xl text-brand" data-testid="noleggio-totale">
-                                    {priceInfo.isChiediInfo
-                                        ? "Chiedi info"
-                                        : totale !== null
-                                          ? eur(totale)
-                                          : priceInfo.text}
-                                </p>
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    <p className="font-display font-black text-2xl text-brand" data-testid="noleggio-totale">
+                                        {priceInfo.isChiediInfo
+                                            ? "Chiedi info"
+                                            : totaleCalc
+                                              ? formatEuroValue(totaleCalc.totale)
+                                              : totale !== null
+                                                ? eur(totale)
+                                                : priceInfo.text}
+                                    </p>
+                                    {totale !== null && !priceInfo.isChiediInfo && (
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={applicaIva}
+                                            onClick={() => setApplicaIva((prev) => !prev)}
+                                            data-testid="noleggio-totale-iva-toggle"
+                                            className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-bold transition-colors ${
+                                                applicaIva
+                                                    ? "border-[#FF5500] bg-[#FF5500]/15 text-[#FF5500]"
+                                                    : "border-white/15 bg-navy/80 text-slate-300 hover:border-white/30 hover:text-white"
+                                            }`}
+                                        >
+                                            + IVA {applicaIva ? "ON" : "OFF"}
+                                        </button>
+                                    )}
+                                </div>
+                                {totaleCalc && (
+                                    <p className="mt-1 text-xs font-medium text-slate-300" data-testid="noleggio-totale-iva">
+                                        {applicaIva
+                                            ? `Imponibile ${formatEuroValue(totaleCalc.imponibile)} + IVA ${totaleCalc.aliquota}% (${formatEuroValue(totaleCalc.iva)}) = ${formatEuroValue(totaleCalc.totale)}`
+                                            : `Prezzo invariato: ${formatEuroValue(totaleCalc.totale)} (+ IVA disattivato)`}
+                                    </p>
+                                )}
                                 <p className="text-xs text-slate-500">
                                     {priceInfo.isChiediInfo
                                         ? "Tariffa su richiesta: l'azienda confermerà il preventivo esatto."

@@ -16,12 +16,14 @@ import {
     X,
 } from "lucide-react";
 import { annuncioImg, prezzoLabel } from "@/components/AnnuncioCard";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { convertImageUrlToWebP, prepareWorkPhotoFile } from "@/lib/img";
+import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
 import {
     DEFAULT_ANNUNCI_META,
     getCascadeLevelsForCategory,
@@ -57,6 +59,7 @@ export function createEmptyNoleggioDraft(defaultZone = "", defaultWhatsapp = "",
         modalita_prezzo: "giorno",
         chiedi_info: false,
         prezzo: "",
+        iva_inclusa: false,
         unita_misura: "giorno",
         cauzione: "",
         comune: String(defaultZone || "").trim(),
@@ -99,6 +102,7 @@ function NoleggioDraftCard({
     index,
     meta,
     defaultZone,
+    isDuplicateTitle = false,
     onChange,
     onRemove,
 }) {
@@ -172,7 +176,13 @@ function NoleggioDraftCard({
         try {
             const preparedList = [];
             for (const f of slice) {
-                const prepared = await prepareWorkPhotoFile(f, { maxBytes: 5 * 1024 * 1024 });
+                const prepared = await prepareWorkPhotoFile(f, {
+                    kind: "photo",
+                    maxWidth: 800,
+                    maxHeight: 800,
+                    quality: 0.7,
+                    maxBytes: 5 * 1024 * 1024,
+                });
                 preparedList.push({
                     id: `nol-file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                     file: prepared.file,
@@ -215,7 +225,7 @@ function NoleggioDraftCard({
         try {
             const converted = clean.startsWith("/api/files/")
                 ? { path: clean, filename: clean.split("/").pop()?.split("?")[0] || `foto-${totalPhotos + 1}.webp`, converted: false }
-                : await convertImageUrlToWebP(clean, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+                : await convertImageUrlToWebP(clean, { kind: "photo", maxWidth: 800, maxHeight: 800, quality: 0.7 });
             onChange(draft.draftId, {
                 urlPhotos: [
                     ...(draft.urlPhotos || []),
@@ -323,6 +333,12 @@ function NoleggioDraftCard({
                         data-testid={`admin-azienda-noleggio-titolo-${index}`}
                         className="bg-navy/80 border-white/10 text-white h-9 text-xs"
                     />
+                    {isDuplicateTitle && (
+                        <p className="rounded-lg border border-brand/40 bg-brand/15 px-2.5 py-1 text-[11px] text-slate-100 flex items-center gap-1.5">
+                            <AlertTriangle className="h-3.5 w-3.5 text-brand shrink-0" />
+                            Titolo già presente per questa azienda.
+                        </p>
+                    )}
                 </div>
                 <div className="space-y-1.5">
                     <Label className="text-slate-300 text-xs">Comune / Zona ritiro</Label>
@@ -395,6 +411,16 @@ function NoleggioDraftCard({
                     />
                 </div>
             </div>
+
+            <PrezzoIva
+                prezzo={draft.prezzo}
+                ivaInclusa={Boolean(draft.iva_inclusa)}
+                chiediInfo={isChiediInfo}
+                onChangeIvaInclusa={(val) => onChange(draft.draftId, { iva_inclusa: val })}
+                unitLabel={modalitaPrezzo === "ora" ? "ora" : "giorno"}
+                compact
+                testIdPrefix={`admin-azienda-noleggio-prezzo-iva-${index}`}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
@@ -530,7 +556,7 @@ function NoleggioDraftCard({
                         {photoBusy ? "Preparazione…" : "Carica foto da file"}
                     </Button>
 
-                    <div className="flex-1 min-w-[200px] flex items-center gap-1.5">
+                    <div className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] flex items-center gap-1.5">
                         <Input
                             value={draft.urlInput}
                             onChange={(e) => onChange(draft.draftId, { urlInput: e.target.value })}
@@ -745,6 +771,13 @@ export default function AziendaNoleggioSection({
                                                             <span className="font-semibold text-brand">
                                                                 {prezzoLabel(item)}
                                                             </span>
+                                                            <PrezzoIvaLine
+                                                                prezzo={item.prezzo}
+                                                                ivaInclusa={Boolean(item.iva_inclusa)}
+                                                                chiediInfo={Boolean(item.chiedi_info) || item.modalita_prezzo === "chiedi_info"}
+                                                                unitLabel={item.modalita_prezzo === "ora" ? "ora" : "giorno"}
+                                                                className="inline"
+                                                            />
                                                             {(item.comune || item.zona) && (
                                                                 <span className="inline-flex items-center gap-1">
                                                                     <MapPin className="h-3 w-3 text-brand" />
@@ -824,17 +857,29 @@ export default function AziendaNoleggioSection({
                         </div>
                     ) : (
                         <div className="space-y-3">
-                            {drafts.map((draft, idx) => (
-                                <NoleggioDraftCard
-                                    key={draft.draftId}
-                                    draft={draft}
-                                    index={idx}
-                                    meta={meta}
-                                    defaultZone={firstZone}
-                                    onChange={handleUpdateDraft}
-                                    onRemove={handleRemoveDraft}
-                                />
-                            ))}
+                            {(() => {
+                                const existingKeys = new Set(
+                                    (existingItems || []).map((it) => normalizeCatalogDuplicateKey(it?.titolo)).filter(Boolean)
+                                );
+                                const seenDraftKeys = new Set();
+                                return drafts.map((draft, idx) => {
+                                    const dk = normalizeCatalogDuplicateKey(draft.titolo);
+                                    const isDup = Boolean(dk && (existingKeys.has(dk) || seenDraftKeys.has(dk)));
+                                    if (dk) seenDraftKeys.add(dk);
+                                    return (
+                                        <NoleggioDraftCard
+                                            key={draft.draftId}
+                                            draft={draft}
+                                            index={idx}
+                                            meta={meta}
+                                            defaultZone={firstZone}
+                                            isDuplicateTitle={isDup}
+                                            onChange={handleUpdateDraft}
+                                            onRemove={handleRemoveDraft}
+                                        />
+                                    );
+                                });
+                            })()}
                             <Button
                                 type="button"
                                 size="sm"

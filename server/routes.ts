@@ -35,7 +35,9 @@ import {
 } from "./store.ts";
 import {
   ALLOWED_IMPORT_TABLES,
+  AZIENDA_HERO_SUMMARY_COLUMNS,
   CATEGORY_SYNONYMS_SERVER,
+  PROFILO_PUBLIC_SAFE_COLUMNS,
   REGISTERED_AZIENDA_SQL,
   SERVICE_CATEGORIES_CORE,
   SERVICE_CATEGORY_CATALOG_CORE,
@@ -58,6 +60,7 @@ import {
   isIntegerColumn,
   isJsonColumn,
   isNeonConfigured,
+  isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
   mapAziendaRow,
@@ -76,8 +79,10 @@ import {
   neonQuery,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
+  normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
+  normalizeIvaInclusaCore,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNoleggioPricingCore,
@@ -86,6 +91,7 @@ import {
   normalizeReviewCreatedAt,
   normalizeTextArray,
   parseCompanySaleProductInputCore,
+  parseImageDataUrlCore,
   parseImportPayload,
   parsePlatformReviewInputCore,
   parseReviewRatingValue,
@@ -110,6 +116,7 @@ import {
   sendWelcomeCredentialsEmail,
   sha256Hex,
 } from "./email.ts";
+import { getMediaHealthStatus } from "./media.ts";
 
 export const apiRouter = express.Router();
 
@@ -475,6 +482,123 @@ async function markFileDeletedPersistent(filePath: string) {
   }
 }
 
+async function externalizeImageDataUrlExpress(
+  rawUrl: unknown,
+  ownerId: string,
+  prefix: string,
+  filenameHint = "media.webp"
+): Promise<string | null> {
+  const str = String(rawUrl || "").trim();
+  if (!str) return null;
+  const parsed = parseImageDataUrlCore(str);
+  if (!parsed) return str;
+  const buf = Buffer.from(parsed.base64, "base64");
+  const baseHint = String(filenameHint || "media").replace(/\.[^/.]+$/, "") || "media";
+  const entry = await storeUploadedFilePersistent(
+    ownerId || "admin",
+    prefix,
+    buf,
+    parsed.mime,
+    `${baseHint}.${parsed.ext}`,
+    true
+  );
+  return `/api/files/${entry.path}`;
+}
+
+async function externalizeFotoArrayExpress(
+  rawFoto: unknown,
+  ownerId: string,
+  prefix: string
+): Promise<FotoEntry[]> {
+  const list = normalizeJsonb(rawFoto, [], "foto");
+  const out: FotoEntry[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (typeof f === "string") {
+      const extUrl = await externalizeImageDataUrlExpress(f, ownerId, prefix, `foto-${i + 1}`);
+      if (extUrl) {
+        out.push({ id: newId(), path: extUrl, filename: `foto-${i + 1}.webp`, created_at: nowIso() });
+      }
+      continue;
+    }
+    if (f && typeof f === "object") {
+      const rawPath = String(f.path || f.url || "").trim();
+      if (!rawPath) continue;
+      const extUrl = await externalizeImageDataUrlExpress(rawPath, ownerId, prefix, String(f.filename || `foto-${i + 1}`));
+      if (extUrl) {
+        out.push({
+          id: String(f.id || newId()),
+          path: extUrl,
+          filename: String(f.filename || `foto-${i + 1}.webp`),
+          created_at: String(f.created_at || nowIso()),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+async function findDuplicateMercatinoExpress(opts: {
+  titolo: string;
+  aziendaId?: string | null;
+  ownerId?: string | null;
+  aziendaNome?: string | null;
+  excludeId?: string | null;
+}): Promise<boolean> {
+  const targetKey = normalizeDuplicateTitleKeyCore(opts.titolo);
+  if (!targetKey) return false;
+  const azId = String(opts.aziendaId || "").trim();
+  const ownerId = String(opts.ownerId || "").trim();
+  const azNome = String(opts.aziendaNome || "").trim().toLowerCase();
+  const excludeId = String(opts.excludeId || "").trim();
+
+  if (isNeonConfigured()) {
+    const clauses: string[] = [];
+    const params: any[] = [];
+    let pIdx = 1;
+    if (azId) {
+      clauses.push(`m.azienda_id::text = $${pIdx++}`);
+      params.push(azId);
+    }
+    if (ownerId) {
+      clauses.push(`m.owner_id::text = $${pIdx++}`);
+      params.push(ownerId);
+    }
+    if (!azId && !ownerId && azNome) {
+      clauses.push(`LOWER(COALESCE(m.azienda_nome, '')) = $${pIdx++}`);
+      params.push(azNome);
+    }
+    if (clauses.length === 0) return false;
+    const { rows } = await neonQuery(
+      `SELECT m.id::text AS id, m.titolo FROM mercatino m WHERE (${clauses.join(" OR ")})`,
+      params
+    );
+    for (const r of rows) {
+      if (excludeId && String(r.id) === excludeId) continue;
+      if (normalizeDuplicateTitleKeyCore(r.titolo) === targetKey) return true;
+    }
+    if (azId) {
+      const { rows: pmRows } = await neonQuery(
+        `SELECT pm.id, pm.titolo FROM prodotti_marketplace pm WHERE pm.azienda_id::text = $1`,
+        [azId]
+      ).catch(() => ({ rows: [] as any[] }));
+      for (const r of pmRows) {
+        if (excludeId && `pm-${r.id}` === excludeId) continue;
+        if (normalizeDuplicateTitleKeyCore(r.titolo) === targetKey) return true;
+      }
+    }
+    return false;
+  }
+
+  return db.annunci.some((a) => {
+    if (excludeId && String(a.id) === excludeId) return false;
+    if (azId && String(a.azienda_id || "") !== azId) return false;
+    if (!azId && ownerId && String(a.owner_id || "") !== ownerId) return false;
+    if (!azId && !ownerId && azNome && String(a.azienda_nome || "").trim().toLowerCase() !== azNome) return false;
+    return normalizeDuplicateTitleKeyCore(a.titolo) === targetKey;
+  });
+}
+
 async function notifyPersistent(userId: string, titolo: string, testo: string, link = "") {
   notify(userId, titolo, testo, link);
   if (isNeonConfigured() && userId) {
@@ -500,24 +624,40 @@ function matchesAziendaCategory(azCats: string[], reqCategoria: string): boolean
   return false;
 }
 
-async function fetchActiveAziendeAndProfiliExpress(dropOwner = true) {
+const HERO_STATS_CACHE_TTL_MS = 45_000;
+let heroStatsCacheExpress: { payload: any; expiresAt: number } | null = null;
+
+async function fetchActiveAziendeAndProfiliExpress(dropOwner = true, heroSummaryOnly = false) {
+  const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
   const [aziendeRows, profiliRows] = await Promise.all([
-    neonQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`)
-      .then((r) => r.rows || [])
-      .catch(() =>
-        neonQuery(`SELECT * FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
-          .catch(() => [] as any[])
-      ),
     neonQuery(
-      `SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
+      `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
     )
       .then((r) => r.rows || [])
-      .catch(() =>
-        neonQuery(`SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`)
+      .catch((err) => {
+        if (isNeonQuotaErrorCore(err)) throw err;
+        return neonQuery(`SELECT ${aziendaCols} FROM aziende`)
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
+          .catch((innerErr) => {
+            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+            return [] as any[];
+          });
+      }),
+    neonQuery(
+      `SELECT ${PROFILO_PUBLIC_SAFE_COLUMNS} FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
+    )
+      .then((r) => r.rows || [])
+      .catch((err) => {
+        if (isNeonQuotaErrorCore(err)) throw err;
+        return neonQuery(
+          `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`
+        )
           .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
-          .catch(() => [] as any[])
-      ),
+          .catch((innerErr) => {
+            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+            return [] as any[];
+          });
+      }),
   ]);
   return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
 }
@@ -528,12 +668,26 @@ apiRouter.get("/", (_req, res) => {
   res.json({ message: "CasaLavoroPRO API", database: isNeonConfigured() ? "neon" : "memory" });
 });
 
-apiRouter.get("/stats/hero", async (_req, res) => {
+apiRouter.get("/media/health", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  const status = await getMediaHealthStatus({
+    runtime: "express",
+    queryFn: neonQuery,
+  });
+  res.status(status.ok ? 200 : 503).json(status);
+});
+
+apiRouter.get("/stats/hero", async (_req, res) => {
   if (isNeonConfigured()) {
+    const now = Date.now();
+    if (heroStatsCacheExpress && heroStatsCacheExpress.expiresAt > now) {
+      res.setHeader("Cache-Control", "public, max-age=45, stale-while-revalidate=60");
+      res.json(heroStatsCacheExpress.payload);
+      return;
+    }
     try {
       const [allItems, revRes] = await Promise.all([
-        fetchActiveAziendeAndProfiliExpress(true),
+        fetchActiveAziendeAndProfiliExpress(true, true),
         neonQuery(
           `SELECT
              (COUNT(r.*) + COALESCE((SELECT COUNT(*)::int FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0))::int AS rev_count,
@@ -544,7 +698,10 @@ apiRouter.get("/stats/hero", async (_req, res) => {
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
            WHERE COALESCE(a.suspended, FALSE) = FALSE`
-        ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
+        ).catch((err) => {
+          if (isNeonQuotaErrorCore(err)) throw err;
+          return { rows: [{ rev_count: 0, rev_avg: 0 }] };
+        }),
       ]);
       const revAgg = revRes.rows[0] || {};
       const sortedForAvatars = [...allItems].sort((a, b) => {
@@ -569,16 +726,22 @@ apiRouter.get("/stats/hero", async (_req, res) => {
         : 0;
       const revAvg = Number(revAgg.rev_avg || 0);
       const avgRating = revAvg > 0 ? revAvg : azAvg > 0 ? azAvg : 4.8;
-      res.json({
+      const payload = {
         avatars: sortedForAvatars.slice(0, 5),
         verified_count: verifiedCount,
         total_count: totalCount,
         avg_rating: avgRating,
         total_recensioni: totalRecensioni,
-      });
+      };
+      heroStatsCacheExpress = { payload, expiresAt: now + HERO_STATS_CACHE_TTL_MS };
+      res.setHeader("Cache-Control", "public, max-age=45, stale-while-revalidate=60");
+      res.json(payload);
       return;
     } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle statistiche homepage.") });
+      res.setHeader("Cache-Control", "no-store");
+      res
+        .status(isNeonQuotaErrorCore(err) ? 402 : 500)
+        .json({ detail: sanitizePgError(err, "Errore nel caricamento delle statistiche homepage.") });
       return;
     }
   }
@@ -1709,7 +1872,9 @@ apiRouter.get("/aziende/categorie-count", async (_req, res) => {
       res.json(aggregateCategoryCounts(allItems));
       return;
     } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Errore nel calcolo delle categorie.") });
+      res
+        .status(isNeonQuotaErrorCore(err) ? 402 : 500)
+        .json({ detail: sanitizePgError(err, "Errore nel calcolo delle categorie.") });
       return;
     }
   }
@@ -2320,6 +2485,7 @@ apiRouter.get("/files/*", async (req, res) => {
   }
 
   res.setHeader("Content-Type", rec.content_type);
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", rec.is_public ? "public, max-age=31536000, immutable" : "private, no-cache");
   res.send(rec.data);
 });
@@ -2368,7 +2534,9 @@ apiRouter.get("/aziende", async (req, res) => {
       }
       return;
     } catch (err: any) {
-      res.status(500).json({ detail: sanitizePgError(err, "Impossibile caricare l'elenco delle aziende da Neon.") });
+      res
+        .status(isNeonQuotaErrorCore(err) ? 402 : 500)
+        .json({ detail: sanitizePgError(err, "Impossibile caricare l'elenco delle aziende da Neon.") });
       return;
     }
   }
@@ -3769,7 +3937,11 @@ apiRouter.get("/chat/unread-count", async (req: AuthedRequest, res) => {
       }
       res.json({ total, per_risposta });
       return;
-    } catch {
+    } catch (err: any) {
+      if (isNeonQuotaErrorCore(err)) {
+        res.status(402).json({ detail: sanitizePgError(err, "Quota temporanea database Neon raggiunta.") });
+        return;
+      }
       res.json({ total: 0, per_risposta: {} });
       return;
     }
@@ -4281,7 +4453,7 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
           `SELECT
              pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
              pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-             pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
+             pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa, pm.disponibilita,
              pm.immagine_url, pm.creato_il,
              a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
              COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
@@ -4512,6 +4684,7 @@ apiRouter.get("/annunci", async (req, res) => {
             END
           )::text AS modalita_prezzo,
           COALESCE(m.chiedi_info, FALSE) AS chiedi_info,
+          COALESCE(m.iva_inclusa, FALSE) AS iva_inclusa,
           m.stato::text AS stato,
           COALESCE(
             NULLIF(BTRIM(m.condizione), ''),
@@ -4567,6 +4740,7 @@ apiRouter.get("/annunci", async (req, res) => {
           'fisso'::text AS unita_misura,
           (CASE WHEN pm.prezzo IS NULL THEN 'chiedi_info' ELSE 'fisso' END)::text AS modalita_prezzo,
           (pm.prezzo IS NULL) AS chiedi_info,
+          COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'
@@ -4774,7 +4948,18 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     unita_misura: b.unita_misura,
     modalita_prezzo: b.modalita_prezzo,
     chiedi_info: b.chiedi_info,
+    iva_inclusa: b.iva_inclusa,
   });
+  const isDuplicate = await findDuplicateMercatinoExpress({
+    titolo,
+    aziendaId: az.id,
+    ownerId: req.user!.id,
+    aziendaNome: az.nome,
+  });
+  if (isDuplicate) {
+    res.status(409).json({ detail: `Esiste già un annuncio "${titolo}" per questa azienda.` });
+    return;
+  }
   const resolvedCatFields = buildResolvedAnnuncioCategoryFields(b.categoria, b.sottocategoria, b.categoria_slug);
   if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) {
     res.status(400).json({ detail: "Categoria non valida" });
@@ -4788,9 +4973,10 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
   const unita = pricing.unita;
   const stato = isNoleggio ? null : condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
   const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
-  const incomingFoto = normalizeJsonb(b.foto, [], "foto") as FotoEntry[];
+  const incomingFoto = await externalizeFotoArrayExpress(b.foto, req.user!.id, `annunci/${az.id}`);
   const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
-  const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+  const immagineUrl =
+    (await externalizeImageDataUrlExpress(b.immagine_url, req.user!.id, `annunci/${az.id}`)) || firstFotoPath || null;
   const telefonoWhatsapp = String(
     b.telefono_whatsapp ?? b.whatsapp ?? b.contatto_telefono ?? b.telefono ?? az.whatsapp ?? az.telefono ?? ""
   ).trim();
@@ -4816,6 +5002,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     unita,
     modalita_prezzo: pricing.modalita_prezzo,
     chiedi_info: pricing.chiedi_info,
+    iva_inclusa: pricing.iva_inclusa,
     stato,
     condizione,
     attivo: b.attivo !== false,
@@ -4843,15 +5030,15 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, $19, $20, FALSE,
-           $21, $22, $23, $24, $25, $26, $27,
-           FALSE, $28, $29, $30::jsonb, $31::timestamptz
+           $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, FALSE,
+           $22, $23, $24, $25, $26, $27, $28,
+           FALSE, $29, $30, $31::jsonb, $32::timestamptz
          ) RETURNING *`,
         [
           dbId,
@@ -4870,6 +5057,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
           doc.unita,
           doc.modalita_prezzo,
           doc.chiedi_info,
+          doc.iva_inclusa,
           doc.stato,
           doc.condizione,
           doc.attivo,
@@ -4939,6 +5127,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
   const defaultSottocategoria = String(b.default_sottocategoria || "").trim() || null;
   const defaultCategoriaSlug = String(b.default_categoria_slug || "").trim() || null;
 
+  const seenBatchTitles = new Set<string>();
   const normalizedItems: NormalizedMarketplaceProduct[] = [];
   let skipped = 0;
   for (const row of rawRows) {
@@ -4948,11 +5137,17 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
       categoria_slug: defaultCategoriaSlug,
       condizione: defaultCondizione,
     });
-    if (norm) {
-      normalizedItems.push(norm);
-    } else {
+    if (!norm) {
       skipped++;
+      continue;
     }
+    const tKey = normalizeDuplicateTitleKeyCore(norm.titolo);
+    if (!tKey || seenBatchTitles.has(tKey)) {
+      skipped++;
+      continue;
+    }
+    seenBatchTitles.add(tKey);
+    normalizedItems.push(norm);
   }
 
   if (normalizedItems.length === 0) {
@@ -4965,7 +5160,20 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
   if (!isNeonConfigured()) {
     const az = aziendaForUser(req.user!.id);
     const createdAt = nowIso();
+    let importedMem = 0;
+    const existingMemKeys = new Set(
+      db.annunci
+        .filter((a) => !az || String(a.azienda_id || "") === String(az.id))
+        .map((a) => normalizeDuplicateTitleKeyCore(a.titolo))
+        .filter(Boolean)
+    );
     for (const item of normalizedItems) {
+      const tKey = normalizeDuplicateTitleKeyCore(item.titolo);
+      if (existingMemKeys.has(tKey)) {
+        skipped++;
+        continue;
+      }
+      existingMemKeys.add(tKey);
       db.annunci.unshift({
         id: `pm-${newId()}`,
         tipo: item.condizione === "usato" ? "usato" : "nuovo",
@@ -4978,6 +5186,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         zona: String(b.ditta_citta || az?.zone?.[0] || ""),
         prezzo: item.prezzo ?? 0,
         unita: "fisso",
+        iva_inclusa: Boolean(item.iva_inclusa),
         stato: item.condizione === "usato" ? "Buono" : "Nuovo",
         condizione: item.condizione,
         attivo: item.disponibilita,
@@ -4990,8 +5199,9 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         immagine_url: item.immagine_url || undefined,
         created_at: createdAt,
       });
+      importedMem++;
     }
-    res.json({ ok: true, imported: normalizedItems.length, skipped });
+    res.json({ ok: true, imported: importedMem, skipped });
     return;
   }
 
@@ -5018,7 +5228,38 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     const dittaEmail = String(b.ditta_email || targetAz?.email || req.user!.email || "").trim().toLowerCase();
     const dittaNome = String(b.ditta_nome || targetAz?.nome || req.user!.name || "Azienda CasaLavoroPRO").trim();
     const dittaCitta = String(b.ditta_citta || (Array.isArray(targetAz?.zone) ? targetAz.zone[0] : "") || "Italia").trim();
-    const catIdBySlug = await resolveProductCategoryIdMapExpress(normalizedItems.map((p) => p.categoria_slug));
+    const targetAzIdStr = String(targetAz?.id || requestedAzId || "").trim();
+    const existingKeys = new Set<string>();
+    if (targetAzIdStr) {
+      const [exPm, exMerc] = await Promise.all([
+        neonQuery(`SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`, [targetAzIdStr]).catch(() => ({ rows: [] as any[] })),
+        neonQuery(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [targetAzIdStr]).catch(() => ({ rows: [] as any[] })),
+      ]);
+      for (const r of [...exPm.rows, ...exMerc.rows]) {
+        const k = normalizeDuplicateTitleKeyCore(r.titolo);
+        if (k) existingKeys.add(k);
+      }
+    }
+    const itemsToInsert: NormalizedMarketplaceProduct[] = [];
+    for (const prod of normalizedItems) {
+      const k = normalizeDuplicateTitleKeyCore(prod.titolo);
+      if (!k || existingKeys.has(k)) {
+        skipped++;
+        continue;
+      }
+      existingKeys.add(k);
+      if (prod.immagine_url) {
+        prod.immagine_url =
+          (await externalizeImageDataUrlExpress(
+            prod.immagine_url,
+            req.user!.id,
+            `noleggio/${targetAzIdStr || "csv"}`
+          )) || null;
+      }
+      itemsToInsert.push(prod);
+    }
+
+    const catIdBySlug = await resolveProductCategoryIdMapExpress(itemsToInsert.map((p) => p.categoria_slug));
 
     const result = await withNeonTransaction(async (client) => {
       let artigianoId = Number(b.artigiano_id || 0);
@@ -5037,15 +5278,15 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
 
       let imported = 0;
       const BATCH_SIZE = 200;
-      for (let i = 0; i < normalizedItems.length; i += BATCH_SIZE) {
-        const batch = normalizedItems.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < itemsToInsert.length; i += BATCH_SIZE) {
+        const batch = itemsToInsert.slice(i, i + BATCH_SIZE);
         const placeholders: string[] = [];
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
           const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
@@ -5060,6 +5301,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
             prod.stato_prodotto,
             prod.descrizione,
             prod.prezzo,
+            Boolean(prod.iva_inclusa),
             prod.disponibilita,
             prod.immagine_url
           );
@@ -5068,7 +5310,7 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
           `INSERT INTO prodotti_marketplace (
              artigiano_id, azienda_id, titolo, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-             descrizione, prezzo, disponibilita, immagine_url
+             descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );
@@ -5109,11 +5351,23 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     res.status(400).json({ detail: "Categoria non valida" });
     return;
   }
+  const isDupPrivato = await findDuplicateMercatinoExpress({
+    titolo,
+    ownerId: req.user!.id,
+  });
+  if (isDupPrivato) {
+    res.status(409).json({ detail: `Hai già pubblicato un annuncio intitolato "${titolo}".` });
+    return;
+  }
   const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+  const ivaInclusa = normalizeIvaInclusaCore(b.iva_inclusa, false);
   const categoriaId = await resolveProductCategoryIdExpress(resolvedCatFields.categoria_slug);
-  const incomingFoto = normalizeJsonb(b.foto, [], "foto") as FotoEntry[];
+  const incomingFoto = await externalizeFotoArrayExpress(b.foto, req.user!.id, `annunci/privato-${req.user!.id}`);
   const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
-  const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+  const immagineUrl =
+    (await externalizeImageDataUrlExpress(b.immagine_url, req.user!.id, `annunci/privato-${req.user!.id}`)) ||
+    firstFotoPath ||
+    null;
 
   const doc = {
     id: newUuidOrHex(),
@@ -5131,6 +5385,7 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     unita_misura: "fisso",
     modalita_prezzo: "fisso" as const,
     chiedi_info: false,
+    iva_inclusa: ivaInclusa,
     stato: condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono",
     condizione,
     attivo: true,
@@ -5158,15 +5413,15 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, 'fisso', FALSE, $15, $16, TRUE, TRUE, FALSE,
-           $17, $18, FALSE, $19, $20, $21, $22,
-           TRUE, $23, $24, $25::jsonb, $26::timestamptz
+           $12, $13, $14, 'fisso', FALSE, $15, $16, $17, TRUE, TRUE, FALSE,
+           $18, $19, FALSE, $20, $21, $22, $23,
+           TRUE, $24, $25, $26::jsonb, $27::timestamptz
          ) RETURNING *`,
         [
           dbId,
@@ -5183,6 +5438,7 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
           doc.prezzo,
           doc.unita,
           doc.unita,
+          doc.iva_inclusa,
           doc.stato,
           doc.condizione,
           null,
@@ -5226,7 +5482,7 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
           `SELECT
              pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
              pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-             pm.condizione, pm.stato_prodotto, pm.prezzo,
+             pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
              pm.disponibilita, pm.immagine_url, pm.creato_il,
              a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
              COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
@@ -5360,6 +5616,10 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
           : null;
 
+        const nextIvaInclusa =
+          b.iva_inclusa !== undefined
+            ? normalizeIvaInclusaCore(b.iva_inclusa, false)
+            : normalizeIvaInclusaCore(curPm.iva_inclusa, false);
         const upd = await neonQuery(
           `UPDATE prodotti_marketplace SET
              titolo = $1,
@@ -5372,8 +5632,9 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
              condizione = $8,
              stato_prodotto = $9,
              prezzo = $10,
-             disponibilita = $11
-           WHERE id = $12
+             iva_inclusa = $11,
+             disponibilita = $12
+           WHERE id = $13
            RETURNING *`,
           [
             b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
@@ -5386,6 +5647,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             nextCond,
             nextCond,
             b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
+            nextIvaInclusa,
             nextDisp,
             pmNumId,
           ]
@@ -5434,12 +5696,31 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           ? String(b.email_contatto || "").trim().toLowerCase()
           : String(cur.email_contatto || "").trim().toLowerCase();
       const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
+      const nextTitolo = b.titolo !== undefined ? String(b.titolo).trim() : String(cur.titolo || "").trim();
+      if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitolo) !== normalizeDuplicateTitleKeyCore(cur.titolo)) {
+        const isDupEdit = await findDuplicateMercatinoExpress({
+          titolo: nextTitolo,
+          aziendaId: cur.azienda_id,
+          ownerId: cur.owner_id,
+          aziendaNome: cur.azienda_nome,
+          excludeId: String(cur.id),
+        });
+        if (isDupEdit) {
+          res.status(409).json({ detail: `Esiste già un annuncio "${nextTitolo}" per questa azienda.` });
+          return;
+        }
+      }
+      const nextIvaInclusa =
+        b.iva_inclusa !== undefined
+          ? normalizeIvaInclusaCore(b.iva_inclusa, false)
+          : normalizeIvaInclusaCore(cur.iva_inclusa, false);
       const pricing = isMarketItem
         ? {
             prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
             unita: String(cur.unita || "fisso"),
             modalita_prezzo: "fisso" as const,
             chiedi_info: false,
+            iva_inclusa: nextIvaInclusa,
           }
         : normalizeNoleggioPricingCore({
             tipo: "noleggio",
@@ -5448,6 +5729,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
             modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
             chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+            iva_inclusa: nextIvaInclusa,
           });
       if (isMarketItem && (!Number.isFinite(pricing.prezzo) || Number(pricing.prezzo) < 0)) {
         res.status(400).json({ detail: "Prezzo non valido." });
@@ -5496,19 +5778,20 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
            unita_misura = $12,
            modalita_prezzo = $13,
            chiedi_info = $14,
-           stato = $15,
-           condizione = $16,
-           azienda_telefono = $17,
-           contatto_telefono = $18,
-           telefono_whatsapp = $19,
-           email_contatto = $20,
-           attivo = $21,
-           disponibile = $22,
-           venduto = $23
-         WHERE id::text = $24
+           iva_inclusa = $15,
+           stato = $16,
+           condizione = $17,
+           azienda_telefono = $18,
+           contatto_telefono = $19,
+           telefono_whatsapp = $20,
+           email_contatto = $21,
+           attivo = $22,
+           disponibile = $23,
+           venduto = $24
+         WHERE id::text = $25
          RETURNING *`,
         [
-          b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
+          nextTitolo,
           b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
           catFields.categoria || cur.categoria,
           catFields.sottocategoria,
@@ -5522,6 +5805,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           nextUnita,
           pricing.modalita_prezzo,
           pricing.chiedi_info,
+          pricing.iva_inclusa,
           nextStato,
           nextCond,
           nextTel,
@@ -5569,6 +5853,9 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
     a.categoria_path = catFields.categoria_path;
   }
   if (b.zona !== undefined) a.zona = String(b.zona).trim();
+  if (b.iva_inclusa !== undefined) {
+    a.iva_inclusa = normalizeIvaInclusaCore(b.iva_inclusa, false);
+  }
   if (a.tipo === "noleggio") {
     const pricing = normalizeNoleggioPricingCore({
       tipo: "noleggio",
@@ -5577,12 +5864,14 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
       unita_misura: b.unita_misura !== undefined ? b.unita_misura : a.unita_misura,
       modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : a.modalita_prezzo,
       chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : a.chiedi_info,
+      iva_inclusa: a.iva_inclusa,
     });
     a.prezzo = pricing.prezzo;
     a.unita = pricing.unita;
     a.unita_misura = pricing.unita;
     a.modalita_prezzo = pricing.modalita_prezzo;
     a.chiedi_info = pricing.chiedi_info;
+    a.iva_inclusa = pricing.iva_inclusa;
   } else {
     if (b.prezzo !== undefined) a.prezzo = Number(b.prezzo);
     if (b.condizione !== undefined) a.condizione = normalizeProductCondizione(b.condizione, "usato");
@@ -7772,8 +8061,12 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const sito = String(b.sito || "").trim();
   const whatsapp = String(b.whatsapp || "").trim();
   const logoRaw = b.logo_url ?? b.logo;
-  const logoUrl = logoRaw ? String(logoRaw).trim() : null;
-  const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
+  let logoUrl = logoRaw ? String(logoRaw).trim() : null;
+  let foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
+  if (isNeonConfigured()) {
+    logoUrl = await externalizeImageDataUrlExpress(logoUrl, "admin", `logo/${id}`, "logo.webp");
+    foto = await externalizeFotoArrayExpress(foto, "admin", `gallery/${id}`);
+  }
   const rawVerifiedInput = b.verified ?? b.verificata ?? b.verificato ?? b.is_verified;
   const verified = rawVerifiedInput !== undefined && rawVerifiedInput !== null ? Boolean(rawVerifiedInput) : false;
   const attivo = b.attivo !== undefined ? Boolean(b.attivo) : !Boolean(b.suspended);
@@ -7795,6 +8088,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
 
   const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : Array.isArray(b.products) ? b.products : [];
   const parsedProdotti: ParsedCompanySaleProduct[] = [];
+  const seenProdTitles = new Set<string>();
   for (let i = 0; i < rawProdotti.length; i++) {
     const prodCheck = parseCompanySaleProductInputCore(rawProdotti[i], i, {
       defaultZone: zone[0] || "",
@@ -7806,7 +8100,11 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       return;
     }
     if (prodCheck.data) {
-      parsedProdotti.push(prodCheck.data);
+      const tKey = normalizeDuplicateTitleKeyCore(prodCheck.data.titolo);
+      if (tKey && !seenProdTitles.has(tKey)) {
+        seenProdTitles.add(tKey);
+        parsedProdotti.push(prodCheck.data);
+      }
     }
   }
 
@@ -7905,18 +8203,19 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
       const insertedReviews: any[] = [];
       for (const rev of parsedReviews) {
+        const safeAvatarUrl = await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${id}`, "avatar.webp");
         const revRes = useAutoReviewId
           ? await neonQuery(
               `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
                RETURNING *`,
-              [id, nome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+              [id, nome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
             )
           : await neonQuery(
               `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
                RETURNING *`,
-              [newUuidOrHex(), id, nome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+              [newUuidOrHex(), id, nome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
             );
         insertedReviews.push(mapCompanyReviewRow(revRes.rows[0]));
       }
@@ -7935,19 +8234,24 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         const prodCatId = await resolveProductCategoryIdExpress(prod.categoria_slug);
         const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", id, { allowNull: true });
         const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", ownerId, { allowNull: true });
+        const extProdFoto = await externalizeFotoArrayExpress(prod.foto, "admin", `noleggio/${id}`);
+        const extProdImg =
+          (await externalizeImageDataUrlExpress(prod.immagine_url, "admin", `noleggio/${id}`)) ||
+          extProdFoto[0]?.path ||
+          null;
         const prodRes = await neonQuery(
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, cauzione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
-             $21, $22, $23, $24, $25, $26, $27,
-             FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, NULL, $20, $21, FALSE,
+             $22, $23, $24, $25, $26, $27, $28,
+             FALSE, $29, $30, $31::jsonb, TRUE, $32::timestamptz
            )
            RETURNING *`,
           [
@@ -7967,6 +8271,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
             prod.unita,
             prod.modalita_prezzo,
             prod.chiedi_info,
+            Boolean(prod.iva_inclusa),
             prod.stato,
             prod.condizione,
             prod.disponibile,
@@ -7979,8 +8284,8 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
             prod.telefono_whatsapp || whatsapp || telefono,
             prod.email_contatto || email || pec,
             prodOwnerId,
-            prod.immagine_url,
-            JSON.stringify(prod.foto),
+            extProdImg,
+            JSON.stringify(extProdFoto),
             createdAt,
           ]
         );
@@ -8256,7 +8561,7 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
             ? !Boolean(b.attivo)
             : Boolean(cur.suspended) || cur.attivo === false;
       const nextAttivo = !nextSuspended;
-      const nextLogoUrl =
+      const nextLogoUrlRaw =
         b.logo_url !== undefined
           ? b.logo_url
             ? String(b.logo_url).trim()
@@ -8266,10 +8571,12 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
               ? String(b.logo).trim()
               : null
             : cur.logo_url || null;
-      const nextFoto =
+      const nextFotoRaw =
         b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined
           ? normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto")
           : normalizeJsonb(cur.foto, [], "foto");
+      const nextLogoUrl = await externalizeImageDataUrlExpress(nextLogoUrlRaw, "admin", `logo/${aziendaId}`, "logo.webp");
+      const nextFoto = await externalizeFotoArrayExpress(nextFotoRaw, "admin", `gallery/${aziendaId}`);
       const nextPlan =
         b.plan !== undefined || b.piano !== undefined
           ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
@@ -8454,24 +8761,40 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
       if (idx >= 0) db.aziende[idx] = mapped;
 
       const insertedProdotti: any[] = [];
+      const seenEditProdKeys = new Set<string>();
       for (const prod of parsedProdotti) {
+        const tKey = normalizeDuplicateTitleKeyCore(prod.titolo);
+        if (!tKey || seenEditProdKeys.has(tKey)) continue;
+        seenEditProdKeys.add(tKey);
+        const isDupExisting = await findDuplicateMercatinoExpress({
+          titolo: prod.titolo,
+          aziendaId,
+          ownerId: nextOwnerId,
+          aziendaNome: nextNome,
+        });
+        if (isDupExisting) continue;
         const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
         const prodCatId = await resolveProductCategoryIdExpress(prod.categoria_slug);
         const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", aziendaId, { allowNull: true });
         const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", nextOwnerId, { allowNull: true });
+        const extProdFoto = await externalizeFotoArrayExpress(prod.foto, "admin", `noleggio/${aziendaId}`);
+        const extProdImg =
+          (await externalizeImageDataUrlExpress(prod.immagine_url, "admin", `noleggio/${aziendaId}`)) ||
+          extProdFoto[0]?.path ||
+          null;
         const prodRes = await neonQuery(
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, cauzione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
-             $21, $22, $23, $24, $25, $26, $27,
-             FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, NULL, $20, $21, FALSE,
+             $22, $23, $24, $25, $26, $27, $28,
+             FALSE, $29, $30, $31::jsonb, TRUE, $32::timestamptz
            )
            RETURNING *`,
           [
@@ -8491,6 +8814,7 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
             prod.unita,
             prod.modalita_prezzo,
             prod.chiedi_info,
+            Boolean(prod.iva_inclusa),
             prod.stato,
             prod.condizione,
             prod.disponibile,
@@ -8503,8 +8827,8 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
             prod.telefono_whatsapp || nextWhatsapp || nextTelefono,
             prod.email_contatto || nextEmail || nextPec,
             prodOwnerId,
-            prod.immagine_url,
-            JSON.stringify(prod.foto),
+            extProdImg,
+            JSON.stringify(extProdFoto),
             nowIso(),
           ]
         );
@@ -9990,6 +10314,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     unita_misura: b.unita_misura,
     modalita_prezzo: b.modalita_prezzo,
     chiedi_info: b.chiedi_info,
+    iva_inclusa: b.iva_inclusa,
   });
   const prezzo = pricing.prezzo;
   const defaultCat = isNoleggio ? "Edilizia" : "Vendita & Usato";
@@ -10023,8 +10348,26 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
   let emailContatto = String(b.email_contatto ?? b.azienda_email ?? "").trim().toLowerCase();
   let rawOwnerId = normalizeNullableId(b.owner_id);
 
-  const foto = normalizeJsonb(b.foto, [], "foto");
-  const immagineUrl = b.immagine_url ? String(b.immagine_url).trim() : foto[0]?.path || null;
+  const isDupAdmin = await findDuplicateMercatinoExpress({
+    titolo,
+    aziendaId: rawAziendaId,
+    ownerId: rawOwnerId,
+    aziendaNome,
+  });
+  if (isDupAdmin) {
+    res.status(409).json({ detail: `Esiste già una voce "${titolo}" per questa azienda.` });
+    return;
+  }
+
+  const blobFolder = `noleggio/${String(rawAziendaId || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general"}`;
+  const foto = isNeonConfigured()
+    ? await externalizeFotoArrayExpress(b.foto, rawOwnerId || "admin", blobFolder)
+    : normalizeJsonb(b.foto, [], "foto");
+  const immagineUrl = isNeonConfigured()
+    ? (await externalizeImageDataUrlExpress(b.immagine_url, rawOwnerId || "admin", blobFolder)) || foto[0]?.path || null
+    : b.immagine_url
+      ? String(b.immagine_url).trim()
+      : foto[0]?.path || null;
   const schemaMeta = isNeonConfigured() ? await getNeonSchemaMeta() : null;
   const id = adaptIdForColumn(schemaMeta, "mercatino", "id", b.id, { allowNull: false, generateIfEmpty: true })!;
   const createdAt = nowIso();
@@ -10057,15 +10400,15 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
         `INSERT INTO mercatino (
            id, tipo, titolo, descrizione, categoria, sottocategoria,
            categoria_id, categoria_slug, categoria_path, comune, zona,
-           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+           prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, cauzione, disponibile, attivo, venduto,
            azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
            venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
            $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-           $23, $24, $25, $26, $27, $28, $29,
-           $30, $31, $32, $33::jsonb, TRUE, $34::timestamptz
+           $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+           $24, $25, $26, $27, $28, $29, $30,
+           $31, $32, $33, $34::jsonb, TRUE, $35::timestamptz
          )
          RETURNING *`,
         [
@@ -10085,6 +10428,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
           unita,
           pricing.modalita_prezzo,
           pricing.chiedi_info,
+          pricing.iva_inclusa,
           stato,
           condizione,
           cauzione,
@@ -10149,6 +10493,7 @@ apiRouter.post("/admin/mercatino", requireAdminAccess, async (req, res) => {
     unita_misura: unita,
     modalita_prezzo: pricing.modalita_prezzo,
     chiedi_info: pricing.chiedi_info,
+    iva_inclusa: pricing.iva_inclusa,
     stato,
     condizione,
     cauzione,
@@ -10221,6 +10566,10 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
       }
       const hasExplicitSalePrice =
         b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "";
+      const nextIvaInclusa =
+        b.iva_inclusa !== undefined
+          ? normalizeIvaInclusaCore(b.iva_inclusa, false)
+          : normalizeIvaInclusaCore(cur.iva_inclusa, false);
       const pricing =
         nextTipo === "noleggio"
           ? normalizeNoleggioPricingCore({
@@ -10230,6 +10579,7 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
               unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
               modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
               chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+              iva_inclusa: nextIvaInclusa,
             })
           : normalizeNoleggioPricingCore({
               tipo: nextTipo,
@@ -10251,6 +10601,7 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
                   : hasExplicitSalePrice
                     ? false
                     : cur.chiedi_info,
+              iva_inclusa: nextIvaInclusa,
             });
       const nextPrezzo = pricing.prezzo;
       const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
@@ -10306,14 +10657,39 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
         nextAziendaId = null;
         nextAziendaVerified = false;
       }
+      if (
+        normalizeDuplicateTitleKeyCore(nextTitolo) !== normalizeDuplicateTitleKeyCore(cur.titolo) ||
+        String(nextAziendaId || "") !== String(cur.azienda_id || "")
+      ) {
+        const isDupAdminEdit = await findDuplicateMercatinoExpress({
+          titolo: nextTitolo,
+          aziendaId: nextAziendaId,
+          ownerId: cur.owner_id,
+          aziendaNome: nextAziendaNome,
+          excludeId: annuncioId,
+        });
+        if (isDupAdminEdit) {
+          res.status(409).json({ detail: `Esiste già una voce "${nextTitolo}" per questa azienda.` });
+          return;
+        }
+      }
       const nextAziendaIdParam = nextVenditorePrivato
         ? null
         : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", nextAziendaId, { allowNull: true });
 
       const nextUnita = pricing.unita;
-      const nextFoto = b.foto !== undefined ? normalizeJsonb(b.foto, [], "foto") : cur.foto || [];
-      const nextImmagineUrl =
+      const editBlobFolder = `noleggio/${String(nextAziendaId || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general"}`;
+      const nextFoto = await externalizeFotoArrayExpress(
+        b.foto !== undefined ? b.foto : cur.foto || [],
+        cur.owner_id || "admin",
+        editBlobFolder
+      );
+      const rawNextImg =
         b.immagine_url !== undefined ? (b.immagine_url ? String(b.immagine_url).trim() : null) : cur.immagine_url || null;
+      const nextImmagineUrl =
+        (await externalizeImageDataUrlExpress(rawNextImg, cur.owner_id || "admin", editBlobFolder)) ||
+        nextFoto[0]?.path ||
+        null;
       const nextComune = b.comune !== undefined ? String(b.comune).trim() : b.zona !== undefined ? String(b.zona).trim() : cur.comune || "";
       const nextZona = b.zona !== undefined ? String(b.zona).trim() : b.comune !== undefined ? String(b.comune).trim() : cur.zona || nextComune;
       const nextCauzione =
@@ -10360,23 +10736,24 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
            unita_misura = $12,
            modalita_prezzo = $13,
            chiedi_info = $14,
-           stato = $15,
-           condizione = $16,
-           cauzione = $17,
-           disponibile = $18,
-           attivo = $19,
-           venduto = $20,
-           azienda_id = $21,
-           azienda_nome = $22,
-           azienda_verified = $23,
-           azienda_telefono = $24,
-           contatto_telefono = $25,
-           telefono_whatsapp = $26,
-           email_contatto = $27,
-           venditore_privato = $28,
-           immagine_url = $29,
-           foto = $30::jsonb
-         WHERE id::text = $31
+           iva_inclusa = $15,
+           stato = $16,
+           condizione = $17,
+           cauzione = $18,
+           disponibile = $19,
+           attivo = $20,
+           venduto = $21,
+           azienda_id = $22,
+           azienda_nome = $23,
+           azienda_verified = $24,
+           azienda_telefono = $25,
+           contatto_telefono = $26,
+           telefono_whatsapp = $27,
+           email_contatto = $28,
+           venditore_privato = $29,
+           immagine_url = $30,
+           foto = $31::jsonb
+         WHERE id::text = $32
          RETURNING *`,
         [
           nextTipo,
@@ -10393,6 +10770,7 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           nextUnita,
           pricing.modalita_prezzo,
           pricing.chiedi_info,
+          pricing.iva_inclusa,
           nextStato,
           nextCondizione,
           nextCauzione,
@@ -10459,6 +10837,9 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
     item.comune = zVal;
     item.zona = zVal;
   }
+  if (b.iva_inclusa !== undefined) {
+    item.iva_inclusa = normalizeIvaInclusaCore(b.iva_inclusa, false);
+  }
   if (item.tipo === "noleggio") {
     const pricing = normalizeNoleggioPricingCore({
       tipo: "noleggio",
@@ -10467,12 +10848,14 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
       unita_misura: b.unita_misura !== undefined ? b.unita_misura : item.unita_misura,
       modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : item.modalita_prezzo,
       chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : item.chiedi_info,
+      iva_inclusa: item.iva_inclusa,
     });
     item.prezzo = pricing.prezzo;
     item.unita = pricing.unita;
     item.unita_misura = pricing.unita;
     item.modalita_prezzo = pricing.modalita_prezzo;
     item.chiedi_info = pricing.chiedi_info;
+    item.iva_inclusa = pricing.iva_inclusa;
   } else {
     if (b.prezzo !== undefined && b.prezzo !== null && String(b.prezzo).trim() !== "") {
       const p = Number(b.prezzo);
@@ -10502,12 +10885,14 @@ apiRouter.put("/admin/mercatino/:annuncio_id", requireAdminAccess, async (req, r
           : hasExplicitSalePrice
             ? false
             : item.chiedi_info,
+      iva_inclusa: item.iva_inclusa,
     });
     item.prezzo = pricing.prezzo;
     item.unita = pricing.unita;
     item.unita_misura = pricing.unita;
     item.modalita_prezzo = pricing.modalita_prezzo;
     item.chiedi_info = pricing.chiedi_info;
+    item.iva_inclusa = pricing.iva_inclusa;
   }
   if (b.stato !== undefined) item.stato = b.stato ? String(b.stato).trim() : null;
   if (b.cauzione !== undefined) {
@@ -10700,19 +11085,25 @@ apiRouter.post("/admin/company-reviews", requireAdminAccess, async (req, res) =>
         const azRes = await neonQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
         if (azRes.rows[0]?.nome) aziendaNome = String(azRes.rows[0].nome).trim();
       }
+      const safeAvatarUrl = await externalizeImageDataUrlExpress(
+        rev.avatar_url,
+        "admin",
+        `reviews/${aziendaId || "general"}`,
+        "avatar.webp"
+      );
       const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
       const inserted = useAutoId
         ? await neonQuery(
             `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
              RETURNING *`,
-            [aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            [aziendaId, aziendaNome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
           )
         : await neonQuery(
             `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
              RETURNING *`,
-            [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
           );
       if (aziendaId) {
         await recomputeAziendaRatingNeon(aziendaId);
@@ -10787,8 +11178,14 @@ async function updateCompanyReviewHandler(req: express.Request, res: express.Res
       }
       const nextAuthorMeta =
         b.author_meta !== undefined ? (b.author_meta ? String(b.author_meta).trim() : null) : cur.author_meta || null;
-      const nextAvatarUrl =
+      const rawNextAvatarUrl =
         b.avatar_url !== undefined ? (b.avatar_url ? String(b.avatar_url).trim() : null) : cur.avatar_url || null;
+      const nextAvatarUrl = await externalizeImageDataUrlExpress(
+        rawNextAvatarUrl,
+        "admin",
+        `reviews/${nextAziendaId || "general"}`,
+        "avatar.webp"
+      );
       const nextPositiva =
         b.positiva !== undefined ? (b.positiva ? String(b.positiva).trim() : null) : cur.positiva || null;
       const nextLocation =
@@ -11290,18 +11687,39 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         );
       }
 
-      const catIdBySlug = await resolveProductCategoryIdMapExpress(prodottiNormalizzati.map((p) => p.categoria_slug));
+      const existingPmKeys = new Set<string>();
+      const [exPmRes, exMercRes] = await Promise.all([
+        client.query(`SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`, [aziendaId]).catch(() => ({ rows: [] as any[] })),
+        client.query(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [aziendaId]).catch(() => ({ rows: [] as any[] })),
+      ]);
+      for (const r of [...exPmRes.rows, ...exMercRes.rows]) {
+        const k = normalizeDuplicateTitleKeyCore(r.titolo);
+        if (k) existingPmKeys.add(k);
+      }
+      const uniqueProdotti: NormalizedMarketplaceProduct[] = [];
+      for (const prod of prodottiNormalizzati) {
+        const k = normalizeDuplicateTitleKeyCore(prod.titolo);
+        if (!k || existingPmKeys.has(k)) continue;
+        existingPmKeys.add(k);
+        if (prod.immagine_url) {
+          prod.immagine_url =
+            (await externalizeImageDataUrlExpress(prod.immagine_url, "admin", `noleggio/${aziendaId || "import"}`)) || null;
+        }
+        uniqueProdotti.push(prod);
+      }
+
+      const catIdBySlug = await resolveProductCategoryIdMapExpress(uniqueProdotti.map((p) => p.categoria_slug));
       let prodottiImportati = 0;
       const BATCH_SIZE = 200;
-      for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
-        const batch = prodottiNormalizzati.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < uniqueProdotti.length; i += BATCH_SIZE) {
+        const batch = uniqueProdotti.slice(i, i + BATCH_SIZE);
         const placeholders: string[] = [];
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
           const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
@@ -11316,6 +11734,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
             prod.stato_prodotto,
             prod.descrizione,
             prod.prezzo,
+            Boolean(prod.iva_inclusa),
             prod.disponibilita,
             prod.immagine_url
           );
@@ -11324,7 +11743,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
           `INSERT INTO prodotti_marketplace (
              artigiano_id, azienda_id, titolo, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-             descrizione, prezzo, disponibilita, immagine_url
+             descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );
@@ -11334,17 +11753,18 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
       const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
       let syncedReviews = 0;
       for (const rev of parsedArtReviews) {
+        const safeAvatarUrl = await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${aziendaId || "general"}`, "avatar.webp");
         if (useAutoReviewId) {
           await client.query(
             `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
-            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
           );
         } else {
           await client.query(
             `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
-            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
+            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
           );
         }
         syncedReviews++;

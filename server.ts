@@ -91,12 +91,18 @@ async function startServer() {
       express.static(distPath, {
         setHeaders: (res, filePath) => {
           const base = path.basename(filePath);
+          const ext = path.extname(filePath).toLowerCase();
           if (base === "sw.js") {
             res.setHeader("Cache-Control", "max-age=0, must-revalidate");
             res.setHeader("Service-Worker-Allowed", "/");
           } else if (base === "manifest.webmanifest") {
             res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
             res.setHeader("Cache-Control", "public, max-age=3600");
+          } else if (
+            filePath.includes(`${path.sep}assets${path.sep}`) ||
+            [".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff2", ".woff"].includes(ext)
+          ) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           }
         },
       })

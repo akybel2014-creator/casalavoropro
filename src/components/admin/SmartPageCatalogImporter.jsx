@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
     AlertTriangle,
@@ -17,7 +17,8 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageWithMeta, convertImageUrlToWebP } from "@/lib/img";
+import { convertImageUrlToWebpFileOrPath, uploadMediaFileToApi } from "@/lib/media";
+import { PrezzoIva } from "@/components/PrezzoIva";
 import { resolveFotoPath } from "@/components/AnnuncioCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +31,7 @@ import {
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 import {
+    normalizeCatalogDuplicateKey,
     parseCopiedCatalogText,
     SMART_PAGE_SAMPLE_TEXT,
 } from "@/lib/smartCatalogParser";
@@ -40,6 +42,9 @@ function SmartExtractedCard({
     item,
     index,
     meta,
+    aziendaId,
+    adminHeaders,
+    isDuplicateTitle,
     onChange,
     onRemove,
     onSaveSingle,
@@ -122,14 +127,20 @@ function SmartExtractedCard({
         }
         setPhotoBusy(true);
         try {
+            const uploadEndpoint = aziendaId
+                ? `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(aziendaId)}`
+                : "/admin/mercatino/upload-foto";
             const added = [];
             for (const f of files.slice(0, remaining)) {
-                const res = await compressImageWithMeta(f, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
-                const baseName = String(f.name || "foto").replace(/\.[^.]+$/, "");
+                const uploaded = await uploadMediaFileToApi(api, f, {
+                    endpoint: uploadEndpoint,
+                    kind: "photo",
+                    headers: adminHeaders?.(),
+                });
                 added.push({
-                    id: `webp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    path: res.dataUrl,
-                    filename: `${baseName}.webp`,
+                    id: uploaded.id || `webp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: uploaded.path,
+                    filename: uploaded.filename,
                 });
             }
             const nextFoto = [...fotoList, ...added];
@@ -138,7 +149,7 @@ function SmartExtractedCard({
                 immagine_url: item.immagine_url || added[0]?.path || "",
                 error: "",
             });
-            toast.success(`${added.length} ${added.length === 1 ? "immagine convertita in WebP" : "immagini convertite in WebP"}.`);
+            toast.success(`${added.length} ${added.length === 1 ? "immagine WebP caricata" : "immagini WebP caricate"}.`);
         } catch (err) {
             toast.error(err?.message || "Errore nella conversione WebP dell'immagine.");
         } finally {
@@ -155,7 +166,15 @@ function SmartExtractedCard({
         }
         setPhotoBusy(true);
         try {
-            const conv = await convertImageUrlToWebP(clean, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+            const uploadEndpoint = aziendaId
+                ? `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(aziendaId)}`
+                : "/admin/mercatino/upload-foto";
+            const conv = await convertImageUrlToWebpFileOrPath(clean, {
+                kind: "photo",
+                apiClient: api,
+                uploadEndpoint,
+                headers: adminHeaders?.(),
+            });
             const entry = {
                 id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 path: conv.path,
@@ -168,7 +187,7 @@ function SmartExtractedCard({
             });
             setUrlInput("");
             if (conv.converted) {
-                toast.success("Immagine da URL convertita automaticamente in WebP.");
+                toast.success("Immagine da URL convertita in WebP e salvata.");
             }
         } catch {
             toast.error("Impossibile aggiungere l'URL immagine.");
@@ -229,10 +248,10 @@ function SmartExtractedCard({
                         <Button
                             type="button"
                             size="sm"
-                            disabled={item.saving}
+                            disabled={item.saving || isDuplicateTitle}
                             onClick={() => onSaveSingle(item)}
                             data-testid={`smart-import-save-item-${index}`}
-                            className="h-8 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold gap-1.5 px-3"
+                            className="h-8 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold gap-1.5 px-3 disabled:opacity-50"
                         >
                             <Save className="h-3.5 w-3.5" />
                             {item.saving ? "Salvataggio…" : "Salva / Pubblica"}
@@ -250,6 +269,13 @@ function SmartExtractedCard({
                     </Button>
                 </div>
             </div>
+
+            {isDuplicateTitle && !item.saved && (
+                <div className="rounded-xl border border-brand/50 bg-brand/15 px-3 py-2 text-xs text-slate-100 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-brand shrink-0" />
+                    <span>Titolo duplicato: esiste già un articolo uguale per questa azienda o nella lista. Modifica o rimuovi questa scheda.</span>
+                </div>
+            )}
 
             {item.error && (
                 <div className="rounded-xl border border-brand/50 bg-brand/15 px-3 py-2 text-xs text-slate-100 flex items-center gap-2">
@@ -368,6 +394,17 @@ function SmartExtractedCard({
                     />
                 </div>
             </div>
+
+            {!isChiediInfo && (
+                <PrezzoIva
+                    prezzo={item.prezzo}
+                    ivaInclusa={Boolean(item.iva_inclusa)}
+                    onChangeIvaInclusa={(val) => onChange(item.draftId, { iva_inclusa: val })}
+                    unitLabel={isNoleggio ? (item.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                    disabled={item.saved}
+                    compact
+                />
+            )}
 
             <div className="rounded-xl border border-white/10 bg-navy/60 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -497,7 +534,7 @@ function SmartExtractedCard({
                             <ImagePlus className="h-3.5 w-3.5" />
                             {photoBusy ? "Conversione WebP…" : "Carica foto (auto WebP)"}
                         </Button>
-                        <div className="flex-1 min-w-[190px] flex items-center gap-1.5">
+                        <div className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[190px] flex items-center gap-1.5">
                             <Input
                                 value={urlInput}
                                 onChange={(e) => setUrlInput(e.target.value)}
@@ -580,6 +617,54 @@ export default function SmartPageCatalogImporter({
     const [extractedItems, setExtractedItems] = useState([]);
     const [parseStats, setParseStats] = useState(null);
     const [savingAll, setSavingAll] = useState(false);
+    const [existingTitleKeys, setExistingTitleKeys] = useState(() => new Set());
+    const [existingTitlesList, setExistingTitlesList] = useState([]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const azId = String(sellerContext?.azienda_id || "").trim();
+        if (!azId || sellerContext?.sellerMode === "privato") {
+            setExistingTitleKeys(new Set());
+            setExistingTitlesList([]);
+            return;
+        }
+        api.get(`/admin/mercatino?azienda_id=${encodeURIComponent(azId)}&limit=200`, {
+            headers: adminHeaders?.(),
+        })
+            .then(({ data }) => {
+                if (cancelled) return;
+                const titles = Array.isArray(data?.items)
+                    ? data.items.map((it) => String(it?.titolo || "").trim()).filter(Boolean)
+                    : [];
+                setExistingTitlesList(titles);
+                setExistingTitleKeys(new Set(titles.map((t) => normalizeCatalogDuplicateKey(t)).filter(Boolean)));
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setExistingTitleKeys(new Set());
+                    setExistingTitlesList([]);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [sellerContext?.azienda_id, sellerContext?.sellerMode, adminHeaders]);
+
+    const duplicateDraftIdSet = useMemo(() => {
+        const dupIds = new Set();
+        const seenDraftKeys = new Set();
+        for (const it of extractedItems) {
+            if (it.saved) continue;
+            const k = normalizeCatalogDuplicateKey(it.titolo);
+            if (!k) continue;
+            if (existingTitleKeys.has(k) || seenDraftKeys.has(k)) {
+                dupIds.add(it.draftId);
+            } else {
+                seenDraftKeys.add(k);
+            }
+        }
+        return dupIds;
+    }, [extractedItems, existingTitleKeys]);
 
     const handleAnalyze = () => {
         if (!rawText.trim()) {
@@ -591,15 +676,22 @@ export default function SmartPageCatalogImporter({
             defaultZone: sellerContext?.comune || "",
             defaultWhatsapp: sellerContext?.contatto_telefono || "",
             defaultEmail: sellerContext?.email_contatto || "",
+            existingTitles: existingTitlesList,
         });
+        const dupCount = (result.duplicatesRemovedCount || 0) + (result.existingDuplicatesCount || 0);
         if (!result.items.length) {
-            toast.error("Nessuna voce riconoscibile trovata nel testo incollato.");
+            if (dupCount > 0) {
+                toast.error(`Tutte le ${dupCount} voci trovate sono già presenti per questa azienda.`);
+            } else {
+                toast.error("Nessuna voce riconoscibile trovata nel testo incollato.");
+            }
             return;
         }
         setExtractedItems(result.items);
         setParseStats({
             total: result.items.length,
             noiseRemovedCount: result.noiseRemovedCount,
+            duplicateBlockedCount: dupCount,
         });
         toast.success(
             result.items.length === 1
@@ -627,6 +719,9 @@ export default function SmartPageCatalogImporter({
 
         if (!String(item.titolo || "").trim()) {
             return { error: "Il titolo del prodotto è obbligatorio." };
+        }
+        if (duplicateDraftIdSet.has(item.draftId)) {
+            return { error: "Articolo duplicato: esiste già per questa azienda o nella lista di importazione." };
         }
         if (!isChiediInfo && (!hasNumericPrice || !Number.isFinite(numPrezzo) || numPrezzo < 0)) {
             return { error: "Inserisci un prezzo valido oppure seleziona Chiedi info." };
@@ -661,6 +756,7 @@ export default function SmartPageCatalogImporter({
                       : "fisso",
                 chiedi_info: isChiediInfo,
                 prezzo: isChiediInfo ? null : numPrezzo,
+                iva_inclusa: Boolean(item.iva_inclusa),
                 unita_misura: isNoleggio ? (item.modalita_prezzo === "ora" ? "ora" : "giorno") : "fisso",
                 stato: item.tipo === "nuovo" ? "Nuovo" : item.tipo === "usato" ? item.stato || "Buono" : null,
                 cauzione: isNoleggio && item.cauzione !== "" ? Number(item.cauzione) : null,
@@ -864,9 +960,14 @@ export default function SmartPageCatalogImporter({
                                 Anteprima modificabile ({extractedItems.length}{" "}
                                 {extractedItems.length === 1 ? "voce estratta" : "voci estratte"})
                             </h3>
-                            {parseStats?.noiseRemovedCount > 0 && (
+                            {(parseStats?.noiseRemovedCount > 0 || parseStats?.duplicateBlockedCount > 0) && (
                                 <p className="text-[11px] text-slate-400">
-                                    Rimosse automaticamente {parseStats.noiseRemovedCount} righe superflue (cookie, menu o footer).
+                                    {parseStats.noiseRemovedCount > 0
+                                        ? `Rimosse automaticamente ${parseStats.noiseRemovedCount} righe superflue (contatori, numeri isolati, menu o footer). `
+                                        : ""}
+                                    {parseStats.duplicateBlockedCount > 0
+                                        ? `Bloccati ${parseStats.duplicateBlockedCount} duplicati già presenti.`
+                                        : ""}
                                 </p>
                             )}
                         </div>
@@ -896,6 +997,9 @@ export default function SmartPageCatalogImporter({
                                 item={item}
                                 index={idx}
                                 meta={meta}
+                                aziendaId={sellerContext?.azienda_id || ""}
+                                adminHeaders={adminHeaders}
+                                isDuplicateTitle={duplicateDraftIdSet.has(item.draftId)}
                                 onChange={handleItemChange}
                                 onRemove={handleRemoveItem}
                                 onSaveSingle={handleSaveSingle}

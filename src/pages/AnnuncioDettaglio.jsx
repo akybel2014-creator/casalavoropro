@@ -9,6 +9,7 @@ import { annuncioImg, prezzoLabel, ContattoAzienda, resolveFotoPath } from "@/co
 import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl } from "@/lib/serviceCategories";
 import { BlurImage } from "@/components/BlurImage";
 import { NoleggioCalendar } from "@/components/NoleggioCalendar";
+import { PrezzoIvaLine } from "@/components/PrezzoIva";
 
 export default function AnnuncioDettaglio() {
     const { id } = useParams();
@@ -136,8 +137,8 @@ export default function AnnuncioDettaglio() {
                             )}
                         </div>
 
-                        <aside className="lg:col-span-5">
-                            <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-6 sm:p-8">
+                        <aside className="lg:col-span-5 min-w-0">
+                            <div className="sticky top-24 rounded-3xl border border-brand/30 bg-gradient-to-b from-brand/15 to-navy-700/60 p-4 sm:p-8">
                                 <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${noleggio ? "bg-brand text-white" : isNuovo ? "bg-white text-navy" : "bg-navy/90 text-slate-100 border border-white/25"}`}>
                                     {noleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
                                     {noleggio ? "Noleggio" : isNuovo ? "Nuovo · Marketplace" : `Usato · ${a.stato || "Buono"}`}
@@ -147,8 +148,15 @@ export default function AnnuncioDettaglio() {
                                         Venduto
                                     </span>
                                 )}
-                                <h1 className="mt-3 font-display font-black text-2xl sm:text-3xl text-white tracking-tight" data-testid="annuncio-titolo">{a.titolo}</h1>
+                                <h1 className="mt-3 font-display font-black text-2xl sm:text-3xl text-white tracking-tight break-words" data-testid="annuncio-titolo">{a.titolo}</h1>
                                 <p className="mt-3 font-display font-black text-3xl text-brand" data-testid="annuncio-prezzo">{priceInfo ? priceInfo.text : prezzoLabel(a)}</p>
+                                <PrezzoIvaLine
+                                    prezzo={a.prezzo}
+                                    ivaInclusa={Boolean(a.iva_inclusa)}
+                                    chiediInfo={Boolean(priceInfo?.isChiediInfo)}
+                                    unitLabel={noleggio ? (a.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                                    className="mt-1 text-xs"
+                                />
                                 {a.recensioni > 0 && (
                                     <p className="mt-2 flex items-center gap-1.5 text-sm text-slate-300" data-testid="annuncio-detail-rating">
                                         <Star className="h-4 w-4 fill-current text-brand" />
@@ -197,16 +205,16 @@ export default function AnnuncioDettaglio() {
                                         )}
                                         {mailHref && (
                                             <Button asChild data-testid="annuncio-email-button"
-                                                className="mt-3 w-full rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold">
+                                                className="mt-3 w-full h-auto min-h-10 py-2.5 px-3 rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold whitespace-normal break-all text-left">
                                                 <a href={mailHref}>
-                                                    <Mail className="h-4 w-4 mr-2" /> Invia Email a {emailVenditore}
+                                                    <Mail className="h-4 w-4 mr-2 shrink-0" /> Invia Email a {emailVenditore}
                                                 </a>
                                             </Button>
                                         )}
                                         {telefono && (
                                             <Button asChild data-testid="annuncio-chiama-button"
-                                                className="mt-3 w-full rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold">
-                                                <a href={`tel:${telefono.replace(/\s/g, "")}`}><Phone className="h-4 w-4 mr-2" /> Chiama {telefono}</a>
+                                                className="mt-3 w-full h-auto min-h-10 py-2.5 px-3 rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand font-semibold whitespace-normal break-words text-left">
+                                                <a href={`tel:${telefono.replace(/\s/g, "")}`}><Phone className="h-4 w-4 mr-2 shrink-0" /> Chiama {telefono}</a>
                                             </Button>
                                         )}
                                         <p className="mt-3 text-xs text-slate-500 flex items-center gap-1.5">

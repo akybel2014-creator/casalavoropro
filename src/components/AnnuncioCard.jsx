@@ -6,6 +6,7 @@ import { BlurImage } from "@/components/BlurImage";
 import { optimizeRemoteImg } from "@/lib/img";
 
 import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl, normalizeItalianPhoneForWhatsApp } from "@/lib/serviceCategories";
+import { PrezzoIvaLine } from "@/components/PrezzoIva";
 
 export const FILES_BASE = "/api/files/";
 const PLACEHOLDER = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?crop=entropy&cs=srgb&auto=format&q=70&w=700";
@@ -88,7 +89,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 
                 {/* Badge tipologia / condizione */}
                 <span
-                    className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-md ${
+                    className={`absolute top-3 left-3 max-w-[calc(100%-3.75rem)] truncate inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-md ${
                         isNoleggio
                             ? "bg-brand text-white"
                             : isNuovo
@@ -96,7 +97,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                               : "bg-navy/90 text-slate-100 border border-white/25"
                     }`}
                 >
-                    {isNoleggio ? <Truck className="h-3 w-3" /> : isNuovo ? <Package className="h-3 w-3" /> : <Recycle className="h-3 w-3" />}
+                    {isNoleggio ? <Truck className="h-3 w-3 shrink-0" /> : isNuovo ? <Package className="h-3 w-3 shrink-0" /> : <Recycle className="h-3 w-3 shrink-0" />}
                     {isNoleggio
                         ? a.categoria || "Noleggio"
                         : isNuovo
@@ -218,9 +219,9 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                 )}
 
                 {/* Prezzo e Pulsanti Rapidi di Contatto */}
-                <div className="mt-auto pt-4 flex flex-col gap-3 border-t border-white/5">
-                    <div className="flex items-center justify-between gap-2">
-                        <div>
+                <div className="mt-auto pt-4 flex flex-col gap-3 border-t border-white/5 min-w-0">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
                             <span className="text-[10px] uppercase font-bold text-slate-500 block">
                                 {isNoleggio ? "Tariffa" : "Prezzo"}
                             </span>
@@ -232,12 +233,20 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                                     {priceInfo.text}
                                 </span>
                             ) : (
-                                <span
-                                    className="font-display font-black text-brand text-lg whitespace-nowrap"
-                                    data-testid={`annuncio-price-${a.id}`}
-                                >
-                                    {priceInfo.text}
-                                </span>
+                                <>
+                                    <span
+                                        className="font-display font-black text-brand text-lg whitespace-nowrap"
+                                        data-testid={`annuncio-price-${a.id}`}
+                                    >
+                                        {priceInfo.text}
+                                    </span>
+                                    <PrezzoIvaLine
+                                        prezzo={a.prezzo}
+                                        ivaInclusa={Boolean(a.iva_inclusa)}
+                                        chiediInfo={priceInfo.isChiediInfo}
+                                        unitLabel={isNoleggio ? (priceInfo.unitLabel?.replace(/^\/\s*/, "") || "giorno") : ""}
+                                    />
+                                </>
                             )}
                         </div>
                         <Button

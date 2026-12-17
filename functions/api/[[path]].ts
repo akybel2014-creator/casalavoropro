@@ -6,6 +6,7 @@ import {
   getNeonConnectionString,
   serverEnv,
 } from "../../server/env.ts";
+import { getMediaHealthStatus } from "../../server/media.ts";
 import {
   generateTemporaryPassword,
   isValidEmail,
@@ -19,6 +20,7 @@ import {
 } from "../../server/email.ts";
 import {
   ALLOWED_IMPORT_TABLES,
+  AZIENDA_HERO_SUMMARY_COLUMNS,
   CATEGORIE_ANNUNCI_CORE,
   CATEGORY_SYNONYMS_SERVER,
   type GeoJsonPoint,
@@ -28,6 +30,7 @@ import {
   NEON_SCHEMA_STATEMENTS,
   type NeonSchemaMeta,
   type NormalizedMarketplaceProduct,
+  PROFILO_PUBLIC_SAFE_COLUMNS,
   type ParsedCompanySaleProduct,
   REGISTERED_AZIENDA_SQL,
   REQUIRED_SCHEMA_COLUMNS,
@@ -58,6 +61,7 @@ import {
   isIntegerColumn,
   isJsonColumn,
   isNeonConfiguredCore,
+  isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
   mapAziendaRow,
@@ -74,8 +78,10 @@ import {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
+  normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
+  normalizeIvaInclusaCore,
   normalizeJsonb,
   normalizeMarketplaceProductInput,
   normalizeNoleggioPricingCore,
@@ -86,6 +92,7 @@ import {
   normalizeTextArray,
   nowIsoCore,
   parseCompanySaleProductInputCore,
+  parseImageDataUrlCore,
   parseImportPayload,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
@@ -103,6 +110,26 @@ let schemaInitializedForConn: string | null = null;
 let cachedSchemaMetaEdge: { conn: string; meta: NeonSchemaMeta } | null = null;
 let schemaInitPromiseEdge: { conn: string; promise: Promise<any> } | null = null;
 let lastForceVerifyAtEdge = 0;
+const NEON_QUOTA_COOLDOWN_MS = 60_000;
+let quotaBlockedUntilEdgeMs = 0;
+
+function createQuotaCooldownErrorEdge() {
+  const err: any = new Error("Quota temporanea database Neon raggiunta. Riprova tra poco.");
+  err.status = 402;
+  err.code = "NEON_QUOTA_EXCEEDED";
+  return err;
+}
+
+function recordQuotaErrorEdgeIfNeeded(err: any): boolean {
+  if (isNeonQuotaErrorCore(err)) {
+    quotaBlockedUntilEdgeMs = Date.now() + NEON_QUOTA_COOLDOWN_MS;
+    if (err && typeof err === "object") {
+      err.status = 402;
+    }
+    return true;
+  }
+  return false;
+}
 
 function getSqlClient() {
   const rawConn = getNeonConnectionString();
@@ -131,6 +158,9 @@ async function fetchEdgeSchemaMeta(sql: any, conn: string): Promise<NeonSchemaMe
 }
 
 async function ensureNeonSchemaEdge(forceVerify = false) {
+  if (Date.now() < quotaBlockedUntilEdgeMs) {
+    throw createQuotaCooldownErrorEdge();
+  }
   const client = getSqlClient();
   if (!client) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
@@ -173,6 +203,9 @@ async function ensureNeonSchemaEdge(forceVerify = false) {
       cachedSchemaMetaEdge = null;
       lastForceVerifyAtEdge = Date.now();
       return sql;
+    } catch (err) {
+      recordQuotaErrorEdgeIfNeeded(err);
+      throw err;
     } finally {
       if (schemaInitPromiseEdge?.promise === runPromise) {
         schemaInitPromiseEdge = null;
@@ -198,6 +231,9 @@ async function getEdgeSchemaMeta(): Promise<NeonSchemaMeta | null> {
 }
 
 async function edgeQuery(text: string, params: any[] = []): Promise<{ rows: any[]; rowCount?: number; [key: string]: any }> {
+  if (Date.now() < quotaBlockedUntilEdgeMs) {
+    throw createQuotaCooldownErrorEdge();
+  }
   const client = getSqlClient();
   if (!client) {
     throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
@@ -210,6 +246,9 @@ async function edgeQuery(text: string, params: any[] = []): Promise<{ rows: any[
       "Neon edge query"
     );
   } catch (err: any) {
+    if (recordQuotaErrorEdgeIfNeeded(err)) {
+      throw err;
+    }
     const code = String(err?.code || err?.pgCode || err?.sourceError?.code || "").toUpperCase();
     const msg = String(err?.message || "").toLowerCase();
     const isMissingSchema =
@@ -407,7 +446,9 @@ function getEdgeRequestOrigin(req: Request): string {
 function jsonRes(data: unknown, status = 200, extraHeaders?: Headers): Response {
   const headers = new Headers(extraHeaders);
   headers.set("Content-Type", "application/json; charset=utf-8");
-  headers.set("Cache-Control", "no-store");
+  if (!headers.has("Cache-Control")) {
+    headers.set("Cache-Control", "no-store");
+  }
   return new Response(JSON.stringify(data), { status, headers });
 }
 
@@ -624,24 +665,40 @@ function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boo
   return false;
 }
 
-async function fetchActiveAziendeAndProfiliEdge(dropOwner = true) {
+const HERO_STATS_EDGE_TTL_MS = 45_000;
+let heroStatsCacheEdge: { payload: any; expiresAt: number } | null = null;
+
+async function fetchActiveAziendeAndProfiliEdge(dropOwner = true, heroSummaryOnly = false) {
+  const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
   const [aziendeRows, profiliRows] = await Promise.all([
-    edgeQuery(`SELECT * FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`)
-      .then((r) => r.rows || [])
-      .catch(() =>
-        edgeQuery(`SELECT * FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
-          .catch(() => [] as any[])
-      ),
     edgeQuery(
-      `SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
+      `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
     )
       .then((r) => r.rows || [])
-      .catch(() =>
-        edgeQuery(`SELECT * FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`)
+      .catch((err) => {
+        if (isNeonQuotaErrorCore(err)) throw err;
+        return edgeQuery(`SELECT ${aziendaCols} FROM aziende`)
+          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
+          .catch((innerErr) => {
+            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+            return [] as any[];
+          });
+      }),
+    edgeQuery(
+      `SELECT ${PROFILO_PUBLIC_SAFE_COLUMNS} FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
+    )
+      .then((r) => r.rows || [])
+      .catch((err) => {
+        if (isNeonQuotaErrorCore(err)) throw err;
+        return edgeQuery(
+          `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`
+        )
           .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
-          .catch(() => [] as any[])
-      ),
+          .catch((innerErr) => {
+            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+            return [] as any[];
+          });
+      }),
   ]);
   return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
 }
@@ -924,6 +981,115 @@ async function storeFileBlobsBatchEdge(
   return entries;
 }
 
+async function externalizeImageDataUrlEdge(
+  rawUrl: string | null | undefined,
+  prefix: string,
+  ownerId = "admin",
+  fallbackFilename = "immagine.webp"
+): Promise<string | null> {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return null;
+  const parsed = parseImageDataUrlCore(clean);
+  if (!parsed) return clean;
+  try {
+    const ext = ALLOWED_IMG_MIMES_EDGE[parsed.mime] || parsed.ext || "webp";
+    const bytes = Uint8Array.from(Buffer.from(parsed.base64, "base64"));
+    const entries = await storeFileBlobsBatchEdge(ownerId, [
+      {
+        prefix,
+        bytes,
+        mimeType: parsed.mime,
+        filename: fallbackFilename.endsWith(`.${ext}`) ? fallbackFilename : `${fallbackFilename}.${ext}`,
+        isPublic: true,
+      },
+    ]);
+    return entries[0]?.path ? `/api/files/${entries[0].path}` : clean;
+  } catch {
+    return clean;
+  }
+}
+
+async function externalizeFotoArrayEdge(
+  rawFoto: unknown,
+  prefix: string,
+  ownerId = "admin"
+): Promise<Array<{ id: string; path: string; filename: string }>> {
+  const arr = normalizeJsonb(rawFoto, [], "foto") as Array<any>;
+  const out: Array<{ id: string; path: string; filename: string }> = [];
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i];
+    const rawPath = typeof item === "string" ? item : String(item?.path || item?.url || "").trim();
+    if (!rawPath) continue;
+    const fname = typeof item === "object" && item?.filename ? String(item.filename) : `foto-${i + 1}.webp`;
+    const resolved = await externalizeImageDataUrlEdge(rawPath, prefix, ownerId, fname);
+    if (!resolved) continue;
+    out.push({
+      id: typeof item === "object" && item?.id ? String(item.id) : `foto-${i + 1}`,
+      path: resolved,
+      filename: fname,
+    });
+  }
+  return out;
+}
+
+async function findDuplicateMercatinoEdge(params: {
+  titolo: string;
+  aziendaId?: string | null;
+  ownerId?: string | null;
+  venditorePrivato?: boolean;
+  excludeId?: string | null;
+}) {
+  const key = normalizeDuplicateTitleKeyCore(params.titolo);
+  if (!key) return null;
+  const excludeId = params.excludeId ? String(params.excludeId).trim() : "";
+
+  if (params.venditorePrivato) {
+    if (!params.ownerId) return null;
+    const { rows } = await edgeQuery(
+      `SELECT id, titolo FROM mercatino WHERE venditore_privato = TRUE AND owner_id::text = $1`,
+      [String(params.ownerId)]
+    );
+    return (
+      rows.find(
+        (r: any) =>
+          (!excludeId || String(r.id) !== excludeId) &&
+          normalizeDuplicateTitleKeyCore(String(r.titolo || "")) === key
+      ) || null
+    );
+  }
+
+  const azId = params.aziendaId ? String(params.aziendaId).trim() : "";
+  const ownerId = params.ownerId ? String(params.ownerId).trim() : "";
+  if (!azId && !ownerId) return null;
+
+  const { rows } = await edgeQuery(
+    `SELECT id, titolo FROM mercatino
+     WHERE ($1 <> '' AND azienda_id::text = $1)
+        OR ($2 <> '' AND COALESCE(venditore_privato, FALSE) = FALSE AND owner_id::text = $2)`,
+    [azId, ownerId]
+  );
+  const foundMerc = rows.find(
+    (r: any) =>
+      (!excludeId || String(r.id) !== excludeId) &&
+      normalizeDuplicateTitleKeyCore(String(r.titolo || "")) === key
+  );
+  if (foundMerc) return foundMerc;
+
+  if (azId) {
+    const pmRows = await edgeQuery(
+      `SELECT id, titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`,
+      [azId]
+    ).catch(() => ({ rows: [] as any[] }));
+    const foundPm = pmRows.rows.find(
+      (r: any) =>
+        (!excludeId || `pm-${r.id}` !== excludeId) &&
+        normalizeDuplicateTitleKeyCore(String(r.titolo || "")) === key
+    );
+    if (foundPm) return { id: `pm-${foundPm.id}`, titolo: foundPm.titolo };
+  }
+  return null;
+}
+
 async function notifyEdge(userId: string, titolo: string, testo: string, link = "") {
   if (!userId) return;
   await edgeQuery(
@@ -1117,6 +1283,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         database: isNeonConfiguredCore() ? "neon" : "not_configured",
         runtime: "cloudflare-pages",
       });
+    }
+
+    if (method === "GET" && path === "/media/health") {
+      const status = await getMediaHealthStatus({
+        runtime: "cloudflare-pages",
+        envOverride: context.env,
+        queryFn: edgeQuery,
+      });
+      return jsonRes(status, status.ok ? 200 : 503);
     }
 
     // 2. Admin Neon Import & Diagnostics
@@ -1468,6 +1643,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const rawZoneList = parseArrayField(b.zone);
         const rawProdotti = Array.isArray(b.prodotti) ? b.prodotti : [];
         const parsedProdotti: ParsedCompanySaleProduct[] = [];
+        const seenProdTitles = new Set<string>();
         for (let i = 0; i < rawProdotti.length; i++) {
           const check = parseCompanySaleProductInputCore(rawProdotti[i], i, {
             defaultZone: rawZoneList[0] || "",
@@ -1478,6 +1654,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             return jsonRes({ detail: check.error }, 400);
           }
           if (check.data) {
+            const dupKey = normalizeDuplicateTitleKeyCore(check.data.titolo);
+            if (!dupKey || seenProdTitles.has(dupKey)) continue;
+            seenProdTitles.add(dupKey);
             parsedProdotti.push(check.data);
           }
         }
@@ -1513,8 +1692,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const sito = String(b.sito || "").trim();
         const whatsapp = String(b.whatsapp || "").trim();
         const logoRaw = b.logo_url ?? b.logo;
-        const logoUrl = logoRaw ? String(logoRaw).trim() : null;
-        const foto = normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto");
+        const logoUrl = await externalizeImageDataUrlEdge(
+          logoRaw ? String(logoRaw).trim() : null,
+          `aziende/${id}/logo`,
+          "admin",
+          "logo.webp"
+        );
+        const foto = await externalizeFotoArrayEdge(
+          b.foto ?? b.work_photos ?? b.portfolio,
+          `aziende/${id}/foto`,
+          "admin"
+        );
         const rawVerified = b.verified ?? b.verificato ?? b.verificata ?? b.is_verified;
         const verified = rawVerified !== undefined ? Boolean(rawVerified) : false;
         const suspended =
@@ -1631,6 +1819,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           ]
         );
 
+        for (const rev of parsedReviews) {
+          if (rev.avatar_url) {
+            rev.avatar_url = await externalizeImageDataUrlEdge(
+              rev.avatar_url,
+              `reviews/${id}`,
+              "admin",
+              "avatar.webp"
+            );
+          }
+        }
         const insertedReviewRows = await insertCompanyReviewsBatchEdge(schemaMeta, id, nome, parsedReviews);
         const insertedReviews: any[] = insertedReviewRows.map((row) => mapCompanyReviewRow(row));
         if (parsedReviews.length > 0) {
@@ -1646,19 +1844,24 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const prodCatId = await resolveProductCategoryIdEdge(prod.categoria_slug);
           const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", id, { allowNull: true });
           const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", ownerId, { allowNull: true });
+          const extFoto = await externalizeFotoArrayEdge(prod.foto, `noleggio/${id}`, ownerId || "admin");
+          const extImg =
+            (await externalizeImageDataUrlEdge(prod.immagine_url, `noleggio/${id}`, ownerId || "admin", "prodotto.webp")) ||
+            extFoto[0]?.path ||
+            null;
           const prodRes = await edgeQuery(
             `INSERT INTO mercatino (
                id, tipo, titolo, descrizione, categoria, sottocategoria,
                categoria_id, categoria_slug, categoria_path, comune, zona,
-               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+               prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
                azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
                venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
              ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10, $11,
-               $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
-               $21, $22, $23, $24, $25, $26, $27,
-               FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+               $12, $13, $14, $15, $16, $17, $18, $19, NULL, $20, $21, FALSE,
+               $22, $23, $24, $25, $26, $27, $28,
+               FALSE, $29, $30, $31::jsonb, TRUE, $32::timestamptz
              )
              RETURNING *`,
             [
@@ -1674,6 +1877,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               prod.comune,
               prod.zona,
               prod.prezzo,
+              Boolean(prod.iva_inclusa),
               prod.unita,
               prod.unita,
               prod.modalita_prezzo,
@@ -1690,8 +1894,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               prod.telefono_whatsapp || whatsapp || telefono,
               prod.email_contatto || email || pec,
               prodOwnerId,
-              prod.immagine_url,
-              JSON.stringify(prod.foto),
+              extImg,
+              JSON.stringify(extFoto),
               createdAt,
             ]
           );
@@ -1904,7 +2108,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ? "verificata"
               : "pending";
         const nextVerifiedAt = nextVerified ? cur.verified_at || nowIsoCore() : null;
-        const nextLogoUrl =
+        const rawLogoUrl =
           b.logo_url !== undefined
             ? b.logo_url
               ? String(b.logo_url).trim()
@@ -1914,10 +2118,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 ? String(b.logo).trim()
                 : null
               : cur.logo_url || null;
-        const nextFoto =
+        const nextLogoUrl = await externalizeImageDataUrlEdge(
+          rawLogoUrl,
+          `aziende/${aziendaId}/logo`,
+          "admin",
+          "logo.webp"
+        );
+        const rawNextFoto =
           b.foto !== undefined || b.work_photos !== undefined || b.portfolio !== undefined
-            ? normalizeJsonb(b.foto ?? b.work_photos ?? b.portfolio, [], "foto")
-            : normalizeJsonb(cur.foto, [], "foto");
+            ? b.foto ?? b.work_photos ?? b.portfolio
+            : cur.foto;
+        const nextFoto = await externalizeFotoArrayEdge(rawNextFoto, `aziende/${aziendaId}/foto`, "admin");
         const rawNextPlan = b.plan ?? b.piano;
         const nextPremium =
           b.is_premium !== undefined
@@ -2081,24 +2292,44 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         const insertedProdotti: any[] = [];
+        const seenPatchProdTitles = new Set<string>();
         for (const prod of parsedProdotti) {
+          const batchKey = normalizeDuplicateTitleKeyCore(prod.titolo);
+          if (!batchKey || seenPatchProdTitles.has(batchKey)) continue;
+          seenPatchProdTitles.add(batchKey);
+          const dup = await findDuplicateMercatinoEdge({
+            titolo: prod.titolo,
+            aziendaId,
+            ownerId: nextOwnerId,
+          });
+          if (dup) continue;
           const prodId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true })!;
           const prodCatId = await resolveProductCategoryIdEdge(prod.categoria_slug);
           const prodAzId = adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", aziendaId, { allowNull: true });
           const prodOwnerId = adaptIdForColumn(schemaMeta, "mercatino", "owner_id", nextOwnerId, { allowNull: true });
+          const extFoto = await externalizeFotoArrayEdge(prod.foto, `noleggio/${aziendaId}`, nextOwnerId || "admin");
+          const extImg =
+            (await externalizeImageDataUrlEdge(
+              prod.immagine_url,
+              `noleggio/${aziendaId}`,
+              nextOwnerId || "admin",
+              "prodotto.webp"
+            )) ||
+            extFoto[0]?.path ||
+            null;
           const prodRes = await edgeQuery(
             `INSERT INTO mercatino (
                id, tipo, titolo, descrizione, categoria, sottocategoria,
                categoria_id, categoria_slug, categoria_path, comune, zona,
-               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+               prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
                azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
                venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
              ) VALUES (
                $1, $2, $3, $4, $5, $6,
                $7, $8, $9, $10, $11,
-               $12, $13, $14, $15, $16, $17, $18, NULL, $19, $20, FALSE,
-               $21, $22, $23, $24, $25, $26, $27,
-               FALSE, $28, $29, $30::jsonb, TRUE, $31::timestamptz
+               $12, $13, $14, $15, $16, $17, $18, $19, NULL, $20, $21, FALSE,
+               $22, $23, $24, $25, $26, $27, $28,
+               FALSE, $29, $30, $31::jsonb, TRUE, $32::timestamptz
              )
              RETURNING *`,
             [
@@ -2114,6 +2345,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               prod.comune,
               prod.zona,
               prod.prezzo,
+              Boolean(prod.iva_inclusa),
               prod.unita,
               prod.unita,
               prod.modalita_prezzo,
@@ -2130,8 +2362,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               prod.telefono_whatsapp || String(b.whatsapp !== undefined ? b.whatsapp : cur.whatsapp || "") || nextTelefono,
               prod.email_contatto || nextEmail || nextPec,
               prodOwnerId,
-              prod.immagine_url,
-              JSON.stringify(prod.foto),
+              extImg,
+              JSON.stringify(extFoto),
               nowIsoCore(),
             ]
           );
@@ -2729,8 +2961,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           unita_misura: b.unita_misura,
           modalita_prezzo: b.modalita_prezzo,
           chiedi_info: b.chiedi_info,
+          iva_inclusa: b.iva_inclusa,
         });
         const prezzo = pricing.prezzo;
+        const ivaInclusa = pricing.iva_inclusa;
         const defaultCat = isNoleggio ? "Edilizia" : "Vendita & Usato";
 
         const catFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria || defaultCat, b.sottocategoria, b.categoria_slug);
@@ -2779,8 +3013,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         if (!telefonoWhatsapp) telefonoWhatsapp = contattoTelefono || aziendaTelefono;
 
-        const foto = normalizeJsonb(b.foto, [], "foto");
-        const immagineUrl = b.immagine_url ? String(b.immagine_url).trim() : foto[0]?.path || null;
+        const duplicateItem = await findDuplicateMercatinoEdge({
+          titolo,
+          aziendaId: venditorePrivato ? null : rawAziendaId,
+          ownerId: rawOwnerId,
+          venditorePrivato,
+        });
+        if (duplicateItem) {
+          return jsonRes(
+            { detail: `Articolo duplicato: esiste già "${duplicateItem.titolo}" per questa azienda.` },
+            409
+          );
+        }
+
+        const azFolder = (rawAziendaId || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+        const foto = await externalizeFotoArrayEdge(b.foto, `noleggio/${azFolder}`, rawOwnerId || "admin");
+        const immagineUrl =
+          (await externalizeImageDataUrlEdge(
+            b.immagine_url ? String(b.immagine_url).trim() : null,
+            `noleggio/${azFolder}`,
+            rawOwnerId || "admin",
+            "prodotto.webp"
+          )) ||
+          foto[0]?.path ||
+          null;
         const id = adaptIdForColumn(schemaMeta, "mercatino", "id", b.id, { allowNull: false, generateIfEmpty: true })!;
         const aziendaIdParam = venditorePrivato
           ? null
@@ -2793,15 +3049,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
+             prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, cauzione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_by_admin, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-             $23, $24, $25, $26, $27, $28, $29,
-             $30, $31, $32, $33::jsonb, TRUE, $34::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+             $24, $25, $26, $27, $28, $29, $30,
+             $31, $32, $33, $34::jsonb, TRUE, $35::timestamptz
            )
            RETURNING *`,
           [
@@ -2817,6 +3073,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             comune,
             zona,
             prezzo,
+            ivaInclusa,
             unita,
             unita,
             pricing.modalita_prezzo,
@@ -2896,6 +3153,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
                 modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
                 chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+                iva_inclusa: b.iva_inclusa !== undefined ? b.iva_inclusa : cur.iva_inclusa,
               })
             : normalizeNoleggioPricingCore({
                 tipo: nextTipo,
@@ -2917,8 +3175,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                     : hasExplicitSalePrice
                       ? false
                       : cur.chiedi_info,
+                iva_inclusa: b.iva_inclusa !== undefined ? b.iva_inclusa : cur.iva_inclusa,
               });
         const nextPrezzo = pricing.prezzo;
+        const nextIvaInclusa = pricing.iva_inclusa;
         const nextAttivo = b.attivo !== undefined ? Boolean(b.attivo) : Boolean(cur.attivo ?? true);
         const nextDisponibile =
           b.disponibile !== undefined
@@ -2976,10 +3236,39 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           ? null
           : adaptIdForColumn(schemaMeta, "mercatino", "azienda_id", nextAziendaId, { allowNull: true });
 
+        if (b.titolo !== undefined || b.azienda_id !== undefined) {
+          const duplicateItem = await findDuplicateMercatinoEdge({
+            titolo: nextTitolo,
+            aziendaId: nextVenditorePrivato ? null : nextAziendaId,
+            ownerId: cur.owner_id ? String(cur.owner_id) : null,
+            venditorePrivato: nextVenditorePrivato,
+            excludeId: annuncioId,
+          });
+          if (duplicateItem) {
+            return jsonRes(
+              { detail: `Articolo duplicato: esiste già "${duplicateItem.titolo}" per questa azienda.` },
+              409
+            );
+          }
+        }
+
         const nextUnita = pricing.unita;
-        const nextFoto = b.foto !== undefined ? normalizeJsonb(b.foto, [], "foto") : cur.foto || [];
-        const nextImmagineUrl =
+        const azFolder = (nextAziendaId || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+        const nextFoto =
+          b.foto !== undefined
+            ? await externalizeFotoArrayEdge(b.foto, `noleggio/${azFolder}`, cur.owner_id ? String(cur.owner_id) : "admin")
+            : await externalizeFotoArrayEdge(cur.foto, `noleggio/${azFolder}`, cur.owner_id ? String(cur.owner_id) : "admin");
+        const rawImgUrl =
           b.immagine_url !== undefined ? (b.immagine_url ? String(b.immagine_url).trim() : null) : cur.immagine_url || null;
+        const nextImmagineUrl =
+          (await externalizeImageDataUrlEdge(
+            rawImgUrl,
+            `noleggio/${azFolder}`,
+            cur.owner_id ? String(cur.owner_id) : "admin",
+            "prodotto.webp"
+          )) ||
+          nextFoto[0]?.path ||
+          null;
         const nextComune = b.comune !== undefined ? String(b.comune).trim() : b.zona !== undefined ? String(b.zona).trim() : cur.comune || "";
         const nextZona = b.zona !== undefined ? String(b.zona).trim() : b.comune !== undefined ? String(b.comune).trim() : cur.zona || nextComune;
         const nextCauzione =
@@ -3019,27 +3308,28 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              comune = $9,
              zona = $10,
              prezzo = $11,
-             unita = $12,
-             unita_misura = $12,
-             modalita_prezzo = $13,
-             chiedi_info = $14,
-             stato = $15,
-             condizione = $16,
-             cauzione = $17,
-             disponibile = $18,
-             attivo = $19,
-             venduto = $20,
-             azienda_id = $21,
-             azienda_nome = $22,
-             azienda_verified = $23,
-             azienda_telefono = $24,
-             contatto_telefono = $25,
-             telefono_whatsapp = $26,
-             email_contatto = $27,
-             venditore_privato = $28,
-             immagine_url = $29,
-             foto = $30::jsonb
-           WHERE id::text = $31
+             iva_inclusa = $12,
+             unita = $13,
+             unita_misura = $13,
+             modalita_prezzo = $14,
+             chiedi_info = $15,
+             stato = $16,
+             condizione = $17,
+             cauzione = $18,
+             disponibile = $19,
+             attivo = $20,
+             venduto = $21,
+             azienda_id = $22,
+             azienda_nome = $23,
+             azienda_verified = $24,
+             azienda_telefono = $25,
+             contatto_telefono = $26,
+             telefono_whatsapp = $27,
+             email_contatto = $28,
+             venditore_privato = $29,
+             immagine_url = $30,
+             foto = $31::jsonb
+           WHERE id::text = $32
            RETURNING *`,
           [
             nextTipo,
@@ -3053,6 +3343,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextComune,
             nextZona,
             nextPrezzo,
+            nextIvaInclusa,
             nextUnita,
             pricing.modalita_prezzo,
             pricing.chiedi_info,
@@ -3174,6 +3465,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const azRes = await edgeQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
           if (azRes.rows[0]?.nome) aziendaNome = String(azRes.rows[0].nome).trim();
         }
+        if (rev.avatar_url) {
+          rev.avatar_url = await externalizeImageDataUrlEdge(
+            rev.avatar_url,
+            `reviews/${aziendaId || "general"}`,
+            "admin",
+            "avatar.webp"
+          );
+        }
         const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
 
         const inserted = useAutoId
@@ -3236,8 +3535,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         const nextAuthorMeta =
           b.author_meta !== undefined ? (b.author_meta ? String(b.author_meta).trim() : null) : cur.author_meta || null;
-        const nextAvatarUrl =
+        const rawNextAvatarUrl =
           b.avatar_url !== undefined ? (b.avatar_url ? String(b.avatar_url).trim() : null) : cur.avatar_url || null;
+        const nextAvatarUrl = await externalizeImageDataUrlEdge(
+          rawNextAvatarUrl,
+          `reviews/${nextAziendaId || "general"}`,
+          "admin",
+          "avatar.webp"
+        );
         const nextPositiva =
           b.positiva !== undefined ? (b.positiva ? String(b.positiva).trim() : null) : cur.positiva || null;
         const nextLocation =
@@ -3421,10 +3726,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
             const sql = await ensureNeonSchemaEdge();
             const schemaMeta = await getEdgeSchemaMeta();
+            let skippedDuplicates = 0;
+            let rowsToImport = normalized;
             if (table === "aziende") {
               const geoCache = new Map<string, GeoJsonPoint | null>();
               let geoAttempts = 0;
               for (const row of normalized) {
+                if (row.logo_url) {
+                  row.logo_url = await externalizeImageDataUrlEdge(
+                    row.logo_url,
+                    `aziende/${row.id || "import"}/logo`,
+                    "admin",
+                    "logo.webp"
+                  );
+                }
+                if (Array.isArray(row.foto) && row.foto.length > 0) {
+                  row.foto = await externalizeFotoArrayEdge(row.foto, `aziende/${row.id || "import"}/foto`, "admin");
+                }
                 if (row.location) continue;
                 if (geoAttempts >= 12) break;
                 geoAttempts++;
@@ -3509,14 +3827,57 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                   // ignora se lettura aziende fallisce
                 }
               }
+
+              const existingRows = await edgeQuery(
+                `SELECT id, azienda_id, owner_id, venditore_privato, titolo FROM mercatino`
+              ).catch(() => ({ rows: [] as any[] }));
+              const seenMercKeys = new Set<string>();
+              for (const er of existingRows.rows) {
+                const scope = er.venditore_privato
+                  ? `priv:${er.owner_id || ""}`
+                  : `az:${er.azienda_id || er.owner_id || ""}`;
+                const tKey = normalizeDuplicateTitleKeyCore(String(er.titolo || ""));
+                if (tKey) seenMercKeys.add(`${scope}::${tKey}`);
+              }
+              const dedupedRows: any[] = [];
+              for (const row of normalized) {
+                const scope = row.venditore_privato
+                  ? `priv:${row.owner_id || ""}`
+                  : `az:${row.azienda_id || row.owner_id || ""}`;
+                const tKey = normalizeDuplicateTitleKeyCore(String(row.titolo || ""));
+                const composite = `${scope}::${tKey}`;
+                if (tKey && seenMercKeys.has(composite)) {
+                  skippedDuplicates++;
+                  continue;
+                }
+                if (tKey) seenMercKeys.add(composite);
+                const folder = String(row.azienda_id || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+                if (Array.isArray(row.foto) && row.foto.length > 0) {
+                  row.foto = await externalizeFotoArrayEdge(row.foto, `noleggio/${folder}`, String(row.owner_id || "admin"));
+                }
+                if (row.immagine_url) {
+                  row.immagine_url =
+                    (await externalizeImageDataUrlEdge(
+                      row.immagine_url,
+                      `noleggio/${folder}`,
+                      String(row.owner_id || "admin"),
+                      "prodotto.webp"
+                    )) ||
+                    row.foto?.[0]?.path ||
+                    null;
+                }
+                dedupedRows.push(row);
+              }
+              rowsToImport = dedupedRows;
             }
-            const statements = normalized.map((row) => buildImportStatement(table, row, mode, schemaMeta));
-            const txResults = await sql.transaction((txn) =>
-              statements.map((stmt) => txn.query(stmt.text, stmt.params))
-            );
+            const statements = rowsToImport.map((row) => buildImportStatement(table, row, mode, schemaMeta));
+            const txResults =
+              statements.length > 0
+                ? await sql.transaction((txn) => statements.map((stmt) => txn.query(stmt.text, stmt.params)))
+                : [];
 
             let imported = 0;
-            let skipped = 0;
+            let skipped = skippedDuplicates;
             for (const res of txResults) {
               if ((res.rowCount || 0) > 0) imported++;
               else skipped++;
@@ -3779,18 +4140,42 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             );
           }
 
-          const onboardCatIdMap = await resolveProductCategoryIdMapEdge(prodottiNormalizzati.map((p) => p.categoria_slug));
+          const existingPmRes = await edgeQuery(
+            `SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1 OR artigiano_id = $2`,
+            [aziendaId, artigianoId]
+          ).catch(() => ({ rows: [] as any[] }));
+          const seenPmTitles = new Set<string>(
+            existingPmRes.rows.map((r: any) => normalizeDuplicateTitleKeyCore(String(r.titolo || ""))).filter(Boolean)
+          );
+          const uniqueProdotti: NormalizedMarketplaceProduct[] = [];
+          for (const prod of prodottiNormalizzati) {
+            const key = normalizeDuplicateTitleKeyCore(prod.titolo);
+            if (!key || seenPmTitles.has(key)) continue;
+            seenPmTitles.add(key);
+            if (prod.immagine_url) {
+              prod.immagine_url =
+                (await externalizeImageDataUrlEdge(
+                  prod.immagine_url,
+                  `noleggio/${aziendaId}`,
+                  profileId || "admin",
+                  "prodotto.webp"
+                )) || prod.immagine_url;
+            }
+            uniqueProdotti.push(prod);
+          }
+
+          const onboardCatIdMap = await resolveProductCategoryIdMapEdge(uniqueProdotti.map((p) => p.categoria_slug));
           let prodottiImportati = 0;
           const BATCH_SIZE = 200;
-          for (let i = 0; i < prodottiNormalizzati.length; i += BATCH_SIZE) {
-            const batch = prodottiNormalizzati.slice(i, i + BATCH_SIZE);
+          for (let i = 0; i < uniqueProdotti.length; i += BATCH_SIZE) {
+            const batch = uniqueProdotti.slice(i, i + BATCH_SIZE);
             const placeholders: string[] = [];
             const batchParams: any[] = [];
             let idx = 1;
             for (const prod of batch) {
               const catId = prod.categoria_slug ? (onboardCatIdMap.get(prod.categoria_slug) ?? null) : null;
               placeholders.push(
-                `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+                `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
               );
               batchParams.push(
                 artigianoId,
@@ -3805,6 +4190,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 prod.stato_prodotto,
                 prod.descrizione,
                 prod.prezzo,
+                Boolean(prod.iva_inclusa),
                 prod.disponibilita,
                 prod.immagine_url
               );
@@ -3813,7 +4199,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               `INSERT INTO prodotti_marketplace (
                  artigiano_id, azienda_id, titolo, categoria, sottocategoria,
                  categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-                 descrizione, prezzo, disponibilita, immagine_url
+                 descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
                ) VALUES ${placeholders.join(", ")}`,
               batchParams
             );
@@ -3822,6 +4208,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
           let syncedReviews = 0;
           if (parsedArtReviews.length > 0) {
+            for (const rev of parsedArtReviews) {
+              if (rev.avatar_url) {
+                rev.avatar_url = await externalizeImageDataUrlEdge(
+                  rev.avatar_url,
+                  `reviews/${aziendaId}`,
+                  profileId || "admin",
+                  "avatar.webp"
+                );
+              }
+            }
             const insRevs = await insertCompanyReviewsBatchEdge(schemaMeta, aziendaId, nomeDitta, parsedArtReviews).catch(() => []);
             syncedReviews = insRevs.length;
           }
@@ -3870,8 +4266,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ avatars: [], verified_count: 0, total_count: 0, avg_rating: 4.8, total_recensioni: 0 });
       }
+      const now = Date.now();
+      const cacheHeaders = new Headers({ "Cache-Control": "public, max-age=45, stale-while-revalidate=60" });
+      if (heroStatsCacheEdge && heroStatsCacheEdge.expiresAt > now) {
+        return jsonRes(heroStatsCacheEdge.payload, 200, cacheHeaders);
+      }
       const [allItems, revRes] = await Promise.all([
-        fetchActiveAziendeAndProfiliEdge(true),
+        fetchActiveAziendeAndProfiliEdge(true, true),
         edgeQuery(
           `SELECT
              (COUNT(r.*) + COALESCE((SELECT COUNT(*)::int FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0))::int AS rev_count,
@@ -3882,7 +4283,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
            FROM recensioni r
            JOIN aziende a ON a.id::text = r.azienda_id::text
            WHERE COALESCE(a.suspended, FALSE) = FALSE`
-        ).catch(() => ({ rows: [{ rev_count: 0, rev_avg: 0 }] })),
+        ).catch((err) => {
+          if (isNeonQuotaErrorCore(err)) throw err;
+          return { rows: [{ rev_count: 0, rev_avg: 0 }] };
+        }),
       ]);
       const revAgg = revRes.rows[0] || {};
       const sortedForAvatars = [...allItems].sort((a, b) => {
@@ -3908,13 +4312,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const revAvg = Number(revAgg.rev_avg ?? 0);
       const avgRating = revAvg > 0 ? revAvg : azAvg > 0 ? azAvg : 4.8;
 
-      return jsonRes({
+      const payload = {
         avatars: sortedForAvatars.slice(0, 5),
         verified_count: verifiedCount,
         total_count: totalCount,
         avg_rating: avgRating,
         total_recensioni: totalRecensioni,
-      });
+      };
+      heroStatsCacheEdge = { payload, expiresAt: now + HERO_STATS_EDGE_TTL_MS };
+      return jsonRes(payload, 200, cacheHeaders);
     }
 
     if (path === "/stats/visits" && (method === "GET" || method === "POST")) {
@@ -4721,6 +5127,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         headers: {
           "Content-Type": String(rec.content_type || "image/jpeg"),
           "Cache-Control": isPublic ? "public, max-age=31536000, immutable" : "private, no-cache",
+          "X-Content-Type-Options": "nosniff",
         },
       });
     }
@@ -4955,7 +5362,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             `SELECT
                pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
                pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-               pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
+               pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa, pm.disponibilita,
                pm.immagine_url, pm.creato_il,
                a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
                COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
@@ -5178,6 +5585,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             END
           )::text AS modalita_prezzo,
           COALESCE(m.chiedi_info, FALSE) AS chiedi_info,
+          COALESCE(m.iva_inclusa, FALSE) AS iva_inclusa,
           m.stato::text AS stato,
           COALESCE(
             NULLIF(BTRIM(m.condizione), ''),
@@ -5233,6 +5641,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           'fisso'::text AS unita_misura,
           (CASE WHEN pm.prezzo IS NULL THEN 'chiedi_info' ELSE 'fisso' END)::text AS modalita_prezzo,
           (pm.prezzo IS NULL) AS chiedi_info,
+          COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
           (CASE
             WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
               THEN 'Buono'
@@ -5386,22 +5795,56 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         artigianoId = Number(artRes.rows[0].id);
       }
 
-      const catIdBySlug = await resolveProductCategoryIdMapEdge(normalizedItems.map((it) => it.categoria_slug));
+      const targetAziendaId = targetAz?.id || (requestedAzId || null);
+      const existingTitlesRes = targetAziendaId
+        ? await edgeQuery(
+            `SELECT titolo FROM mercatino WHERE azienda_id::text = $1
+             UNION ALL
+             SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`,
+            [String(targetAziendaId)]
+          ).catch(() => ({ rows: [] as any[] }))
+        : await edgeQuery(`SELECT titolo FROM prodotti_marketplace WHERE artigiano_id = $1`, [artigianoId]).catch(() => ({
+            rows: [] as any[],
+          }));
+      const seenBulkTitles = new Set<string>(
+        existingTitlesRes.rows.map((r: any) => normalizeDuplicateTitleKeyCore(String(r.titolo || ""))).filter(Boolean)
+      );
+      const uniqueBulkItems: NormalizedMarketplaceProduct[] = [];
+      for (const prod of normalizedItems) {
+        const key = normalizeDuplicateTitleKeyCore(prod.titolo);
+        if (!key || seenBulkTitles.has(key)) {
+          skipped++;
+          continue;
+        }
+        seenBulkTitles.add(key);
+        if (prod.immagine_url) {
+          prod.immagine_url =
+            (await externalizeImageDataUrlEdge(
+              prod.immagine_url,
+              `noleggio/${targetAziendaId || "bulk"}`,
+              user.id || "admin",
+              "prodotto.webp"
+            )) || prod.immagine_url;
+        }
+        uniqueBulkItems.push(prod);
+      }
+
+      const catIdBySlug = await resolveProductCategoryIdMapEdge(uniqueBulkItems.map((it) => it.categoria_slug));
       let imported = 0;
       const BATCH_SIZE = 200;
-      for (let i = 0; i < normalizedItems.length; i += BATCH_SIZE) {
-        const batch = normalizedItems.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < uniqueBulkItems.length; i += BATCH_SIZE) {
+        const batch = uniqueBulkItems.slice(i, i + BATCH_SIZE);
         const placeholders: string[] = [];
         const batchParams: any[] = [];
         let idx = 1;
         for (const prod of batch) {
           const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
           );
           batchParams.push(
             artigianoId,
-            targetAz?.id || (requestedAzId || null),
+            targetAziendaId,
             prod.titolo,
             prod.categoria,
             prod.sottocategoria,
@@ -5412,6 +5855,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             prod.stato_prodotto,
             prod.descrizione,
             prod.prezzo,
+            Boolean(prod.iva_inclusa),
             prod.disponibilita,
             prod.immagine_url
           );
@@ -5420,7 +5864,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `INSERT INTO prodotti_marketplace (
              artigiano_id, azienda_id, titolo, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-             descrizione, prezzo, disponibilita, immagine_url
+             descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );
@@ -5463,22 +5907,42 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
           const stato = condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
           const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
-          const incomingFoto = normalizeJsonb(b.foto, [], "foto") as any[];
+          const dupPriv = await findDuplicateMercatinoEdge({
+            titolo,
+            ownerId: user.id,
+            venditorePrivato: true,
+          });
+          if (dupPriv) {
+            return jsonRes(
+              { detail: `Articolo duplicato: esiste già "${dupPriv.titolo}" tra i tuoi annunci.` },
+              409
+            );
+          }
+          const incomingFoto = await externalizeFotoArrayEdge(b.foto, `noleggio/priv-${user.id}`, user.id);
           const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
-          const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+          const immagineUrl =
+            (await externalizeImageDataUrlEdge(
+              String(b.immagine_url || "").trim() || null,
+              `noleggio/priv-${user.id}`,
+              user.id,
+              "prodotto.webp"
+            )) ||
+            firstFotoPath ||
+            null;
+          const ivaInclusa = normalizeIvaInclusaCore(b.iva_inclusa, false);
           const inserted = await edgeQuery(
             `INSERT INTO mercatino (
                id, tipo, titolo, descrizione, categoria, sottocategoria,
                categoria_id, categoria_slug, categoria_path, comune, zona,
-               prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+               prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
                azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
                venditore_privato, owner_id, immagine_url, foto, created_at
              ) VALUES (
                $1, 'usato', $2, $3, $4, $5,
                $6, $7, $8, $9, $10,
-               $11, 'fisso', 'fisso', 'fisso', FALSE, $12, $13, TRUE, TRUE, FALSE,
-               NULL, $14, FALSE, $15, $16, $17, $18,
-               TRUE, $19, $20, $21::jsonb, $22::timestamptz
+               $11, $12, 'fisso', 'fisso', 'fisso', FALSE, $13, $14, TRUE, TRUE, FALSE,
+               NULL, $15, FALSE, $16, $17, $18, $19,
+               TRUE, $20, $21, $22::jsonb, $23::timestamptz
              ) RETURNING *`,
             [
               dbId,
@@ -5492,6 +5956,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               zona,
               zona,
               prezzo,
+              ivaInclusa,
               stato,
               condizione,
               user.name || "Venditore privato",
@@ -5534,11 +5999,24 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         unita_misura: b.unita_misura,
         modalita_prezzo: b.modalita_prezzo,
         chiedi_info: b.chiedi_info,
+        iva_inclusa: b.iva_inclusa,
       });
       const resolvedCatFields = buildResolvedAnnuncioCategoryFieldsEdge(b.categoria, b.sottocategoria, b.categoria_slug);
       if (!isValidAnnuncioCategory(resolvedCatFields.categoria || b.categoria)) return jsonRes({ detail: "Categoria non valida" }, 400);
 
       try {
+        const dupAz = await findDuplicateMercatinoEdge({
+          titolo,
+          aziendaId: String(az.id),
+          ownerId: user.id,
+          venditorePrivato: false,
+        });
+        if (dupAz) {
+          return jsonRes(
+            { detail: `Articolo duplicato: esiste già "${dupAz.titolo}" nel catalogo di questa azienda.` },
+            409
+          );
+        }
         const condizione = isNoleggio
           ? null
           : tipo === "nuovo"
@@ -5553,9 +6031,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const createdAt = nowIsoCore();
         const attivo = b.attivo !== false;
         const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
-        const incomingFoto = normalizeJsonb(b.foto, [], "foto") as any[];
+        const azFolder = String(az.id || "general").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "general";
+        const incomingFoto = await externalizeFotoArrayEdge(b.foto, `noleggio/${azFolder}`, user.id);
         const firstFotoPath = incomingFoto[0]?.path ? String(incomingFoto[0].path).trim() : "";
-        const immagineUrl = String(b.immagine_url || "").trim() || firstFotoPath || null;
+        const immagineUrl =
+          (await externalizeImageDataUrlEdge(
+            String(b.immagine_url || "").trim() || null,
+            `noleggio/${azFolder}`,
+            user.id,
+            "prodotto.webp"
+          )) ||
+          firstFotoPath ||
+          null;
         const telefonoWhatsapp = String(
           b.telefono_whatsapp ?? b.whatsapp ?? b.contatto_telefono ?? b.telefono ?? az.whatsapp ?? az.telefono ?? ""
         ).trim();
@@ -5568,15 +6055,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `INSERT INTO mercatino (
              id, tipo, titolo, descrizione, categoria, sottocategoria,
              categoria_id, categoria_slug, categoria_path, comune, zona,
-             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+             prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
              azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
              venditore_privato, owner_id, immagine_url, foto, created_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $16, $17, $18, $19, $20, FALSE,
-             $21, $22, $23, $24, $25, $26, $27,
-             FALSE, $28, $29, $30::jsonb, $31::timestamptz
+             $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, FALSE,
+             $22, $23, $24, $25, $26, $27, $28,
+             FALSE, $29, $30, $31::jsonb, $32::timestamptz
            ) RETURNING *`,
           [
             dbId,
@@ -5591,6 +6078,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             zona,
             zona,
             pricing.prezzo,
+            pricing.iva_inclusa,
             unita,
             unita,
             pricing.modalita_prezzo,
@@ -5637,7 +6125,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             `SELECT
                pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
                pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-               pm.condizione, pm.stato_prodotto, pm.prezzo,
+               pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
                pm.disponibilita, pm.immagine_url, pm.creato_il,
                a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
                COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
@@ -5748,14 +6236,33 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
           const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
 
+          const nextIvaInclusa = normalizeIvaInclusaCore(
+            b.iva_inclusa,
+            Boolean(curPm.iva_inclusa)
+          );
+          const nextTitlePm = b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo;
+          if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitlePm) !== normalizeDuplicateTitleKeyCore(String(curPm.titolo || ""))) {
+            const dupPm = await findDuplicateMercatinoEdge({
+              titolo: nextTitlePm,
+              aziendaId: curPm.azienda_id ? String(curPm.azienda_id) : (curPm.az_id ? String(curPm.az_id) : null),
+              excludeId: annuncioId,
+            });
+            if (dupPm) {
+              return jsonRes(
+                { detail: `Articolo duplicato: esiste già "${dupPm.titolo}" nel catalogo di questa azienda.` },
+                409
+              );
+            }
+          }
+
           const upd = await edgeQuery(
             `UPDATE prodotti_marketplace SET
                titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
                categoria_id = $5, categoria_slug = $6, categoria_path = $7,
-               condizione = $8, stato_prodotto = $9, prezzo = $10, disponibilita = $11
-             WHERE id = $12 RETURNING *`,
+               condizione = $8, stato_prodotto = $9, prezzo = $10, iva_inclusa = $11, disponibilita = $12
+             WHERE id = $13 RETURNING *`,
             [
-              b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
+              nextTitlePm,
               b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
               catFields.categoria || curPm.categoria,
               catFields.sottocategoria,
@@ -5765,6 +6272,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               nextCond,
               nextCond,
               b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
+              nextIvaInclusa,
               nextDisp,
               pmNumId,
             ]
@@ -5815,13 +6323,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ? String(b.email_contatto || "").trim().toLowerCase()
             : String(cur.email_contatto || "").trim().toLowerCase();
         const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
+        const nextTitoloAnn = b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo;
+        if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitoloAnn) !== normalizeDuplicateTitleKeyCore(String(cur.titolo || ""))) {
+          const dupAnn = await findDuplicateMercatinoEdge({
+            titolo: nextTitoloAnn,
+            aziendaId: cur.azienda_id ? String(cur.azienda_id) : null,
+            ownerId: cur.owner_id ? String(cur.owner_id) : null,
+            venditorePrivato: Boolean(cur.venditore_privato),
+            excludeId: annuncioId,
+          });
+          if (dupAnn) {
+            return jsonRes(
+              { detail: `Articolo duplicato: esiste già "${dupAnn.titolo}" nel catalogo.` },
+              409
+            );
+          }
+        }
         const pricing = isMarketItem
-          ? {
-              prezzo: b.prezzo !== undefined ? Number(b.prezzo) : Number(cur.prezzo),
-              unita: String(cur.unita || "fisso"),
-              modalita_prezzo: "fisso" as const,
-              chiedi_info: false,
-            }
+          ? normalizeNoleggioPricingCore({
+              tipo: String(cur.tipo || "usato"),
+              prezzo: b.prezzo !== undefined ? b.prezzo : cur.prezzo,
+              modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
+              chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+              iva_inclusa: b.iva_inclusa !== undefined ? b.iva_inclusa : cur.iva_inclusa,
+            })
           : normalizeNoleggioPricingCore({
               tipo: "noleggio",
               prezzo: b.prezzo !== undefined ? b.prezzo : b.chiedi_info === true || b.modalita_prezzo === "chiedi_info" ? null : cur.prezzo,
@@ -5829,8 +6354,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               unita_misura: b.unita_misura !== undefined ? b.unita_misura : cur.unita_misura,
               modalita_prezzo: b.modalita_prezzo !== undefined ? b.modalita_prezzo : cur.modalita_prezzo,
               chiedi_info: b.chiedi_info !== undefined ? b.chiedi_info : cur.chiedi_info,
+              iva_inclusa: b.iva_inclusa !== undefined ? b.iva_inclusa : cur.iva_inclusa,
             });
-        if (isMarketItem && (!Number.isFinite(pricing.prezzo) || Number(pricing.prezzo) < 0)) {
+        if (isMarketItem && !pricing.chiedi_info && (pricing.prezzo === null || !Number.isFinite(pricing.prezzo) || Number(pricing.prezzo) < 0)) {
           return jsonRes({ detail: "Prezzo non valido." }, 400);
         }
         const nextUnita = pricing.unita;
@@ -5862,14 +6388,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `UPDATE mercatino SET
              titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
              categoria_id = $5, categoria_slug = $6, categoria_path = $7,
-             zona = $8, comune = $9, prezzo = $10, unita = $11, unita_misura = $12,
-             modalita_prezzo = $13, chiedi_info = $14,
-             stato = $15, condizione = $16, azienda_telefono = $17, contatto_telefono = $18,
-             telefono_whatsapp = $19, email_contatto = $20,
-             attivo = $21, disponibile = $22, venduto = $23
-           WHERE id::text = $24 RETURNING *`,
+             zona = $8, comune = $9, prezzo = $10, iva_inclusa = $11, unita = $12, unita_misura = $13,
+             modalita_prezzo = $14, chiedi_info = $15,
+             stato = $16, condizione = $17, azienda_telefono = $18, contatto_telefono = $19,
+             telefono_whatsapp = $20, email_contatto = $21,
+             attivo = $22, disponibile = $23, venduto = $24
+           WHERE id::text = $25 RETURNING *`,
           [
-            b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo,
+            nextTitoloAnn,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
             catFields.categoria || cur.categoria,
             catFields.sottocategoria,
@@ -5879,6 +6405,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             nextZona,
             nextZona,
             pricing.prezzo,
+            pricing.iva_inclusa,
             nextUnita,
             nextUnita,
             pricing.modalita_prezzo,
@@ -6808,7 +7335,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           total += cnt;
         }
         return jsonRes({ total, per_risposta });
-      } catch {
+      } catch (err: any) {
+        if (isNeonQuotaErrorCore(err)) {
+          return jsonRes({ detail: sanitizePgError(err, "Quota temporanea database Neon raggiunta.") }, 402);
+        }
         return jsonRes({ total: 0, per_risposta: {} });
       }
     }
@@ -7267,7 +7797,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
     return jsonRes({ detail: "Endpoint API non trovato" }, 404);
   } catch (err: any) {
-    const status = err?.code ? 500 : 500;
+    const status = isNeonQuotaErrorCore(err)
+      ? 402
+      : Number(err?.status || err?.statusCode || 0) || 500;
     return jsonRes(
       { detail: sanitizePgError(err, err?.message || "Errore interno del server su Cloudflare Pages.") },
       status

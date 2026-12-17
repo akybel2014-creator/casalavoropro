@@ -41,6 +41,7 @@ import {
 import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import { PrenotazioniList } from "@/components/PrenotazioniList";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 const CUSTOM_SUB_VALUE = "__custom__";
@@ -56,6 +57,7 @@ const EMPTY = {
     modalita_prezzo: "giorno",
     chiedi_info: false,
     prezzo: "",
+    iva_inclusa: false,
     unita: "giorno",
     stato: "Buono",
     telefono_whatsapp: "",
@@ -108,6 +110,7 @@ function toForm(a, zoneDefault, azienda) {
         modalita_prezzo: modalita,
         chiedi_info: modalita === "chiedi_info",
         prezzo: a.prezzo !== undefined && a.prezzo !== null ? String(a.prezzo) : "",
+        iva_inclusa: Boolean(a.iva_inclusa),
         unita: modalita === "ora" ? "ora" : a.unita || a.unita_misura || "giorno",
         stato: resolvedTipo === "nuovo" ? "Nuovo" : a.stato || "Buono",
         telefono_whatsapp: a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || defaultWa,
@@ -319,6 +322,7 @@ function AnnuncioDialog({ meta, azienda, zoneDefault, annuncio, onCreated, onUpd
                 modalita_prezzo: modalita,
                 chiedi_info: isChiediInfo,
                 prezzo: isChiediInfo ? null : parsedPrice,
+                iva_inclusa: Boolean(form.iva_inclusa),
                 unita: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato: isNoleggio ? null : isNuovo ? "Nuovo" : form.stato || "Buono",
@@ -627,6 +631,17 @@ function AnnuncioDialog({ meta, azienda, zoneDefault, annuncio, onCreated, onUpd
                                 )}
                             </>
                         )}
+
+                        <div className="sm:col-span-2">
+                            <PrezzoIva
+                                prezzo={form.prezzo}
+                                ivaInclusa={Boolean(form.iva_inclusa)}
+                                chiediInfo={isChiediInfo}
+                                onChangeIvaInclusa={(v) => set("iva_inclusa")(v)}
+                                unitLabel={isNoleggio ? (form.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                                testIdPrefix="annuncio-prezzo-iva"
+                            />
+                        </div>
 
                         <div className="space-y-2">
                             <Label className="text-slate-300">Cellulare / WhatsApp contatti</Label>
@@ -1285,8 +1300,15 @@ function AnnuncioRow({ a, meta, azienda, onChange, onDelete }) {
                                 <span>{a.categoria}{a.sottocategoria ? ` / ${a.sottocategoria}` : ""}</span>
                                 <span className="font-semibold text-brand">{prezzoLabel(a)}</span>
                             </p>
+                            <PrezzoIvaLine
+                                prezzo={a.prezzo}
+                                ivaInclusa={Boolean(a.iva_inclusa)}
+                                chiediInfo={Boolean(a.chiedi_info || a.modalita_prezzo === "chiedi_info")}
+                                unitLabel={noleggio ? (a.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                                className="mt-0.5"
+                            />
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                             <AnnuncioDialog meta={meta} azienda={azienda} annuncio={a} onUpdated={onChange} />
                             {!noleggio && !isPmProduct && (
                                 <Button size="sm" variant="outline" onClick={toggleVenduto} data-testid={`my-annuncio-venduto-${a.id}`}

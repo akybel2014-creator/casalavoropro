@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+    AlertTriangle,
     Building2,
     CheckCircle2,
     ChevronDown,
@@ -24,7 +25,9 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
-import { compressImageToDataUrl, convertImageUrlToWebP } from "@/lib/img";
+import { convertImageUrlToWebpFileOrPath, uploadMediaFileToApi } from "@/lib/media";
+import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
+import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 import { annuncioImg, prezzoLabel, resolveFotoPath } from "@/components/AnnuncioCard";
 import SmartPageCatalogImporter from "@/components/admin/SmartPageCatalogImporter";
 import { Button } from "@/components/ui/button";
@@ -50,6 +53,7 @@ function buildInitialNuovoForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] ||
         chiedi_info: false,
         titolo: "",
         prezzo: "",
+        iva_inclusa: false,
         unita_misura: "fisso",
         stato: "Nuovo",
         cauzione: "",
@@ -96,6 +100,7 @@ export default function AdminNuovoProdottoPanel({
     const [recentTotal, setRecentTotal] = useState(0);
     const [recentLoading, setRecentLoading] = useState(false);
     const [recentTipoFilter, setRecentTipoFilter] = useState("all");
+    const [companyExistingTitleKeys, setCompanyExistingTitleKeys] = useState(() => new Set());
 
     // Quick CSV/JSON bulk import & smart paste mode inside Nuovo tab
     const [entryMode, setEntryMode] = useState("manual");
@@ -156,6 +161,38 @@ export default function AdminNuovoProdottoPanel({
             loadRecentProducts(recentTipoFilter);
         }
     }, [authorized, recentTipoFilter, loadMetaAndCompanies, loadRecentProducts]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const azId = String(form.azienda_id || "").trim();
+        if (!authorized || form.sellerMode !== "azienda" || !azId) {
+            setCompanyExistingTitleKeys(new Set());
+            return;
+        }
+        api.get(`/admin/mercatino?azienda_id=${encodeURIComponent(azId)}&limit=200`, {
+            headers: adminHeaders(),
+        })
+            .then(({ data }) => {
+                if (cancelled) return;
+                const keys = new Set(
+                    (Array.isArray(data?.items) ? data.items : [])
+                        .map((it) => normalizeCatalogDuplicateKey(it?.titolo))
+                        .filter(Boolean)
+                );
+                setCompanyExistingTitleKeys(keys);
+            })
+            .catch(() => {
+                if (!cancelled) setCompanyExistingTitleKeys(new Set());
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [authorized, form.azienda_id, form.sellerMode, adminHeaders]);
+
+    const isDuplicateTitle = useMemo(() => {
+        const key = normalizeCatalogDuplicateKey(form.titolo);
+        return Boolean(key && form.sellerMode === "azienda" && companyExistingTitleKeys.has(key));
+    }, [form.titolo, form.sellerMode, companyExistingTitleKeys]);
 
     const filteredCompanies = useMemo(() => {
         const q = companyFilter.trim().toLowerCase();
@@ -223,12 +260,22 @@ export default function AdminNuovoProdottoPanel({
         }));
     };
 
+    const getUploadEndpoint = () =>
+        form.sellerMode === "azienda" && form.azienda_id
+            ? `/admin/mercatino/upload-foto?azienda_id=${encodeURIComponent(form.azienda_id)}`
+            : "/admin/mercatino/upload-foto";
+
     const handleAddImageUrl = async () => {
         const url = form.imageInputUrl.trim();
         if (!url) return;
         setPhotoBusy(true);
         try {
-            const converted = await convertImageUrlToWebP(url, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
+            const converted = await convertImageUrlToWebpFileOrPath(url, {
+                kind: "photo",
+                apiClient: api,
+                uploadEndpoint: getUploadEndpoint(),
+                headers: adminHeaders(),
+            });
             const resolvedPath = converted.path || url;
             const entry = {
                 id: `img-${Date.now()}`,
@@ -244,6 +291,8 @@ export default function AdminNuovoProdottoPanel({
             if (converted.converted) {
                 toast.success("Immagine da URL convertita automaticamente in WebP.");
             }
+        } catch (err) {
+            toast.error(err?.message || "Impossibile convertire l'URL immagine.");
         } finally {
             setPhotoBusy(false);
         }
@@ -254,14 +303,18 @@ export default function AdminNuovoProdottoPanel({
         if (!files.length) return;
         setPhotoBusy(true);
         try {
+            const uploadEndpoint = getUploadEndpoint();
             const uploaded = [];
             for (const f of files.slice(0, 6)) {
-                const dataUrl = await compressImageToDataUrl(f, { maxWidth: 1280, maxHeight: 960, quality: 0.82 });
-                const baseName = String(f.name || "foto").replace(/\.[^.]+$/, "");
+                const res = await uploadMediaFileToApi(api, f, {
+                    endpoint: uploadEndpoint,
+                    kind: "photo",
+                    headers: adminHeaders(),
+                });
                 uploaded.push({
-                    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    path: dataUrl,
-                    filename: `${baseName}.webp`,
+                    id: res.id || `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    path: res.path,
+                    filename: res.filename,
                 });
             }
             setForm((prev) => ({
@@ -293,6 +346,10 @@ export default function AdminNuovoProdottoPanel({
             toast.error("Il titolo del prodotto è obbligatorio.");
             return;
         }
+        if (isDuplicateTitle) {
+            toast.error("Esiste già un articolo con questo titolo per l'azienda selezionata.");
+            return;
+        }
         const isNoleggio = form.tipo === "noleggio";
         const modalita = isNoleggio
             ? form.modalita_prezzo || "giorno"
@@ -315,10 +372,11 @@ export default function AdminNuovoProdottoPanel({
             const isPrivato = form.sellerMode === "privato";
             const finalFoto = [...form.foto];
             if (form.imageInputUrl.trim()) {
-                const converted = await convertImageUrlToWebP(form.imageInputUrl.trim(), {
-                    maxWidth: 1280,
-                    maxHeight: 960,
-                    quality: 0.82,
+                const converted = await convertImageUrlToWebpFileOrPath(form.imageInputUrl.trim(), {
+                    kind: "photo",
+                    apiClient: api,
+                    uploadEndpoint: getUploadEndpoint(),
+                    headers: adminHeaders(),
                 });
                 finalFoto.push({
                     id: `img-${Date.now()}`,
@@ -338,6 +396,7 @@ export default function AdminNuovoProdottoPanel({
                 modalita_prezzo: modalita,
                 chiedi_info: isChiediInfo,
                 prezzo: isChiediInfo ? null : numPrezzo,
+                iva_inclusa: Boolean(form.iva_inclusa),
                 unita_misura: isNoleggio ? (modalita === "ora" ? "ora" : "giorno") : "fisso",
                 stato:
                     form.tipo === "nuovo"
@@ -373,11 +432,17 @@ export default function AdminNuovoProdottoPanel({
             setLastSaved(created);
             toast.success("Nuovo prodotto salvato nel Marketplace.");
 
+            const savedKey = normalizeCatalogDuplicateKey(form.titolo);
+            if (savedKey) {
+                setCompanyExistingTitleKeys((prev) => new Set([...prev, savedKey]));
+            }
+
             // Mantiene l'azienda e la categoria selezionate per velocizzare inserimenti consecutivi
             setForm((prev) => ({
                 ...prev,
                 titolo: "",
                 prezzo: "",
+                iva_inclusa: false,
                 cauzione: "",
                 descrizione: "",
                 immagine_url: "",
@@ -735,6 +800,7 @@ export default function AdminNuovoProdottoPanel({
                                     extracted.prezzo !== null && extracted.prezzo !== undefined
                                         ? String(extracted.prezzo)
                                         : "",
+                                iva_inclusa: Boolean(extracted.iva_inclusa),
                                 unita_misura: extracted.unita_misura || "giorno",
                                 stato: extracted.stato || prev.stato,
                                 cauzione:
@@ -810,6 +876,12 @@ export default function AdminNuovoProdottoPanel({
                             data-testid="admin-nuovo-input-titolo"
                             className="bg-navy/80 border-white/10 text-white"
                         />
+                        {isDuplicateTitle && (
+                            <p className="mt-1 rounded-xl border border-brand/50 bg-brand/15 px-3 py-1.5 text-xs text-slate-100 flex items-center gap-2">
+                                <AlertTriangle className="h-3.5 w-3.5 text-brand shrink-0" />
+                                Articolo duplicato: esiste già un prodotto con questo titolo per l&apos;azienda selezionata.
+                            </p>
+                        )}
                     </div>
 
                     {form.tipo === "noleggio" ? (
@@ -909,6 +981,23 @@ export default function AdminNuovoProdottoPanel({
                             </div>
                         </>
                     )}
+
+                    <div className="md:col-span-2">
+                        <PrezzoIva
+                            prezzo={form.prezzo}
+                            ivaInclusa={Boolean(form.iva_inclusa)}
+                            chiediInfo={form.modalita_prezzo === "chiedi_info" || Boolean(form.chiedi_info)}
+                            onChangeIvaInclusa={(val) => setForm((p) => ({ ...p, iva_inclusa: val }))}
+                            unitLabel={
+                                form.tipo === "noleggio"
+                                    ? form.modalita_prezzo === "ora"
+                                        ? "ora"
+                                        : "giorno"
+                                    : ""
+                            }
+                            testIdPrefix="admin-nuovo-prezzo-iva"
+                        />
+                    </div>
 
                     {/* Categoria principale + livelli a cascata */}
                     <div className="space-y-1.5">
@@ -1097,7 +1186,7 @@ export default function AdminNuovoProdottoPanel({
                             value={form.imageInputUrl}
                             onChange={(e) => setForm((p) => ({ ...p, imageInputUrl: e.target.value }))}
                             placeholder="Incolla URL immagine (https://…) e premi Aggiungi"
-                            className="flex-1 min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
+                            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] bg-navy/80 border-white/10 text-white text-xs"
                         />
                         <Button
                             type="button"
@@ -1186,9 +1275,9 @@ export default function AdminNuovoProdottoPanel({
 
                     <Button
                         type="submit"
-                        disabled={saving}
+                        disabled={saving || isDuplicateTitle}
                         data-testid="admin-nuovo-submit-button"
-                        className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold gap-2 shadow-lg shadow-orange-500/20 px-6"
+                        className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold gap-2 shadow-lg shadow-orange-500/20 px-6 disabled:opacity-50"
                     >
                         <Plus className="h-4 w-4" />
                         {saving ? "Salvataggio…" : "Pubblica Nuovo Prodotto"}
@@ -1457,8 +1546,16 @@ export default function AdminNuovoProdottoPanel({
                                                     </code>
                                                 )}
                                             </td>
-                                            <td className="py-3 px-4 whitespace-nowrap font-display font-bold text-brand text-sm">
-                                                {prezzoLabel(item)}
+                                            <td className="py-3 px-4 whitespace-nowrap">
+                                                <span className="font-display font-bold text-brand text-sm block">
+                                                    {prezzoLabel(item)}
+                                                </span>
+                                                <PrezzoIvaLine
+                                                    prezzo={item.prezzo}
+                                                    ivaInclusa={Boolean(item.iva_inclusa)}
+                                                    chiediInfo={Boolean(item.chiedi_info) || item.modalita_prezzo === "chiedi_info"}
+                                                    unitLabel={item.tipo === "noleggio" ? (item.modalita_prezzo === "ora" ? "ora" : "giorno") : ""}
+                                                />
                                             </td>
                                         </tr>
                                     );

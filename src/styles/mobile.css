@@ -1,0 +1,86 @@
+/* Regole dedicate esclusivamente ai viewport mobile stretti (360px - 430px)
+   Senza modificare layout desktop, palette (#0B132B / #FF5500), logo o copy. */
+
+@media (max-width: 639px) {
+    html,
+    body,
+    #root {
+        max-width: 100%;
+        overflow-x: clip;
+    }
+
+    img,
+    video,
+    canvas {
+        max-width: 100%;
+    }
+
+    /* Dialog e popover sempre contenuti entro 360px senza tagli laterali */
+    [role="dialog"] {
+        width: calc(100vw - 1rem) !important;
+        max-width: calc(100vw - 1rem) !important;
+        max-height: 92dvh;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 1rem;
+        border-radius: 1rem;
+    }
+
+    [data-radix-popper-content-wrapper] {
+        max-width: calc(100vw - 1rem) !important;
+    }
+
+    /* Calendario noleggio compatto su 360px */
+    [data-testid="noleggio-calendar"] .rdp {
+        --rdp-cell-size: 32px;
+        margin: 0 auto;
+        max-width: 100%;
+    }
+
+    [data-testid="noleggio-calendar"] .rdp-months {
+        justify-content: center;
+    }
+
+    /* Impedisce a flex-1 o celle grid di allargare il viewport con email, PEC o URL lunghi */
+    [data-testid="company-detail"] .lg\:col-span-8,
+    [data-testid="company-detail"] .lg\:col-span-4,
+    [data-testid="annuncio-detail"] .lg\:col-span-7,
+    [data-testid="annuncio-detail"] .lg\:col-span-5,
+    [data-testid="dashboard-azienda"] .grid > *,
+    [data-testid="admin-tabs"] {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    a[href^="mailto:"],
+    [data-testid="company-detail-email"] a,
+    [data-testid="company-detail-pec"] a,
+    [data-testid="annuncio-email-button"],
+    [data-testid="annuncio-email-link"] {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    /* Tab pannello admin impilabili / wrappabili comodamente su mobile */
+    [data-testid="admin-tabs"] > button {
+        max-width: 100%;
+        white-space: normal;
+        text-align: left;
+        line-height: 1.25;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.8125rem;
+    }
+
+    /* Tabelle admin e importazione scrollabili orizzontalmente senza overflow pagina */
+    .overflow-x-auto {
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+    }
+
+    /* Pulsante hero app download su 360px */
+    [data-testid="hero-app-download-button"] {
+        max-width: calc(100vw - 2rem);
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+}

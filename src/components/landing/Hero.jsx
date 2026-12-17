@@ -470,7 +470,7 @@ export default function Hero() {
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
                     {/* Colonna sinistra: testo + ricerca */}
-                    <div>
+                    <div className="min-w-0">
                         <motion.p initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.05 }}
                             className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">
                             Il marketplace dei lavori in casa
@@ -487,7 +487,7 @@ export default function Hero() {
 
                         {/* Ricerca: Trova Professionista con descrizione e foto */}
                         <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.6 }}
-                            className="mt-8 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-5 sm:p-6 shadow-2xl" data-testid="hero-block-cerca">
+                            className="mt-8 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-4 sm:p-6 shadow-2xl" data-testid="hero-block-cerca">
                             <p className="font-display font-bold text-white text-lg">Trova Professionista</p>
                             <p className="mt-1 text-sm text-slate-400">Cerca aziende e artigiani verificati nella tua zona e richiedi un preventivo gratuito.</p>
 
@@ -522,7 +522,7 @@ export default function Hero() {
 
                                 {/* Riga 3: Carica foto del lavoro da fare */}
                                 <div>
-                                    <div className="flex items-center justify-between mb-1">
+                                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                                         <label className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                                             <Camera className="h-3.5 w-3.5 text-brand" />
                                             Carica foto del lavoro da fare <span className="text-slate-500 font-normal hidden sm:inline">(max {MAX_WORK_PHOTOS} foto, JPG/PNG/WEBP fino a 5 MB)</span>

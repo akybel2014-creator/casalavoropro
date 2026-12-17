@@ -235,6 +235,7 @@ export interface AnnuncioDoc {
   unita_misura?: string;
   modalita_prezzo?: "giorno" | "ora" | "chiedi_info" | "fisso";
   chiedi_info?: boolean;
+  iva_inclusa?: boolean;
   stato?: string | null;
   condizione?: "nuovo" | "usato" | null;
   attivo: boolean;

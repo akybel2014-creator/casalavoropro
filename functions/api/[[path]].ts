@@ -1319,6 +1319,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       });
     }
 
+    if (method === "GET" && path === "/locations/search") {
+      const result = await searchLocationsNominatimCore({
+        q: url.searchParams.get("q"),
+        countrycodes: url.searchParams.get("countrycodes"),
+        country_code: url.searchParams.get("country_code"),
+        country: url.searchParams.get("country"),
+        lang: url.searchParams.get("lang"),
+        locale: url.searchParams.get("locale"),
+        limit: url.searchParams.get("limit"),
+      });
+      return jsonRes(
+        result,
+        200,
+        new Headers({ "Cache-Control": "public, max-age=300, stale-while-revalidate=600" })
+      );
+    }
+
     // 2. Admin Neon Import & Diagnostics
     if (method === "POST" && path === "/admin/auth") {
       const expected = getAdminImportKey();
@@ -4284,23 +4301,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: sanitizePgError(err, "Errore durante l'importazione dell'artigiano su Neon.") }, 500);
         }
       }
-    }
-
-    if (method === "GET" && path === "/locations/search") {
-      const result = await searchLocationsNominatimCore({
-        q: url.searchParams.get("q"),
-        countrycodes: url.searchParams.get("countrycodes"),
-        country_code: url.searchParams.get("country_code"),
-        country: url.searchParams.get("country"),
-        lang: url.searchParams.get("lang"),
-        locale: url.searchParams.get("locale"),
-        limit: url.searchParams.get("limit"),
-      });
-      return jsonRes(
-        result,
-        200,
-        new Headers({ "Cache-Control": "public, max-age=300, stale-while-revalidate=600" })
-      );
     }
 
     // 3. Stats & Founder Offer

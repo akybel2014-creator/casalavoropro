@@ -101,6 +101,9 @@ import {
   type GeoJsonPoint,
   type NormalizedMarketplaceProduct,
   type ParsedCompanySaleProduct,
+  REGISTRATION_TERMS_VERSION,
+  extractRequestAuditContextCore,
+  validateItalianPartitaIvaCore,
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
@@ -1225,7 +1228,30 @@ apiRouter.post("/auth/register", async (req, res) => {
       : [];
   const azZone = rawZone.map((z: unknown) => String(z || "").trim()).filter(Boolean);
   const azNome = String(azIn?.nome || req.body?.azienda_nome || cleanName).trim() || cleanName;
-  const azPiva = String(azIn?.piva || req.body?.piva || "").trim();
+  const rawAzPiva = String(azIn?.piva || req.body?.piva || "").trim();
+  const acceptedTerms = Boolean(
+    req.body?.accepted_terms ?? req.body?.acceptedTerms ?? req.body?.dichiarazione_veridicita
+  );
+  const termsVersion =
+    String(req.body?.terms_version || REGISTRATION_TERMS_VERSION).trim().slice(0, 64) ||
+    REGISTRATION_TERMS_VERSION;
+  const auditCtx = extractRequestAuditContextCore(
+    (name) => req.headers[name.toLowerCase()],
+    req.ip
+  );
+  const pivaCheck = validateItalianPartitaIvaCore(rawAzPiva, { required: ruolo === "azienda" });
+  if (ruolo === "azienda" && !pivaCheck.valid) {
+    res.status(400).json({ detail: pivaCheck.error });
+    return;
+  }
+  if (ruolo === "azienda" && !acceptedTerms) {
+    res.status(400).json({
+      detail:
+        "Devi confermare sotto la tua responsabilità di essere il titolare o il legale rappresentante autorizzato dell'azienda inserita.",
+    });
+    return;
+  }
+  const azPiva = pivaCheck.normalized;
   const azDesc = String(azIn?.descrizione || req.body?.descrizione || "").trim();
   const azIndirizzo = String(azIn?.indirizzo || req.body?.indirizzo || "").trim();
   const azPec = String(azIn?.pec ?? req.body?.pec ?? "").trim().toLowerCase();
@@ -1267,15 +1293,18 @@ apiRouter.post("/auth/register", async (req, res) => {
       const profCap = String(req.body?.cap || "").trim();
       const profIndirizzo = String(req.body?.indirizzo || "").trim();
 
+      const acceptedTermsAtIso = createdAt;
       const aziendaOut = await withNeonTransaction(async (client) => {
         await client.query(
           `INSERT INTO profili (
              id, email, password_hash, name, nome, cognome, full_name, role, telefono,
-             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin,
+             ip_address, user_agent, accepted_terms_at, terms_version, created_at
            )
            VALUES (
              $1, $2, $3, $4, $5, $6, $7, $8, $9,
-             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '', $14::timestamptz
+             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '',
+             $14, $15, $16::timestamptz, $17, $18::timestamptz
            )`,
           [
             dbUserId,
@@ -1291,46 +1320,80 @@ apiRouter.post("/auth/register", async (req, res) => {
             profProvincia,
             profCap,
             profIndirizzo,
+            auditCtx.ipAddress,
+            auditCtx.userAgent,
+            acceptedTermsAtIso,
+            termsVersion,
             createdAt,
           ]
         );
 
-        if (ruolo !== "azienda") {
-          return null;
+        let mappedAzienda: any = null;
+        if (ruolo === "azienda") {
+          const azId = newUuidOrHex();
+          const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", cleanCats);
+          const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", azSubcats);
+          const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", azZone);
+          const insertedAz = await client.query(
+            `INSERT INTO aziende (
+               id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
+               indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
+               plan, piano, subscription_status, founder50, trial_used, trial_ends_at, attivo, suspended,
+               ip_address, user_agent, accepted_terms_at, terms_version, created_at
+             ) VALUES (
+               $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+               $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
+               'free', 'free', 'none', FALSE, FALSE, NULL, TRUE, FALSE,
+               $14, $15, $16::timestamptz, $17, $18::timestamptz
+             ) RETURNING *`,
+            [
+              azId,
+              dbUserId,
+              azNome,
+              catParam.value,
+              subcatParam.value,
+              zoneParam.value,
+              azPiva,
+              azDesc,
+              telefono,
+              email,
+              azPec,
+              azIndirizzo,
+              azLocation ? JSON.stringify(azLocation) : null,
+              auditCtx.ipAddress,
+              auditCtx.userAgent,
+              acceptedTermsAtIso,
+              termsVersion,
+              createdAt,
+            ]
+          );
+          mappedAzienda = mapAziendaRow(insertedAz.rows[0], false);
         }
 
-        const azId = newUuidOrHex();
-        const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", cleanCats);
-        const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", azSubcats);
-        const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", azZone);
-        const insertedAz = await client.query(
-          `INSERT INTO aziende (
-             id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
-             indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium, verification_status, verified_at,
-             plan, piano, subscription_status, founder50, trial_used, trial_ends_at, attivo, suspended, created_at
+        await client.query(
+          `INSERT INTO registration_audit_logs (
+             id, user_id, azienda_id, role, email, piva, ip_address, user_agent,
+             accepted_terms, accepted_terms_at, terms_version, created_at
            ) VALUES (
-             $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
-             $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, 'pending', NULL,
-             'free', 'free', 'none', FALSE, FALSE, NULL, TRUE, FALSE, $14::timestamptz
-           ) RETURNING *`,
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10::timestamptz, $11, $12::timestamptz
+           )`,
           [
-            azId,
+            newUuidOrHex(),
             dbUserId,
-            azNome,
-            catParam.value,
-            subcatParam.value,
-            zoneParam.value,
-            azPiva,
-            azDesc,
-            telefono,
+            mappedAzienda?.id || null,
+            ruolo,
             email,
-            azPec,
-            azIndirizzo,
-            azLocation ? JSON.stringify(azLocation) : null,
+            azPiva,
+            auditCtx.ipAddress,
+            auditCtx.userAgent,
+            ruolo === "azienda" ? acceptedTerms : true,
+            acceptedTermsAtIso,
+            termsVersion,
             createdAt,
           ]
         );
-        return mapAziendaRow(insertedAz.rows[0], false);
+        return mappedAzienda;
       });
 
       if (aziendaOut) {

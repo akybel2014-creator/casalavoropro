@@ -33,6 +33,7 @@ import {
   PROFILO_PUBLIC_SAFE_COLUMNS,
   type ParsedCompanySaleProduct,
   REGISTERED_AZIENDA_SQL,
+  REGISTRATION_TERMS_VERSION,
   REQUIRED_SCHEMA_COLUMNS,
   SERVICE_CATEGORIES_CORE,
   SERVICE_CATEGORY_CATALOG_CORE,
@@ -49,6 +50,7 @@ import {
   buildSchemaMetaFromInfoRows,
   executeWithTimeout,
   expandCategorySynonymsServer,
+  extractRequestAuditContextCore,
   extractStarRatingFromText,
   filterAndSortAziendeCore,
   geocodeAddressNominatimCore,
@@ -98,6 +100,7 @@ import {
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  validateItalianPartitaIvaCore,
   verifyPasswordCore,
 } from "../../server/neon-core.ts";
 
@@ -4446,9 +4449,39 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const sottocategorie = rawSubcats.map((s: unknown) => String(s || "").trim()).filter(Boolean);
       const rawZone = Array.isArray(azIn.zone) ? azIn.zone : Array.isArray(body.zone) ? body.zone : [];
       const zone = rawZone.map((z: unknown) => String(z || "").trim()).filter(Boolean);
-      const piva = String(azIn.piva || body.piva || "").trim();
+      const rawPiva = String(azIn.piva || body.piva || "").trim();
+      const acceptedTerms = Boolean(
+        body.accepted_terms ?? body.acceptedTerms ?? body.dichiarazione_veridicita
+      );
+      const termsVersion =
+        String(body.terms_version || REGISTRATION_TERMS_VERSION).trim().slice(0, 64) ||
+        REGISTRATION_TERMS_VERSION;
+      const auditCtx = extractRequestAuditContextCore((h) => req.headers.get(h));
+      const pivaCheck = validateItalianPartitaIvaCore(rawPiva, { required: role === "azienda" });
+      const piva = pivaCheck.normalized;
+      const azPec = String(azIn.pec ?? body.pec ?? "").trim().toLowerCase();
       const descrizione = String(azIn.descrizione || body.descrizione || "").trim();
       const azIndirizzo = String(azIn.indirizzo || body.indirizzo || "").trim();
+
+      if (!email || !email.includes("@")) return jsonRes({ detail: "Email non valida" }, 400);
+      if (password.length < 8) return jsonRes({ detail: "La password deve contenere almeno 8 caratteri" }, 400);
+      if (name.length < 2) return jsonRes({ detail: "Inserisci il tuo nome" }, 400);
+      if (!role) return jsonRes({ detail: "Ruolo non valido" }, 400);
+      if (role === "azienda" && !aziendaNome) return jsonRes({ detail: "Inserisci il nome dell'azienda" }, 400);
+      if (role === "azienda" && !pivaCheck.valid) return jsonRes({ detail: pivaCheck.error }, 400);
+      if (role === "azienda" && !acceptedTerms) {
+        return jsonRes(
+          {
+            detail:
+              "Devi confermare sotto la tua responsabilità di essere il titolare o il legale rappresentante autorizzato dell'azienda inserita.",
+          },
+          400
+        );
+      }
+      if (role === "azienda" && !isValidOptionalEmailCore(azPec)) {
+        return jsonRes({ detail: "Indirizzo Email PEC non valido" }, 400);
+      }
+
       let azLocation = normalizeGeoLocationPoint(
         azIn.location ?? body.location,
         azIn.lat ?? body.lat,
@@ -4461,12 +4494,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }).catch(() => null);
       }
 
-      if (!email || !email.includes("@")) return jsonRes({ detail: "Email non valida" }, 400);
-      if (password.length < 8) return jsonRes({ detail: "La password deve contenere almeno 8 caratteri" }, 400);
-      if (name.length < 2) return jsonRes({ detail: "Inserisci il tuo nome" }, 400);
-      if (!role) return jsonRes({ detail: "Ruolo non valido" }, 400);
-      if (role === "azienda" && !aziendaNome) return jsonRes({ detail: "Inserisci il nome dell'azienda" }, 400);
-
       const existing = await edgeQuery(`SELECT id FROM profili WHERE LOWER(email) = $1 LIMIT 1`, [email]);
       if (existing.rows.length > 0) {
         return jsonRes({ detail: "Esiste già un account con questa email" }, 400);
@@ -4475,6 +4502,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const userId = newUuidOrHex();
       const passwordHash = hashPasswordCore(password);
       const createdAt = nowIsoCore();
+      const acceptedTermsAtIso = createdAt;
 
       let userInsert: any;
       const rawProfNome = String(body.nome || "").trim();
@@ -4487,11 +4515,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         userInsert = await edgeQuery(
           `INSERT INTO profili (
              id, email, password_hash, name, nome, cognome, full_name, role, telefono,
-             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin, created_at
+             citta, provincia, cap, indirizzo, verificato, verified, attivo, active, suspended, note_admin,
+             ip_address, user_agent, accepted_terms_at, terms_version, created_at
            )
            VALUES (
              $1, $2, $3, $4, $5, $6, $7, $8, $9,
-             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '', $14::timestamptz
+             $10, $11, $12, $13, FALSE, FALSE, TRUE, TRUE, FALSE, '',
+             $14, $15, $16::timestamptz, $17, $18::timestamptz
            )
            RETURNING *`,
           [
@@ -4508,6 +4538,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             String(body.provincia || "").trim().toUpperCase().slice(0, 10),
             String(body.cap || "").trim(),
             String(body.indirizzo || "").trim(),
+            auditCtx.ipAddress,
+            auditCtx.userAgent,
+            acceptedTermsAtIso,
+            termsVersion,
             createdAt,
           ]
         );
@@ -4516,10 +4550,6 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Esiste già un account con questa email" }, 400);
         }
         throw err;
-      }
-      const azPec = String(azIn.pec ?? body.pec ?? "").trim().toLowerCase();
-      if (role === "azienda" && !isValidOptionalEmailCore(azPec)) {
-        return jsonRes({ detail: "Indirizzo Email PEC non valido" }, 400);
       }
       const mappedUser = mapProfiloRow(userInsert.rows[0])!;
 
@@ -4535,12 +4565,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
                indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
                verification_status, verified_at, plan, piano, subscription_status,
-               founder50, trial_used, trial_ends_at, attivo, suspended, created_at
+               founder50, trial_used, trial_ends_at, attivo, suspended,
+               ip_address, user_agent, accepted_terms_at, terms_version, created_at
              ) VALUES (
                $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
                $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
                'pending', NULL, 'free', 'free', 'none',
-               FALSE, FALSE, NULL, TRUE, FALSE, $14::timestamptz
+               FALSE, FALSE, NULL, TRUE, FALSE,
+               $14, $15, $16::timestamptz, $17, $18::timestamptz
              ) RETURNING *`,
             [
               azId,
@@ -4556,6 +4588,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               azPec,
               azIndirizzo,
               azLocation ? JSON.stringify(azLocation) : null,
+              auditCtx.ipAddress,
+              auditCtx.userAgent,
+              acceptedTermsAtIso,
+              termsVersion,
               createdAt,
             ]
           );
@@ -4565,6 +4601,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           throw err;
         }
       }
+
+      await edgeQuery(
+        `INSERT INTO registration_audit_logs (
+           id, user_id, azienda_id, role, email, piva, ip_address, user_agent,
+           accepted_terms, accepted_terms_at, terms_version, created_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10::timestamptz, $11, $12::timestamptz
+         )`,
+        [
+          newUuidOrHex(),
+          userId,
+          mappedAz?.id || null,
+          role,
+          email,
+          piva,
+          auditCtx.ipAddress,
+          auditCtx.userAgent,
+          role === "azienda" ? acceptedTerms : true,
+          acceptedTermsAtIso,
+          termsVersion,
+          createdAt,
+        ]
+      ).catch(() => {});
 
       await notifyEdge(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
       const headers = new Headers();

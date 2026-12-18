@@ -107,6 +107,95 @@ export const PROFILO_PUBLIC_SAFE_COLUMNS =
 export const AZIENDA_HERO_SUMMARY_COLUMNS =
   "id, owner_id, nome, logo_url, foto, verified, verificata, is_verified, is_claimed, is_premium, plan, piano, suspended, attivo, rating, recensioni_count, created_by_admin, created_at";
 
+export const REGISTRATION_TERMS_VERSION = "v1.0-2026";
+
+const BLOCKED_FAKE_PIVAS_CORE = new Set([
+  "12345678901",
+  "01234567890",
+  "98765432109",
+  "09876543210",
+]);
+
+export function normalizeItalianPartitaIvaCore(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/^IT/, "")
+    .replace(/[\s.\-/]+/g, "");
+}
+
+export function validateItalianPartitaIvaCore(
+  raw: unknown,
+  opts: { required?: boolean } = {}
+): { valid: boolean; normalized: string; error: string } {
+  const normalized = normalizeItalianPartitaIvaCore(raw);
+  if (!normalized) {
+    if (opts.required) {
+      return {
+        valid: false,
+        normalized: "",
+        error: "Inserisci la Partita IVA italiana (11 cifre) per registrare un profilo aziendale o artigiano.",
+      };
+    }
+    return { valid: true, normalized: "", error: "" };
+  }
+  if (!/^\d{11}$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "La Partita IVA italiana deve essere composta da esattamente 11 cifre numeriche (prefisso IT opzionale).",
+    };
+  }
+  if (/^(\d)\1{10}$/.test(normalized) || BLOCKED_FAKE_PIVAS_CORE.has(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "La Partita IVA inserita non è valida: inserisci un numero reale di 11 cifre.",
+    };
+  }
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < 10; i += 1) {
+    const digit = normalized.charCodeAt(i) - 48;
+    if (i % 2 === 0) {
+      x += digit;
+    } else {
+      const doubled = digit * 2;
+      y += doubled > 9 ? doubled - 9 : doubled;
+    }
+  }
+  const expectedCheckDigit = (10 - ((x + y) % 10)) % 10;
+  const actualCheckDigit = normalized.charCodeAt(10) - 48;
+  if (expectedCheckDigit !== actualCheckDigit) {
+    return {
+      valid: false,
+      normalized,
+      error: "Partita IVA italiana non valida: la cifra di controllo non corrisponde. Controlla le 11 cifre inserite.",
+    };
+  }
+  return { valid: true, normalized, error: "" };
+}
+
+export function extractRequestAuditContextCore(
+  getHeader: (name: string) => string | string[] | undefined | null,
+  fallbackIp?: string | null
+): { ipAddress: string; userAgent: string } {
+  const pick = (name: string): string => {
+    const v = getHeader(name);
+    if (Array.isArray(v)) return String(v[0] || "").trim();
+    return String(v || "").trim();
+  };
+  const cfIp = pick("cf-connecting-ip");
+  const xff = pick("x-forwarded-for")
+    .split(",")[0]
+    ?.trim();
+  const realIp = pick("x-real-ip");
+  const rawIp = cfIp || xff || realIp || String(fallbackIp || "").trim();
+  const ipAddress = rawIp.slice(0, 120);
+  const userAgent = pick("user-agent").slice(0, 500);
+  return { ipAddress, userAgent };
+}
+
 export const SERVICE_CATEGORY_CATALOG_CORE: ReadonlyArray<{
   slug: string;
   name: string;
@@ -1289,6 +1378,10 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
     note_admin TEXT DEFAULT '',
     deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
+    ip_address TEXT DEFAULT '',
+    user_agent TEXT DEFAULT '',
+    accepted_terms_at TIMESTAMPTZ,
+    terms_version TEXT DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `ALTER TABLE profili
@@ -1312,6 +1405,10 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS note_admin TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS deve_cambiare_password BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS ip_address TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS user_agent TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS accepted_terms_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS terms_version TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS aziende (
     id TEXT PRIMARY KEY,
@@ -1359,6 +1456,10 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     attivo BOOLEAN NOT NULL DEFAULT TRUE,
     suspended BOOLEAN NOT NULL DEFAULT FALSE,
     created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ip_address TEXT DEFAULT '',
+    user_agent TEXT DEFAULT '',
+    accepted_terms_at TIMESTAMPTZ,
+    terms_version TEXT DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `ALTER TABLE aziende
@@ -1406,9 +1507,29 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS created_by_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS ip_address TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS user_agent TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS accepted_terms_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS terms_version TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_created_at ON aziende (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_owner_id ON aziende (owner_id)`,
+  `CREATE TABLE IF NOT EXISTS registration_audit_logs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    azienda_id TEXT,
+    role TEXT NOT NULL,
+    email TEXT NOT NULL,
+    piva TEXT DEFAULT '',
+    ip_address TEXT DEFAULT '',
+    user_agent TEXT DEFAULT '',
+    accepted_terms BOOLEAN NOT NULL DEFAULT FALSE,
+    accepted_terms_at TIMESTAMPTZ,
+    terms_version TEXT NOT NULL DEFAULT 'v1.0-2026',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_registration_audit_logs_user_id ON registration_audit_logs (user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_registration_audit_logs_created_at ON registration_audit_logs (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS mercatino (
     id TEXT PRIMARY KEY,
     tipo TEXT NOT NULL DEFAULT 'noleggio',
@@ -3263,6 +3384,10 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "suspended",
     "note_admin",
     "deve_cambiare_password",
+    "ip_address",
+    "user_agent",
+    "accepted_terms_at",
+    "terms_version",
     "created_at",
   ],
   aziende: [
@@ -3296,6 +3421,10 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "attivo",
     "suspended",
     "created_by_admin",
+    "ip_address",
+    "user_agent",
+    "accepted_terms_at",
+    "terms_version",
     "created_at",
   ],
   mercatino: [
@@ -3468,6 +3597,20 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
   ],
   categorie_servizi: ["slug", "nome", "ordine", "attiva"],
   sottocategorie_servizi: ["slug", "categoria_slug", "nome", "ordine", "attiva"],
+  registration_audit_logs: [
+    "id",
+    "user_id",
+    "azienda_id",
+    "role",
+    "email",
+    "piva",
+    "ip_address",
+    "user_agent",
+    "accepted_terms",
+    "accepted_terms_at",
+    "terms_version",
+    "created_at",
+  ],
 };
 
 export function buildSchemaMetaFromInfoRows(rows: any[]): NeonSchemaMeta {

@@ -1,25 +1,52 @@
 # CasaLavoroPRO
 
-> Marketplace italiano che collega privati e aziende con Partita IVA per i lavori di casa: idraulica, elettricità, edilizia, climatizzazione, imbiancatura, giardinaggio, pavimenti e altri servizi.
+> Piattaforma italiana gratuita che mette in contatto diretto privati, artigiani, professionisti della casa, consulenti energetici e imprese edili in tutta Italia, senza vendita di lead, senza costi a preventivo né crediti a pagamento.
 
-CasaLavoroPRO permette di cercare professionisti verificati nella propria zona, confrontare i profili e richiedere un preventivo gratuito. Le aziende iscritte possono pubblicare il proprio profilo, gestire i cantieri, mettere a disposizione il proprio parco macchine a noleggio e vendere attrezzatura usata. L'iscrizione alla piattaforma è gratuita sia per i privati sia per le aziende.
+CasaLavoroPRO aiuta chi cerca un lavoro o un servizio in casa in tutta Italia a individuare rapidamente professionisti, tecnici e aziende locali, contattandoli in modo diretto e trasparente. Le aziende e gli artigiani possono pubblicare il proprio profilo, gestire i cantieri, inserire attrezzature a noleggio e annunci locali di macchinari o materiali usati.
+
+## A chi si rivolge in Italia
+
+- **Privati e famiglie**: proprietari di casa e inquilini che cercano idraulici, elettricisti, imbianchini, muratori, imprese edili, consulenti energetici e tecnici qualificati nella propria zona.
+- **Artigiani e professionisti della casa**: lavoratori autonomi, ditte individuali e tecnici con Partita IVA che desiderano farsi trovare dai clienti locali senza pagare ogni singolo preventivo.
+- **Consulenti energetici e tecnici abilitati**: geometri, progettisti, certificatori APE e consulenti per efficienza energetica, impianti e pratiche edilizie.
+- **Imprese edili e noleggiatori**: aziende che offrono lavori completi, noleggio mezzi/attrezzature da cantiere o vendita locale dell'usato.
+
+## Modello di servizio e lancio gratuito
+
+- **Lancio gratuito**: la registrazione e l'utilizzo della piattaforma sono gratuiti.
+- **Nessuna commissione sui preventivi**: nessuna vendita di lead, nessun costo a preventivo e nessun pacchetto di crediti a pagamento per rispondere alle richieste.
+- **Contatto diretto**: privati e professionisti comunicano direttamente sulla piattaforma.
 
 ## Pagine principali
 
-- [Trova professionisti](https://casalavoropro.com/aziende): directory di artigiani e aziende di servizi, filtrabile per zona e categoria.
-- [Noleggio attrezzature e mezzi](https://casalavoropro.com/noleggio): mezzi e macchinari da cantiere messi a disposizione dalle aziende iscritte, con consegna in cantiere e pagamento a giorni di utilizzo.
-- [Marketplace usato](https://casalavoropro.com/marketplace): utensili e macchinari usati venduti dalle imprese del network.
-- [Piani e prezzi](https://casalavoropro.com/prezzi): l'iscrizione è gratuita per tutti, senza abbonamento.
-- [Registrati](https://casalavoropro.com/registrati): iscrizione gratuita per privati e aziende.
-- [Richiedi un preventivo](https://casalavoropro.com/nuova-richiesta): invia una richiesta e ricevi preventivi dalle aziende della tua zona.
+- [Home](https://casalavoropro.com/): presentazione della piattaforma italiana gratuita e accesso rapido a directory, noleggio e annunci.
+- [Trova artigiani e aziende](https://casalavoropro.com/aziende): directory nazionale filtrabile per categoria, sottocategoria e località italiana.
+- [Noleggio attrezzature e mezzi](https://casalavoropro.com/noleggio): mezzi e macchinari da cantiere disponibili a noleggio dalle imprese locali.
+- [Annunci locali e usato](https://casalavoropro.com/marketplace): attrezzature usate, utensili e materiali messi in vendita da imprese e privati.
+- [Ristrutturazioni casa](https://casalavoropro.com/ristrutturazioni): guida e contatto diretto con imprese per ristrutturazioni complete, bagni, cucine e impianti.
+- [Guide e blog](https://casalavoropro.com/blog): guide pratiche su ristrutturazioni, impianti di riscaldamento, efficienza energetica e attrezzature.
+- [Iscrizione gratuita](https://casalavoropro.com/registrati): registrazione gratuita per privati e aziende con Partita IVA italiana.
 
-## Categorie di servizi
+## Categorie principali
 
-- Idraulica
-- Termoidraulica
-- Elettricità
-- Edilizia
-- Imbiancatura
-- Giardinaggio
-- Pavimenti
-- Altri Servizi
+- Edilizia & Muratura
+- Idraulica & Termoidraulica
+- Elettricità & Fotovoltaico
+- Pittura, Cartongesso & Finiture
+- Serramenti, Infissi & Fabbro
+- Pavimenti & Rivestimenti
+- Giardinaggio & Esterni
+- Pulizie, Sanificazioni & Sgomberi
+- Traslochi & Trasporti
+- Tecnici & Pratiche Edilizie
+- Corsi di formazione
+
+## Link ufficiali
+
+- Sito web: https://casalavoropro.com/
+- Sitemap: https://casalavoropro.com/sitemap.xml
+- Email supporto: info@casalavoropro.com
+- Pagina Facebook: https://www.facebook.com/casalavoropro
+- Gruppo Facebook: https://www.facebook.com/groups/casalavoropro
+- Instagram: https://www.instagram.com/casalavoropro
+- TikTok: https://www.tiktok.com/@casalavoropro

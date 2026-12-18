@@ -22,6 +22,7 @@ import {
   PROFILO_PUBLIC_SAFE_COLUMNS,
   PUBLIC_AZIENDA_SQL,
   REGISTERED_AZIENDA_SQL,
+  REGISTRATION_TERMS_VERSION,
   REQUIRED_SCHEMA_COLUMNS,
   SERVICE_CATEGORIES_CORE,
   SERVICE_CATEGORY_CATALOG_CORE,
@@ -37,6 +38,7 @@ import {
   buildSchemaMetaFromInfoRows,
   executeWithTimeout,
   expandCategorySynonymsServer,
+  extractRequestAuditContextCore,
   extractStarRatingFromText,
   filterAndSortAziendeCore,
   flattenProductCategoryTreeCore,
@@ -94,6 +96,7 @@ import {
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  validateItalianPartitaIvaCore,
 } from "./neon-core.ts";
 
 export {
@@ -115,6 +118,7 @@ export {
   PROFILO_PUBLIC_SAFE_COLUMNS,
   PUBLIC_AZIENDA_SQL,
   REGISTERED_AZIENDA_SQL,
+  REGISTRATION_TERMS_VERSION,
   REQUIRED_SCHEMA_COLUMNS,
   SERVICE_CATEGORIES_CORE,
   SERVICE_CATEGORY_CATALOG_CORE,
@@ -128,6 +132,7 @@ export {
   buildProductTreeFromRowsCore,
   buildSchemaMetaFromInfoRows,
   expandCategorySynonymsServer,
+  extractRequestAuditContextCore,
   extractStarRatingFromText,
   filterAndSortAziendeCore,
   flattenProductCategoryTreeCore,
@@ -184,6 +189,7 @@ export {
   resolveAnnuncioCategoryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  validateItalianPartitaIvaCore,
 };
 
 let pool: Pool | null = null;

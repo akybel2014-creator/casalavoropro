@@ -1,8 +1,31 @@
 User-agent: *
 Allow: /
 Disallow: /dashboard
-Disallow: /dashboard/azienda
-Disallow: /dashboard/admin
+Disallow: /dashboard/
+Disallow: /area-privato
+Disallow: /admin/
 Disallow: /payment/
+Disallow: /api/
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
 
 Sitemap: https://casalavoropro.com/sitemap.xml

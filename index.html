@@ -8,18 +8,19 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="CasaLavoro" />
-    <title>CasaLavoroPRO</title>
+    <title>CasaLavoroPRO — Trova Artigiani e Professionisti in tutta Italia</title>
     <meta
       name="description"
-      content="CasaLavoroPRO è il marketplace italiano che unisce privati, aziende e professionisti verificati per lavori in casa: idraulica, elettricità, ristrutturazioni, imbianchino, noleggio attrezzatura e marketplace dell'usato. Preventivi gratuiti in 2 minuti, aziende controllate."
+      content="Piattaforma gratuita per trovare artigiani, idraulici, elettricisti, imbianchini e imprese edili in tutta Italia. Nessun costo a preventivo, contatto diretto e annunci locali."
     />
     <meta
       name="keywords"
-      content="preventivi lavori casa, idraulico, elettricista, ristrutturazioni, imbianchino, noleggio attrezzatura edile, macchinari usati, aziende edili verificate, professionisti casa, marketplace lavori, CasaLavoroPRO"
+      content="artigiani Italia, idraulico, elettricista, imbianchino, imprese edili, consulenti energetici, lavori casa, preventivi diretti gratuiti, noleggio attrezzature, annunci locali, CasaLavoroPRO"
     />
     <meta name="author" content="CasaLavoroPRO" />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="robots" content="index, follow" />
     <meta name="language" content="Italian" />
+    <link rel="canonical" href="https://casalavoropro.com/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -28,21 +29,22 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CasaLavoroPRO" />
     <meta property="og:locale" content="it_IT" />
-    <meta property="og:title" content="CasaLavoroPRO" />
+    <meta property="og:url" content="https://casalavoropro.com/" />
+    <meta property="og:title" content="CasaLavoroPRO — Trova Artigiani e Professionisti in tutta Italia" />
     <meta
       property="og:description"
-      content="CasaLavoroPRO è il marketplace italiano che unisce privati, aziende e professionisti verificati per lavori in casa: idraulica, elettricità, ristrutturazioni, imbianchino, noleggio attrezzatura e marketplace dell'usato. Preventivi gratuiti in 2 minuti, aziende controllate."
+      content="Piattaforma gratuita per trovare artigiani, idraulici, elettricisti, imbianchini e imprese edili in tutta Italia. Nessun costo a preventivo, contatto diretto e annunci locali."
     />
-    <meta property="og:image" content="/og-image.svg" />
+    <meta property="og:image" content="https://casalavoropro.com/og-image.svg" />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CasaLavoroPRO" />
+    <meta name="twitter:title" content="CasaLavoroPRO — Trova Artigiani e Professionisti in tutta Italia" />
     <meta
       name="twitter:description"
-      content="CasaLavoroPRO è il marketplace italiano che unisce privati, aziende e professionisti verificati per lavori in casa: idraulica, elettricità, ristrutturazioni, imbianchino, noleggio attrezzatura e marketplace dell'usato. Preventivi gratuiti in 2 minuti, aziende controllate."
+      content="Piattaforma gratuita per trovare artigiani, idraulici, elettricisti, imbianchini e imprese edili in tutta Italia. Nessun costo a preventivo, contatto diretto e annunci locali."
     />
-    <meta name="twitter:image" content="/og-image.svg" />
+    <meta name="twitter:image" content="https://casalavoropro.com/og-image.svg" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -60,8 +62,18 @@
             "@id": "https://casalavoropro.com/#organization",
             "name": "CasaLavoroPRO",
             "url": "https://casalavoropro.com/",
-            "description": "Marketplace italiano che collega privati con aziende e professionisti verificati per lavori in casa, noleggio attrezzatura e vendita di macchinari usati.",
-            "areaServed": "IT",
+            "logo": "https://casalavoropro.com/pwa-512x512.png",
+            "description": "CasaLavoroPRO è la piattaforma italiana gratuita che mette in contatto diretto privati, artigiani, professionisti della casa, consulenti energetici e imprese edili in tutta Italia, senza vendita di lead né crediti a pagamento.",
+            "areaServed": {
+              "@type": "Country",
+              "name": "Italy"
+            },
+            "sameAs": [
+              "https://www.facebook.com/casalavoropro",
+              "https://www.facebook.com/groups/casalavoropro",
+              "https://www.instagram.com/casalavoropro",
+              "https://www.tiktok.com/@casalavoropro"
+            ],
             "contactPoint": {
               "@type": "ContactPoint",
               "email": "info@casalavoropro.com",
@@ -75,7 +87,17 @@
             "url": "https://casalavoropro.com/",
             "name": "CasaLavoroPRO",
             "inLanguage": "it-IT",
-            "publisher": { "@id": "https://casalavoropro.com/#organization" }
+            "publisher": {
+              "@id": "https://casalavoropro.com/#organization"
+            },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://casalavoropro.com/aziende?q={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
           }
         ]
       }

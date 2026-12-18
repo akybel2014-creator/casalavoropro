@@ -6,6 +6,7 @@ import { AuthProvider, useAuth, dashboardPathFor } from "@/context/AuthContext";
 import Header, { scrollToSection } from "@/components/site/Header";
 import Footer from "@/components/site/Footer";
 import CookieBanner from "@/components/CookieBanner";
+import SeoManager from "@/components/SeoManager";
 import Home from "@/pages/Home";
 import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
 import "@/App.css";
@@ -182,6 +183,7 @@ function App() {
         <ErrorBoundary>
             <BrowserRouter>
                 <AuthProvider>
+                    <SeoManager />
                     <SmoothScroll />
                     <ScrollToTop />
                     <Toaster theme="dark" position="top-center" richColors />

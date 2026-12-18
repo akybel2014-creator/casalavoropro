@@ -17,6 +17,11 @@ import {
     hasCorsiCategorySelected,
     isCorsiCategory,
 } from "@/lib/serviceCategories";
+import {
+    REGISTRATION_DECLARATION_TEXT,
+    REGISTRATION_TERMS_VERSION,
+    validateItalianPartitaIva,
+} from "@/lib/partitaIva";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 
 export default function Registrati() {
@@ -39,12 +44,25 @@ export default function Registrati() {
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [sottocategorie, setSottocategorie] = useState([]);
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [pivaError, setPivaError] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
     const hasCorsi = hasCorsiCategorySelected(categorie);
     const availableSubcategories = getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
-    const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+    const set = (k) => (e) => {
+        const val = e.target.value;
+        setForm((f) => ({ ...f, [k]: val }));
+        if (k === "piva") {
+            if (!val.trim()) {
+                setPivaError("");
+            } else {
+                const res = validateItalianPartitaIva(val, { required: false });
+                setPivaError(res.valid ? "" : res.error);
+            }
+        }
+    };
     const toggleCat = (c) => {
         setCategorie((cs) => {
             const removing = cs.includes(c);
@@ -70,23 +88,47 @@ export default function Registrati() {
 
     const submit = async (e) => {
         e.preventDefault();
-        setBusy(true);
         setError("");
+        setPivaError("");
+
+        if (ruolo === "azienda") {
+            const pivaCheck = validateItalianPartitaIva(form.piva, { required: true });
+            if (!pivaCheck.valid) {
+                setPivaError(pivaCheck.error);
+                setError(pivaCheck.error);
+                toast.error(pivaCheck.error);
+                return;
+            }
+            if (!acceptedTerms) {
+                const termsMsg =
+                    "Devi selezionare la dichiarazione di responsabilità prima di completare la registrazione aziendale.";
+                setError(termsMsg);
+                toast.error(termsMsg);
+                return;
+            }
+        }
+
+        setBusy(true);
         try {
+            const acceptedAtIso = new Date().toISOString();
             const payload = {
                 name: form.name.trim(),
                 email: form.email.trim().toLowerCase(),
                 password: form.password,
                 ruolo,
                 role: ruolo,
+                accepted_terms: ruolo === "azienda" ? Boolean(acceptedTerms) : true,
+                accepted_terms_at: acceptedAtIso,
+                terms_version: REGISTRATION_TERMS_VERSION,
             };
             if (ruolo === "azienda") {
+                const pivaNormalized = validateItalianPartitaIva(form.piva, { required: true }).normalized;
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
                     categorie,
                     sottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
-                    piva: form.piva.trim() || undefined,
+                    piva: pivaNormalized,
                     descrizione: form.descrizione.trim() || undefined,
                 };
             }
@@ -228,14 +270,31 @@ export default function Registrati() {
                                         allowCustom
                                     />
                                 )}
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">Zone (separate da virgola)</Label>
                                         <Input data-testid="register-zone-input" value={form.zone} onChange={set("zone")} placeholder="Milano, Monza" className={inputCls} />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-slate-300">Partita IVA</Label>
-                                        <Input data-testid="register-piva-input" value={form.piva} onChange={set("piva")} placeholder="IT01234567890" className={inputCls} />
+                                        <Label className="text-slate-300">Partita IVA *</Label>
+                                        <Input
+                                            required
+                                            data-testid="register-piva-input"
+                                            value={form.piva}
+                                            onChange={set("piva")}
+                                            onBlur={() => {
+                                                const check = validateItalianPartitaIva(form.piva, { required: Boolean(form.piva.trim()) });
+                                                setPivaError(check.valid ? "" : check.error);
+                                            }}
+                                            placeholder="IT01234567890"
+                                            aria-invalid={Boolean(pivaError)}
+                                            className={`${inputCls} ${pivaError ? "border-red-500/70" : ""}`}
+                                        />
+                                        {pivaError && (
+                                            <p className="text-xs text-red-400" data-testid="register-piva-error">
+                                                {pivaError}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="space-y-2">
@@ -256,6 +315,23 @@ export default function Registrati() {
                                 <Input required type="password" minLength={8} data-testid="register-password-input" value={form.password} onChange={set("password")} placeholder="••••••••" className={inputCls} />
                             </div>
                         </div>
+
+                        {ruolo === "azienda" && (
+                            <label
+                                className="flex items-start gap-3 rounded-xl border border-white/10 bg-navy/50 p-3.5 text-xs text-slate-300 leading-relaxed cursor-pointer hover:border-white/20 transition-colors"
+                                data-testid="register-declaration-label"
+                            >
+                                <input
+                                    type="checkbox"
+                                    required
+                                    checked={acceptedTerms}
+                                    onChange={(e) => setAcceptedTerms(e.target.checked)}
+                                    data-testid="register-declaration-checkbox"
+                                    className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#FF5500]"
+                                />
+                                <span>{REGISTRATION_DECLARATION_TEXT}</span>
+                            </label>
+                        )}
 
                         {error && <p className="text-sm text-red-400" data-testid="register-error">{error}</p>}
 

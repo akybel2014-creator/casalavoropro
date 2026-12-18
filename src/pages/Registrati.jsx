@@ -214,16 +214,9 @@ export default function Registrati() {
                         {ruolo === "azienda" && (
                             <>
                                 <div data-testid="register-free-note"
-                                    className="rounded-xl border border-brand/40 bg-brand/10 p-4 flex items-start gap-3">
-                                    <CheckCircle2 className="h-5 w-5 text-brand shrink-0 mt-0.5" />
-                                    <div>
-                                        <p className="text-sm text-white font-semibold">Iscrizione gratuita, senza costi né carta di credito.</p>
-                                        <p className="mt-1 text-xs text-slate-300">
-                                            Oggi tutte le funzioni sono incluse gratis. Il{" "}
-                                            <span className="line-through text-slate-400">Profilo PRO €4,99/mese</span>{" "}
-                                            <span className="font-semibold text-brand">arriverà in futuro</span>: per ora non paghi nulla.
-                                        </p>
-                                    </div>
+                                    className="rounded-xl border border-brand/40 bg-brand/10 p-4 flex items-center gap-3">
+                                    <CheckCircle2 className="h-5 w-5 text-brand shrink-0" />
+                                    <p className="text-sm text-white font-semibold">Iscrizione gratuita, senza costi né carta di credito.</p>
                                 </div>
                                 <div className="space-y-2">
                                     <Label className="text-slate-300">Nome dell'azienda</Label>

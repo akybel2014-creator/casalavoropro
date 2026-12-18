@@ -47,6 +47,7 @@ import {
     mergeAnnunciMeta,
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
+import { buildWhatsAppConfirmationLink, buildWhatsAppConfirmationMessage } from "@/lib/whatsappConfirmation";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import LocationPicker from "@/components/LocationPicker";
 import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
@@ -1881,6 +1882,41 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         }
     };
 
+    const handleCopyWhatsAppConfirmation = async (azienda) => {
+        const waConfirmUrl = buildWhatsAppConfirmationLink(azienda);
+        let textToCopy = "";
+        if (waConfirmUrl) {
+            const idx = waConfirmUrl.indexOf("?text=");
+            if (idx !== -1) {
+                try {
+                    textToCopy = decodeURIComponent(waConfirmUrl.slice(idx + 6));
+                } catch {
+                    textToCopy = "";
+                }
+            }
+        }
+        if (!textToCopy) {
+            textToCopy = buildWhatsAppConfirmationMessage(azienda);
+        }
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(textToCopy);
+            } else {
+                const ta = document.createElement("textarea");
+                ta.value = textToCopy;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+            }
+            toast.success("Messaggio di conferma WhatsApp copiato.");
+        } catch {
+            toast.error("Impossibile copiare automaticamente il messaggio.");
+        }
+    };
+
     const handleSendWelcomeFromCard = async (regeneratePassword = false) => {
         if (!savedCredentials?.aziendaId) return;
         setSendingWelcomeBusy(true);
@@ -2775,10 +2811,51 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
 
                                                     {(() => {
                                                         const waUrl = buildReviewRequestWhatsAppUrl(az);
+                                                        const waConfirmUrl = buildWhatsAppConfirmationLink(az);
                                                         const hasEmail = Boolean((az.email || az.pec || "").trim().includes("@"));
                                                         const isEmailBusy = sendingReviewEmailId === az.id;
                                                         return (
                                                             <>
+                                                                {waConfirmUrl ? (
+                                                                    <a
+                                                                        href={waConfirmUrl}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        data-testid={`admin-azienda-whatsapp-confirm-${az.id}`}
+                                                                        title={`Apri conferma WhatsApp dati scheda per ${az.nome}`}
+                                                                        className="inline-flex items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 h-8 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 hover:border-emerald-400/60 transition-colors gap-1"
+                                                                    >
+                                                                        <MessageCircle className="h-3.5 w-3.5 text-emerald-300" />
+                                                                        Apri conferma WhatsApp
+                                                                    </a>
+                                                                ) : (
+                                                                    <Button
+                                                                        type="button"
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        disabled
+                                                                        data-testid={`admin-azienda-whatsapp-confirm-${az.id}`}
+                                                                        title="Numero WhatsApp o telefono mancante o non valido"
+                                                                        className="rounded-xl border-white/10 bg-navy-800/40 text-slate-500 text-xs h-8 px-2.5 gap-1 disabled:opacity-50"
+                                                                    >
+                                                                        <MessageCircle className="h-3.5 w-3.5" />
+                                                                        Apri conferma WhatsApp
+                                                                    </Button>
+                                                                )}
+
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    onClick={() => handleCopyWhatsAppConfirmation(az)}
+                                                                    data-testid={`admin-azienda-copy-confirm-${az.id}`}
+                                                                    title="Copia messaggio di conferma dati aziendali"
+                                                                    className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 hover:bg-emerald-500/10 text-xs h-8 px-2.5 gap-1"
+                                                                >
+                                                                    <Copy className="h-3.5 w-3.5 text-emerald-300" />
+                                                                    Copia messaggio
+                                                                </Button>
+
                                                                 {waUrl ? (
                                                                     <a
                                                                         href={waUrl}
@@ -4189,19 +4266,71 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
                                 {formModal.mode === "edit" && formModal.id ? (
                                     <div className="flex flex-wrap items-center gap-2">
                                         {(() => {
+                                            const sourceCompany = aziendeList.find((item) => item.id === formModal.id) || {};
                                             const modalCompany = {
+                                                ...sourceCompany,
                                                 id: formModal.id,
                                                 nome: formModal.nome,
+                                                piva: formModal.piva,
+                                                categorie: formModal.categorieText,
+                                                sottocategorie: formModal.sottocategorieText,
+                                                zone: formModal.zoneText,
+                                                categorieText: formModal.categorieText,
+                                                sottocategorieText: formModal.sottocategorieText,
+                                                zoneText: formModal.zoneText,
+                                                indirizzo: formModal.indirizzo,
+                                                indirizzo_2: formModal.indirizzo_2,
+                                                indirizzo_3: formModal.indirizzo_3,
                                                 telefono: formModal.telefono,
                                                 whatsapp: formModal.whatsapp,
                                                 email: formModal.email,
                                                 pec: formModal.pec,
+                                                sito: formModal.sito,
+                                                logo_url: formModal.logo_url,
+                                                descrizione: formModal.descrizione,
                                             };
                                             const waUrl = buildReviewRequestWhatsAppUrl(modalCompany);
+                                            const waConfirmUrl = buildWhatsAppConfirmationLink(modalCompany);
                                             const hasEmail = Boolean((formModal.email || formModal.pec || "").trim().includes("@"));
                                             const isEmailBusy = sendingReviewEmailId === formModal.id;
                                             return (
                                                 <>
+                                                    {waConfirmUrl ? (
+                                                        <a
+                                                            href={waConfirmUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            data-testid="admin-modal-whatsapp-confirm"
+                                                            className="inline-flex items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 h-9 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 hover:border-emerald-400/60 transition-colors gap-1.5"
+                                                        >
+                                                            <MessageCircle className="h-3.5 w-3.5 text-emerald-300" />
+                                                            Apri conferma WhatsApp
+                                                        </a>
+                                                    ) : (
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="outline"
+                                                            disabled
+                                                            data-testid="admin-modal-whatsapp-confirm"
+                                                            title="Numero WhatsApp o telefono mancante o non valido"
+                                                            className="rounded-xl border-white/10 bg-navy-800/40 text-slate-500 text-xs h-9 px-3 gap-1.5 disabled:opacity-50"
+                                                        >
+                                                            <MessageCircle className="h-3.5 w-3.5" />
+                                                            Apri conferma WhatsApp
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => handleCopyWhatsAppConfirmation(modalCompany)}
+                                                        data-testid="admin-modal-copy-confirm"
+                                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 hover:bg-emerald-500/10 text-xs h-9 px-3 gap-1.5"
+                                                    >
+                                                        <Copy className="h-3.5 w-3.5 text-emerald-300" />
+                                                        Copia messaggio
+                                                    </Button>
                                                     {waUrl && (
                                                         <a
                                                             href={waUrl}

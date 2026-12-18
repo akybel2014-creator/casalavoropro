@@ -104,6 +104,7 @@ import {
   REGISTRATION_TERMS_VERSION,
   extractRequestAuditContextCore,
   validateItalianPartitaIvaCore,
+  validateRegistrationTaxIdCore,
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
@@ -1239,7 +1240,13 @@ apiRouter.post("/auth/register", async (req, res) => {
     (name) => req.headers[name.toLowerCase()],
     req.ip
   );
-  const pivaCheck = validateItalianPartitaIvaCore(rawAzPiva, { required: ruolo === "azienda" });
+  const regLang = String(req.body?.lang || req.body?.locale || azIn?.lang || "").trim();
+  const regCountry = String(req.body?.country || azIn?.country || "").trim();
+  const pivaCheck = validateRegistrationTaxIdCore(rawAzPiva, {
+    required: ruolo === "azienda",
+    lang: regLang,
+    country: regCountry,
+  });
   if (ruolo === "azienda" && !pivaCheck.valid) {
     res.status(400).json({ detail: pivaCheck.error });
     return;

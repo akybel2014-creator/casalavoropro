@@ -101,6 +101,7 @@ import {
   resolveProductCategoryNodeCore,
   sanitizePgError,
   validateItalianPartitaIvaCore,
+  validateRegistrationTaxIdCore,
   verifyPasswordCore,
 } from "../../server/neon-core.ts";
 
@@ -4457,7 +4458,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         String(body.terms_version || REGISTRATION_TERMS_VERSION).trim().slice(0, 64) ||
         REGISTRATION_TERMS_VERSION;
       const auditCtx = extractRequestAuditContextCore((h) => req.headers.get(h));
-      const pivaCheck = validateItalianPartitaIvaCore(rawPiva, { required: role === "azienda" });
+      const regLang = String(body.lang || body.locale || azIn.lang || "").trim();
+      const regCountry = String(body.country || azIn.country || "").trim();
+      const pivaCheck = validateRegistrationTaxIdCore(rawPiva, {
+        required: role === "azienda",
+        lang: regLang,
+        country: regCountry,
+      });
       const piva = pivaCheck.normalized;
       const azPec = String(azIn.pec ?? body.pec ?? "").trim().toLowerCase();
       const descrizione = String(azIn.descrizione || body.descrizione || "").trim();

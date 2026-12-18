@@ -52,6 +52,22 @@ async function startServer() {
     return res.json(STATIC_MANIFEST_FALLBACK);
   });
 
+  // Serve /.well-known/*.json directly as application/json (never intercepted by SPA fallback)
+  app.get(["/.well-known/ard.json", "/.well-known/ai-catalog.json"], (req, res, next) => {
+    const rel = req.path.replace(/^\/+/, "");
+    const distFile = path.join(distPath, rel);
+    const publicFile = path.join(publicPath, rel);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (fs.existsSync(distFile)) {
+      return res.sendFile(distFile);
+    }
+    if (fs.existsSync(publicFile)) {
+      return res.sendFile(publicFile);
+    }
+    return next();
+  });
+
   // Mount API routes before SPA/SSR catch-all
   app.use("/api", apiRouter);
 
@@ -110,6 +126,9 @@ async function startServer() {
     app.get("*", (req, res) => {
       if (req.path === "/api" || req.path.startsWith("/api/")) {
         return res.status(404).json({ detail: "Endpoint API non trovato" });
+      }
+      if (req.path.startsWith("/.well-known/")) {
+        return res.status(404).json({ detail: "Manifest non trovato" });
       }
       return res.sendFile(path.join(distPath, "index.html"));
     });

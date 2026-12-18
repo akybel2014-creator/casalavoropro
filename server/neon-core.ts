@@ -176,6 +176,25 @@ export function validateItalianPartitaIvaCore(
   return { valid: true, normalized, error: "" };
 }
 
+export function validateRegistrationTaxIdCore(
+  raw: unknown,
+  opts: { required?: boolean; lang?: unknown; country?: unknown } = {}
+): { valid: boolean; normalized: string; error: string } {
+  const cleanLang = String(opts.lang ?? "").trim().toLowerCase().slice(0, 2);
+  const cleanCountry = String(opts.country ?? "").trim().toLowerCase().slice(0, 2);
+  const effectiveLocale = cleanCountry || cleanLang || "it";
+
+  if (effectiveLocale === "it") {
+    return validateItalianPartitaIvaCore(raw, { required: Boolean(opts.required) });
+  }
+
+  const normalized = String(raw ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s.\-/]+/g, "");
+  return { valid: true, normalized, error: "" };
+}
+
 export function extractRequestAuditContextCore(
   getHeader: (name: string) => string | string[] | undefined | null,
   fallbackIp?: string | null

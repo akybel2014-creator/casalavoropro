@@ -1,0 +1,82 @@
+{
+  "specVersion": "0.91",
+  "host": {
+    "displayName": "CasaLavoroPRO",
+    "identifier": "casalavoropro.com",
+    "documentationUrl": "https://casalavoropro.com/llms.txt",
+    "logoUrl": "https://casalavoropro.com/favicon.svg"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:casalavoropro.com:web:llms-txt",
+      "displayName": "CasaLavoroPRO — Guida per Assistenti AI (llms.txt)",
+      "description": "Descrizione sintetica di CasaLavoroPRO, piattaforma italiana gratuita che mette in contatto diretto privati, artigiani, professionisti della casa, consulenti energetici e imprese edili in tutta Italia, senza vendita di lead né costi a preventivo.",
+      "type": "text/markdown",
+      "url": "https://casalavoropro.com/llms.txt",
+      "representativeQueries": [
+        "Cos'è CasaLavoroPRO e come funziona in Italia",
+        "CasaLavoroPRO ha costi per i preventivi o abbonamenti per artigiani",
+        "Quali servizi offre CasaLavoroPRO a privati e imprese"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory",
+      "displayName": "Directory Artigiani e Aziende CasaLavoroPRO",
+      "description": "Elenco pubblico di artigiani, idraulici, elettricisti, imbianchini, muratori, imprese edili e consulenti energetici attivi in tutta Italia con ricerca per categoria e località.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/aziende",
+      "representativeQueries": [
+        "Trova un idraulico o elettricista vicino a me in Italia",
+        "Cerca imprese edili e artigiani per ristrutturazione casa",
+        "Professionisti della casa con contatto diretto gratuito"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:noleggio",
+      "displayName": "Noleggio Attrezzature e Mezzi da Cantiere",
+      "description": "Catalogo di attrezzature edili, ponteggi, miniescavatori e mezzi da lavoro disponibili a noleggio presso imprese italiane locali.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/noleggio",
+      "representativeQueries": [
+        "Noleggio attrezzature e mezzi da cantiere in Italia",
+        "Dove noleggiare miniescavatori o trabattelli da aziende locali"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:annunci",
+      "displayName": "Annunci Locali, Materiali e Attrezzature Usate",
+      "description": "Bacheca di annunci locali per vendita e scambio di attrezzature edili, utensili e materiali in Italia.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/marketplace",
+      "representativeQueries": [
+        "Attrezzature edili e utensili usati in vendita in Italia",
+        "Annunci locali materiali per ristrutturazione e cantiere"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:web:sitemap",
+      "displayName": "Sitemap XML CasaLavoroPRO",
+      "description": "Mappa XML completa delle pagine pubbliche, categorie e guide di CasaLavoroPRO.",
+      "type": "application/xml",
+      "url": "https://casalavoropro.com/sitemap.xml",
+      "representativeQueries": [
+        "Tutte le pagine e categorie indicizzate su CasaLavoroPRO"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    }
+  ]
+}

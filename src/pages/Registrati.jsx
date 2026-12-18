@@ -8,7 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Logo } from "@/components/Logo";
 import LaunchBanner from "@/components/site/LaunchBanner";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
 import { formatApiError } from "@/lib/api";
 import {
     SERVICE_CATEGORIES,
@@ -18,9 +20,8 @@ import {
     isCorsiCategory,
 } from "@/lib/serviceCategories";
 import {
-    REGISTRATION_DECLARATION_TEXT,
     REGISTRATION_TERMS_VERSION,
-    validateItalianPartitaIva,
+    validateTaxIdByLanguage,
 } from "@/lib/partitaIva";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 
@@ -28,6 +29,7 @@ export default function Registrati() {
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const { register } = useAuth();
+    const { lang, langConfig, t, localizePath } = useLanguage();
     const redirectParam = params.get("redirect");
     const isDownloadRedirect = redirectParam === "download-app";
     const isCompanyPrefill =
@@ -41,13 +43,27 @@ export default function Registrati() {
             setRuolo("azienda");
         }
     }, [isCompanyPrefill]);
+
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [sottocategorie, setSottocategorie] = useState([]);
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [pivaError, setPivaError] = useState("");
+    const [pivaWarning, setPivaWarning] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        setError("");
+        if (!form.piva.trim()) {
+            setPivaError("");
+            setPivaWarning("");
+            return;
+        }
+        const check = validateTaxIdByLanguage(form.piva, lang, { requiredForIt: false });
+        setPivaError(check.blocking ? check.error : "");
+        setPivaWarning(check.warning || "");
+    }, [lang]);
 
     const hasCorsi = hasCorsiCategorySelected(categorie);
     const availableSubcategories = getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
@@ -57,9 +73,11 @@ export default function Registrati() {
         if (k === "piva") {
             if (!val.trim()) {
                 setPivaError("");
+                setPivaWarning("");
             } else {
-                const res = validateItalianPartitaIva(val, { required: false });
-                setPivaError(res.valid ? "" : res.error);
+                const res = validateTaxIdByLanguage(val, lang, { requiredForIt: false });
+                setPivaError(res.blocking ? res.error : "");
+                setPivaWarning(res.warning || "");
             }
         }
     };
@@ -90,18 +108,21 @@ export default function Registrati() {
         e.preventDefault();
         setError("");
         setPivaError("");
+        setPivaWarning("");
 
         if (ruolo === "azienda") {
-            const pivaCheck = validateItalianPartitaIva(form.piva, { required: true });
-            if (!pivaCheck.valid) {
-                setPivaError(pivaCheck.error);
-                setError(pivaCheck.error);
-                toast.error(pivaCheck.error);
+            const vatCheck = validateTaxIdByLanguage(form.piva, lang, { requiredForIt: true });
+            if (vatCheck.blocking && !vatCheck.valid) {
+                setPivaError(vatCheck.error);
+                setError(vatCheck.error);
+                toast.error(vatCheck.error);
                 return;
             }
+            if (vatCheck.warning) {
+                setPivaWarning(vatCheck.warning);
+            }
             if (!acceptedTerms) {
-                const termsMsg =
-                    "Devi selezionare la dichiarazione di responsabilità prima di completare la registrazione aziendale.";
+                const termsMsg = t.register.declarationRequiredError;
                 setError(termsMsg);
                 toast.error(termsMsg);
                 return;
@@ -117,18 +138,22 @@ export default function Registrati() {
                 password: form.password,
                 ruolo,
                 role: ruolo,
+                lang,
+                country: langConfig.countryCode,
                 accepted_terms: ruolo === "azienda" ? Boolean(acceptedTerms) : true,
                 accepted_terms_at: acceptedAtIso,
                 terms_version: REGISTRATION_TERMS_VERSION,
             };
             if (ruolo === "azienda") {
-                const pivaNormalized = validateItalianPartitaIva(form.piva, { required: true }).normalized;
+                const vatNormalized = validateTaxIdByLanguage(form.piva, lang, {
+                    requiredForIt: lang === "it",
+                }).normalized;
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
                     categorie,
                     sottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
-                    piva: pivaNormalized,
+                    piva: vatNormalized,
                     descrizione: form.descrizione.trim() || undefined,
                 };
             }
@@ -147,22 +172,22 @@ export default function Registrati() {
             }
 
             if (needsEmailConfirmation) {
-                toast.success("Account creato! Controlla la tua email per confermare la registrazione e poi accedi.");
-                navigate("/login");
+                toast.success(t.register.emailConfirmationSent);
+                navigate(localizePath("/login"));
                 return;
             }
 
-            toast.success(`Benvenuto su CasaLavoroPRO, ${user.name}!`);
+            toast.success(`${t.register.welcomeToast}, ${user.name}!`);
             if (isDownloadRedirect) {
                 if (ruolo === "azienda" || user?.role === "azienda") {
                     window.location.assign("https://gestionale.applicazione.workers.dev");
                     return;
                 }
-                toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
-                navigate(dashboardPathFor(user.role));
+                toast.info(t.register.appCompanyOnly);
+                navigate(localizePath(dashboardPathFor(user.role)));
                 return;
             }
-            navigate(dashboardPathFor(user.role));
+            navigate(localizePath(dashboardPathFor(user.role)));
         } catch (err) {
             const msg = err?.message || formatApiError(err);
             setError(msg);
@@ -173,26 +198,30 @@ export default function Registrati() {
     };
 
     const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
+    const isItalianVat = lang === "it";
 
     return (
         <div className="min-h-screen bg-navy grid-pattern flex items-center justify-center px-4 pt-32 pb-24">
             <div className="fixed top-0 inset-x-0 z-50"><LaunchBanner /></div>
             <div className="w-full max-w-lg">
                 <div className="flex justify-center">
-                    <Link to="/" data-testid="register-logo"><Logo size={44} /></Link>
+                    <Link to={localizePath("/")} data-testid="register-logo"><Logo size={44} /></Link>
                 </div>
                 <div className="mt-8 rounded-3xl border border-white/10 bg-navy-700/70 p-7 sm:p-9 shadow-2xl">
-                    <h1 className="font-display font-black text-2xl text-white tracking-tight">Crea il tuo account</h1>
-                    <p className="mt-1 text-sm text-slate-400">
-                        {isDownloadRedirect
-                            ? "Registrati gratis come azienda per scaricare e installare l'App Gestionale Mobile."
-                            : "Gratis, senza vincoli. Scegli chi sei."}
-                    </p>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <h1 className="font-display font-black text-2xl text-white tracking-tight">{t.register.title}</h1>
+                            <p className="mt-1 text-sm text-slate-400">
+                                {isDownloadRedirect ? t.register.subtitleDownload : t.register.subtitle}
+                            </p>
+                        </div>
+                        <LanguageSwitcher compact testId="register-language-switcher" />
+                    </div>
 
                     <div className="mt-6 grid grid-cols-2 gap-3" data-testid="register-role-toggle">
                         {[
-                            { v: "privato", label: "Sono un Privato", icon: User, t: "register-role-privato" },
-                            { v: "azienda", label: "Sono un'Azienda", icon: Building2, t: "register-role-azienda" },
+                            { v: "privato", label: t.register.rolePrivate, icon: User, t: "register-role-privato" },
+                            { v: "azienda", label: t.register.roleCompany, icon: Building2, t: "register-role-azienda" },
                         ].map((o) => (
                             <button key={o.v} type="button" data-testid={o.t} onClick={() => setRuolo(o.v)}
                                 className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-all ${
@@ -207,8 +236,10 @@ export default function Registrati() {
 
                     <form onSubmit={submit} className="mt-6 space-y-4" data-testid="register-form">
                         <div className="space-y-2">
-                            <Label className="text-slate-300">Il tuo nome {ruolo === "azienda" ? "(referente)" : ""}</Label>
-                            <Input required data-testid="register-name-input" value={form.name} onChange={set("name")} placeholder="Mario Rossi" className={inputCls} />
+                            <Label className="text-slate-300">
+                                {t.register.nameLabel} {ruolo === "azienda" ? t.register.nameRefSuffix : ""}
+                            </Label>
+                            <Input required data-testid="register-name-input" value={form.name} onChange={set("name")} placeholder={t.register.namePlaceholder} className={inputCls} />
                         </div>
 
                         {ruolo === "azienda" && (
@@ -216,14 +247,14 @@ export default function Registrati() {
                                 <div data-testid="register-free-note"
                                     className="rounded-xl border border-brand/40 bg-brand/10 p-4 flex items-center gap-3">
                                     <CheckCircle2 className="h-5 w-5 text-brand shrink-0" />
-                                    <p className="text-sm text-white font-semibold">Iscrizione gratuita, senza costi né carta di credito.</p>
+                                    <p className="text-sm text-white font-semibold">{t.register.freeBoxText}</p>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-slate-300">Nome dell'azienda</Label>
-                                    <Input required data-testid="register-company-name-input" value={form.nome} onChange={set("nome")} placeholder="EdilNuova Srl" className={inputCls} />
+                                    <Label className="text-slate-300">{t.register.companyNameLabel}</Label>
+                                    <Input required data-testid="register-company-name-input" value={form.nome} onChange={set("nome")} placeholder={t.register.companyNamePlaceholder} className={inputCls} />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-slate-300">Categorie di lavoro</Label>
+                                    <Label className="text-slate-300">{t.register.categoriesLabel}</Label>
                                     <div className="flex flex-wrap gap-1.5" data-testid="register-categories">
                                         {SERVICE_CATEGORIES.map((c) => (
                                             <button key={c} type="button" onClick={() => toggleCat(c)}
@@ -239,7 +270,7 @@ export default function Registrati() {
                                 </div>
                                 {availableSubcategories.length > 0 && (
                                     <div className="space-y-2">
-                                        <Label className="text-slate-300">Sottocategorie e specializzazioni (opzionale)</Label>
+                                        <Label className="text-slate-300">{t.register.subcategoriesLabel}</Label>
                                         <div className="flex flex-wrap gap-1.5" data-testid="register-subcategories">
                                             {availableSubcategories.map((sub) => (
                                                 <button key={sub} type="button" onClick={() => toggleSub(sub)}
@@ -265,21 +296,24 @@ export default function Registrati() {
                                 )}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-2">
-                                        <Label className="text-slate-300">Zone (separate da virgola)</Label>
-                                        <Input data-testid="register-zone-input" value={form.zone} onChange={set("zone")} placeholder="Milano, Monza" className={inputCls} />
+                                        <Label className="text-slate-300">{t.register.zonesLabel}</Label>
+                                        <Input data-testid="register-zone-input" value={form.zone} onChange={set("zone")} placeholder={t.register.zonesPlaceholder} className={inputCls} />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-slate-300">Partita IVA *</Label>
+                                        <Label className="text-slate-300">{t.register.vatLabel}</Label>
                                         <Input
-                                            required
+                                            required={isItalianVat}
                                             data-testid="register-piva-input"
                                             value={form.piva}
                                             onChange={set("piva")}
                                             onBlur={() => {
-                                                const check = validateItalianPartitaIva(form.piva, { required: Boolean(form.piva.trim()) });
-                                                setPivaError(check.valid ? "" : check.error);
+                                                const check = validateTaxIdByLanguage(form.piva, lang, {
+                                                    requiredForIt: Boolean(form.piva.trim()),
+                                                });
+                                                setPivaError(check.blocking ? check.error : "");
+                                                setPivaWarning(check.warning || "");
                                             }}
-                                            placeholder="IT01234567890"
+                                            placeholder={t.register.vatPlaceholder}
                                             aria-invalid={Boolean(pivaError)}
                                             className={`${inputCls} ${pivaError ? "border-red-500/70" : ""}`}
                                         />
@@ -288,23 +322,28 @@ export default function Registrati() {
                                                 {pivaError}
                                             </p>
                                         )}
+                                        {!pivaError && pivaWarning && (
+                                            <p className="text-xs text-amber-300" data-testid="register-piva-warning">
+                                                {pivaWarning}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-slate-300">Descrizione azienda</Label>
+                                    <Label className="text-slate-300">{t.register.descriptionLabel}</Label>
                                     <Textarea data-testid="register-descrizione-input" value={form.descrizione} onChange={set("descrizione")} rows={3}
-                                        placeholder="Cosa fa la tua azienda, esperienze, servizi offerti…" className={`${inputCls} placeholder:text-slate-500`} />
+                                        placeholder={t.register.descriptionPlaceholder} className={`${inputCls} placeholder:text-slate-500`} />
                                 </div>
                             </>
                         )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div className="space-y-2">
-                                <Label className="text-slate-300">Email</Label>
-                                <Input required type="email" data-testid="register-email-input" value={form.email} onChange={set("email")} placeholder="tu@email.it" className={inputCls} />
+                                <Label className="text-slate-300">{t.register.emailLabel}</Label>
+                                <Input required type="email" data-testid="register-email-input" value={form.email} onChange={set("email")} placeholder={t.register.emailPlaceholder} className={inputCls} />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-slate-300">Password (min 8 caratteri)</Label>
+                                <Label className="text-slate-300">{t.register.passwordLabel}</Label>
                                 <Input required type="password" minLength={8} data-testid="register-password-input" value={form.password} onChange={set("password")} placeholder="••••••••" className={inputCls} />
                             </div>
                         </div>
@@ -322,7 +361,7 @@ export default function Registrati() {
                                     data-testid="register-declaration-checkbox"
                                     className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#FF5500]"
                                 />
-                                <span>{REGISTRATION_DECLARATION_TEXT}</span>
+                                <span>{t.register.declarationText}</span>
                             </label>
                         )}
 
@@ -330,25 +369,24 @@ export default function Registrati() {
 
                         <Button type="submit" disabled={busy} data-testid="register-submit-button"
                             className="w-full rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25">
-                            {busy ? "Creazione…" : ruolo === "azienda" ? "Crea Account Azienda Gratis" : "Registrati"}
+                            {busy ? t.register.submitting : ruolo === "azienda" ? t.register.submitCompany : t.register.submitPrivate}
                         </Button>
                         {ruolo === "azienda" && (
                             <p className="text-xs text-slate-400 text-center" data-testid="register-plan-note">
-                                L&apos;iscrizione è completamente gratuita: profilo in directory, preventivi, cantieri, annunci e offerte di lavoro inclusi.
-                                Nessun abbonamento e nessuna carta di credito.
+                                {t.register.planNote}
                             </p>
                         )}
                     </form>
                 </div>
 
                 <p className="mt-6 text-center text-sm text-slate-400">
-                    Hai già un account?{" "}
+                    {t.register.hasAccount}{" "}
                     <Link
-                        to={isDownloadRedirect ? "/login?redirect=download-app" : "/login"}
+                        to={localizePath(isDownloadRedirect ? "/login?redirect=download-app" : "/login")}
                         data-testid="register-to-login-link"
                         className="text-brand font-semibold hover:underline"
                     >
-                        Accedi
+                        {t.register.loginLink}
                     </Link>
                 </p>
             </div>

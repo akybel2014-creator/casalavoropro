@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { useLanguage } from "@/context/LanguageContext";
 
 const STORAGE_KEY = "cookie_consent";
 
@@ -15,6 +16,7 @@ function hasStoredConsent() {
 export default function CookieBanner() {
     const [mounted, setMounted] = useState(false);
     const [closing, setClosing] = useState(false);
+    const { t, localizePath } = useLanguage();
 
     useEffect(() => {
         if (!hasStoredConsent()) {
@@ -39,8 +41,9 @@ export default function CookieBanner() {
     if (!mounted) return null;
 
     return (
-        <aside
+        <div
             role="dialog"
+            aria-modal="false"
             aria-label="Informativa sui cookie"
             data-testid="cookie-banner"
             className={`fixed bottom-4 inset-x-4 sm:bottom-6 sm:inset-x-6 z-[60] flex justify-center pointer-events-none transition-all duration-300 ease-out ${
@@ -50,27 +53,27 @@ export default function CookieBanner() {
             <div className="pointer-events-auto w-full max-w-5xl rounded-2xl border border-white/10 bg-navy-700/95 backdrop-blur-xl shadow-2xl px-5 py-4 sm:px-7 sm:py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-6">
                 <div className="min-w-0 max-w-2xl">
                     <p className="text-[11px] uppercase tracking-[0.22em] font-semibold text-brand">
-                        Informativa cookie
+                        {t.cookie.eyebrow}
                     </p>
                     <h2 className="mt-1 font-display font-bold text-white text-base sm:text-lg tracking-tight">
-                        Gestione dei cookie
+                        {t.cookie.title}
                     </h2>
                     <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
-                        Utilizziamo cookie tecnici necessari al funzionamento della piattaforma e cookie di terze parti per migliorare i servizi offerti. Consulta la{" "}
+                        {t.cookie.bodyBefore}
                         <Link
-                            to="/privacy-policy"
+                            to={localizePath("/privacy-policy")}
                             data-testid="cookie-banner-privacy-link"
                             className="text-brand font-medium hover:underline"
                         >
-                            Privacy Policy
-                        </Link>{" "}
-                        e la{" "}
+                            {t.cookie.privacyLink}
+                        </Link>
+                        {t.cookie.bodyMiddle}
                         <Link
-                            to="/cookie-policy"
+                            to={localizePath("/cookie-policy")}
                             data-testid="cookie-banner-policy-link"
                             className="text-slate-200 underline underline-offset-2 decoration-white/30 hover:text-brand transition-colors"
                         >
-                            Cookie Policy
+                            {t.cookie.policyLink}
                         </Link>
                         .
                     </p>
@@ -84,7 +87,7 @@ export default function CookieBanner() {
                         data-testid="cookie-banner-manage-button"
                         className="rounded-full text-slate-300 hover:text-white hover:bg-white/10 text-xs sm:text-sm px-4"
                     >
-                        <Link to="/cookie-policy">Gestisci</Link>
+                        <Link to={localizePath("/cookie-policy")}>{t.cookie.manage}</Link>
                     </Button>
                     <Button
                         type="button"
@@ -93,7 +96,7 @@ export default function CookieBanner() {
                         onClick={() => saveConsent("necessary")}
                         className="rounded-full border-white/20 bg-navy/60 text-slate-200 hover:bg-white/10 hover:text-white hover:border-white/30 text-xs sm:text-sm font-semibold px-5"
                     >
-                        Rifiuta non necessari
+                        {t.cookie.reject}
                     </Button>
                     <Button
                         type="button"
@@ -101,10 +104,10 @@ export default function CookieBanner() {
                         onClick={() => saveConsent("accepted")}
                         className="rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25 text-xs sm:text-sm px-6"
                     >
-                        Accetta tutti
+                        {t.cookie.accept}
                     </Button>
                 </div>
             </div>
-        </aside>
+        </div>
     );
 }

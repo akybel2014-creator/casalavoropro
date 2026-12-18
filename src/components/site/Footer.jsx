@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Facebook, Instagram, Linkedin, Mail } from "lucide-react";
 import Logo from "@/components/Logo";
+import { useLanguage } from "@/context/LanguageContext";
 
 const SOCIALS = [
     { id: "facebook", label: "Facebook", href: "https://www.facebook.com/casalavoropro", Icon: Facebook },
@@ -18,17 +19,18 @@ function TikTokIcon({ className = "" }) {
 }
 
 export default function Footer() {
+    const { t, localizePath } = useLanguage();
+
     return (
         <footer id="contatti" className="border-t border-white/10 bg-navy/95">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
                     <div className="md:col-span-5">
-                        <Link to="/" data-testid="footer-logo">
+                        <Link to={localizePath("/")} data-testid="footer-logo">
                             <Logo />
                         </Link>
                         <p className="mt-4 text-sm leading-relaxed text-slate-400 max-w-sm">
-                            Il marketplace che unisce i privati alle aziende qualificate del settore casa.
-                            Preventivi gratuiti, aziende verificate, un solo intermediario.
+                            {t.footer.tagline}
                         </p>
                         <div className="mt-6 flex items-center gap-3">
                             {SOCIALS.map(({ id, label, href, Icon }) => (
@@ -48,45 +50,45 @@ export default function Footer() {
                     </div>
 
                     <div className="md:col-span-3">
-                        <h4 className="font-display font-semibold text-white">Navigazione</h4>
+                        <h4 className="font-display font-semibold text-white">{t.footer.navigation}</h4>
                         <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
-                            <li><Link className="hover:text-brand transition-colors" to="/#come-funziona">Come funziona</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/#categorie">Categorie</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/aziende">Aziende</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/noleggio">Noleggio Attrezzi</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/marketplace">Marketplace</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/gratuito">100% Gratuito</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/blog">Blog</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/#per-le-aziende">Per le aziende</Link></li>
-                            <li><Link className="hover:text-brand transition-colors" to="/#faq">FAQ</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/#come-funziona")}>{t.nav.howItWorks}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/#categorie")}>{t.nav.categories}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/aziende")}>{t.nav.companies}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/noleggio")}>{t.nav.rental}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/marketplace")}>{t.nav.marketplace}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/gratuito")}>{t.nav.free}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/blog")}>{t.footer.blog}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/#per-le-aziende")}>{t.nav.forCompanies}</Link></li>
+                            <li><Link className="hover:text-brand transition-colors" to={localizePath("/#faq")}>FAQ</Link></li>
                         </ul>
                     </div>
 
                     <div className="md:col-span-4">
-                        <h4 className="font-display font-semibold text-white">Contatti</h4>
+                        <h4 className="font-display font-semibold text-white">{t.footer.contact}</h4>
                         <ul className="mt-4 space-y-3 text-sm text-slate-400">
                             <li className="flex items-center gap-2.5">
                                 <Mail className="h-4 w-4 text-brand" /> info@casalavoropro.com
                             </li>
                         </ul>
                         <p className="mt-5 text-xs text-slate-500">
-                            Lun–Ven 9:00–18:00 · Assistenza dedicata per privati e aziende
+                            {t.footer.hours}
                         </p>
                     </div>
                 </div>
 
                 <div className="mt-12 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <p className="text-xs text-slate-500">© 2026 CasaLavoroPRO. Tutti i diritti riservati.</p>
+                    <p className="text-xs text-slate-500">{t.footer.copyright}</p>
                     <div className="flex flex-wrap items-center justify-center sm:justify-end gap-x-3 gap-y-1 text-xs text-slate-500">
-                        <Link className="hover:text-slate-300 transition-colors" to="/privacy-policy">Privacy Policy</Link>
+                        <Link className="hover:text-slate-300 transition-colors" to={localizePath("/privacy-policy")}>{t.footer.privacy}</Link>
                         <span>·</span>
-                        <Link className="hover:text-slate-300 transition-colors" to="/termini">Termini di servizio</Link>
+                        <Link className="hover:text-slate-300 transition-colors" to={localizePath("/termini")}>{t.footer.terms}</Link>
                         <span>·</span>
-                        <Link className="hover:text-slate-300 transition-colors" to="/cookie-policy">Cookie Policy</Link>
+                        <Link className="hover:text-slate-300 transition-colors" to={localizePath("/cookie-policy")}>{t.footer.cookie}</Link>
                         <span>·</span>
-                        <Link className="hover:text-slate-300 transition-colors" to="/gdpr">Diritti GDPR</Link>
+                        <Link className="hover:text-slate-300 transition-colors" to={localizePath("/gdpr")}>{t.footer.gdpr}</Link>
                         <span>·</span>
-                        <Link className="hover:text-slate-300 transition-colors" to="/blog">Blog</Link>
+                        <Link className="hover:text-slate-300 transition-colors" to={localizePath("/blog")}>{t.footer.blog}</Link>
                     </div>
                 </div>
             </div>

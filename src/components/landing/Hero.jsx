@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, extractApiList, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
 import { optimizeRemoteImg, prepareWorkPhotoFile } from "@/lib/img";
 import { resolveCanonicalCategory } from "@/lib/serviceCategories";
 import PlatformReviewBox from "@/components/landing/PlatformReviewBox";
@@ -89,6 +90,7 @@ export default function Hero() {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const { user, loading: authLoading } = useAuth();
+    const { t, localizePath } = useLanguage();
     const cosaRef = useRef(null);
     const doveRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -278,7 +280,7 @@ export default function Hero() {
         else if (cosa) params.set("titolo", `Richiesta: ${cosa}`);
         if (dove) params.set("zona", dove);
         const query = params.toString();
-        const target = query ? `/nuova-richiesta?${query}` : "/nuova-richiesta";
+        const target = localizePath(query ? `/nuova-richiesta?${query}` : "/nuova-richiesta");
 
         if (user && user.role === "privato") {
             navigate(target);
@@ -326,7 +328,7 @@ export default function Hero() {
                         ? `Richiesta inviata con ${photos.length} foto! Gli artigiani della tua zona sono state avvisati.`
                         : "Richiesta inviata! Gli artigiani della tua zona sono stati avvisati."
                 );
-                navigate("/area-privato");
+                navigate(localizePath("/area-privato"));
                 return;
             }
 
@@ -342,7 +344,7 @@ export default function Hero() {
             sessionStorage.setItem("clpro_pending_richiesta", JSON.stringify(draft));
 
             toast.info("Accedi o registrati come privato per completare l'invio della tua richiesta con foto.");
-            navigate("/login", { state: { from: "/nuova-richiesta", has_pending: true } });
+            navigate(localizePath("/login"), { state: { from: localizePath("/nuova-richiesta"), has_pending: true } });
         } catch (err) {
             toast.error(formatApiError(err));
         } finally {
@@ -350,7 +352,7 @@ export default function Hero() {
         }
     };
 
-    const cercaCategoria = (cat) => navigate(`/nuova-richiesta?categoria=${encodeURIComponent(cat)}`);
+    const cercaCategoria = (cat) => navigate(localizePath(`/nuova-richiesta?categoria=${encodeURIComponent(cat)}`));
 
     const hasWorkDetails = descrizione.trim().length > 0 || photos.length > 0;
 
@@ -378,12 +380,12 @@ export default function Hero() {
         if (authLoading) return;
         if (!user) {
             toast.info("Registrati come azienda per accedere all'App Gestionale Mobile.");
-            navigate("/registrati?type=company&redirect=download-app");
+            navigate(localizePath("/registrati?type=company&redirect=download-app"));
             return;
         }
         if (!isCompanyUser) {
             toast.info("L'App Gestionale Mobile è riservata esclusivamente alle aziende.");
-            navigate("/registrati?type=company&redirect=download-app");
+            navigate(localizePath("/registrati?type=company&redirect=download-app"));
             return;
         }
         window.location.assign(APP_GESTIONALE_URL);
@@ -400,10 +402,10 @@ export default function Hero() {
             </span>
             <span className="flex flex-col text-left leading-tight">
                 <span className={`text-[11px] font-medium uppercase tracking-wider ${APP_GESTIONALE_STANDBY ? "text-amber-300/90" : "text-white/90"}`}>
-                    {APP_GESTIONALE_STANDBY ? "In standby" : "Scarica Subito"}
+                    {APP_GESTIONALE_STANDBY ? t.hero.appStandbyBadge : t.hero.appDownloadBadge}
                 </span>
                 <span className={`font-display text-sm sm:text-base font-bold ${APP_GESTIONALE_STANDBY ? "text-slate-200" : "text-white"}`}>
-                    App Gestionale Mobile
+                    {t.hero.appTitle}
                 </span>
             </span>
             <Download className={`h-4 w-4 ml-1 ${APP_GESTIONALE_STANDBY ? "text-slate-400" : "text-white transition-transform duration-300 group-hover:translate-y-0.5"}`} />
@@ -443,7 +445,7 @@ export default function Hero() {
                                 className="text-xs text-slate-400 text-center max-w-md"
                                 data-testid="hero-app-standby-note"
                             >
-                                Gestionale in standby: registrazione nuovi utenti non ancora attiva.
+                                {t.hero.appStandbyNote}
                             </p>
                         </>
                     ) : isCompanyUser ? (
@@ -473,35 +475,34 @@ export default function Hero() {
                     <div className="min-w-0">
                         <motion.p initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.05 }}
                             className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">
-                            Il marketplace dei lavori in casa
+                            {t.hero.eyebrow}
                         </motion.p>
                         <h1 className="mt-4 font-display font-black tracking-tight leading-[1.02] text-4xl sm:text-5xl lg:text-6xl">
-                            <RevealLine delay={0.15}>Trova l'artigiano</RevealLine>
-                            <RevealLine delay={0.28}>giusto per <span className="text-brand">casa tua</span></RevealLine>
+                            <RevealLine delay={0.15}>{t.hero.titleLine1}</RevealLine>
+                            <RevealLine delay={0.28}>{t.hero.titleLine2Before}<span className="text-brand">{t.hero.titleLine2Highlight}</span></RevealLine>
                         </h1>
                         <motion.p initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.5 }}
                             className="mt-5 text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
-                            Aziende e artigiani verificati per ristrutturazioni, impianti, riparazioni e piccoli lavori di casa
-                            in tutta Italia. Cerca nella tua zona e richiedi un preventivo gratuito in pochi minuti.
+                            {t.hero.subtitle}
                         </motion.p>
 
                         {/* Ricerca: Trova Professionista con descrizione e foto */}
                         <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.6 }}
                             className="mt-8 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-4 sm:p-6 shadow-2xl" data-testid="hero-block-cerca">
-                            <p className="font-display font-bold text-white text-lg">Trova Professionista</p>
-                            <p className="mt-1 text-sm text-slate-400">Cerca aziende e artigiani verificati nella tua zona e richiedi un preventivo gratuito.</p>
+                            <p className="font-display font-bold text-white text-lg">{t.hero.searchTitle}</p>
+                            <p className="mt-1 text-sm text-slate-400">{t.hero.searchSubtitle}</p>
 
                             <form onSubmit={handleSubmit} className="mt-4 space-y-3" data-testid="hero-search-form">
                                 {/* Riga 1: Cosa cerchi e Dove */}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
-                                        <label className="text-xs font-semibold text-slate-400">Cosa cerchi</label>
-                                        <Input ref={cosaRef} data-testid="hero-search-category-input" placeholder="Es. Idraulico, Elettricista"
+                                        <label className="text-xs font-semibold text-slate-400">{t.hero.whatLabel}</label>
+                                        <Input ref={cosaRef} data-testid="hero-search-category-input" placeholder={t.hero.whatPlaceholder}
                                             className="mt-1 bg-navy border-white/15 text-white placeholder:text-slate-500" />
                                     </div>
                                     <div>
-                                        <label className="text-xs font-semibold text-slate-400">Dove</label>
-                                        <Input ref={doveRef} data-testid="hero-search-location-input" placeholder="Vicenza"
+                                        <label className="text-xs font-semibold text-slate-400">{t.hero.whereLabel}</label>
+                                        <Input ref={doveRef} data-testid="hero-search-location-input" placeholder={t.hero.wherePlaceholder}
                                             className="mt-1 bg-navy border-white/15 text-white placeholder:text-slate-500" />
                                     </div>
                                 </div>
@@ -509,13 +510,13 @@ export default function Hero() {
                                 {/* Riga 2: Descrivi il lavoro da fare (facoltativo) */}
                                 <div>
                                     <label className="text-xs font-semibold text-slate-400 flex items-center justify-between">
-                                        <span>Descrivi il lavoro da fare <span className="text-slate-500 font-normal">(facoltativo)</span></span>
+                                        <span>{t.hero.descLabel} <span className="text-slate-500 font-normal">{t.hero.descOptional}</span></span>
                                     </label>
                                     <Input
                                         value={descrizione}
                                         onChange={(e) => setDescrizione(e.target.value)}
                                         data-testid="hero-search-descrizione-input"
-                                        placeholder="Spiega brevemente cosa bisogna sistemare o realizzare"
+                                        placeholder={t.hero.descPlaceholder}
                                         className="mt-1 bg-navy border-white/15 text-white placeholder:text-slate-500"
                                     />
                                 </div>
@@ -525,11 +526,11 @@ export default function Hero() {
                                     <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                                         <label className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                                             <Camera className="h-3.5 w-3.5 text-brand" />
-                                            Carica foto del lavoro da fare <span className="text-slate-500 font-normal hidden sm:inline">(max {MAX_WORK_PHOTOS} foto, JPG/PNG/WEBP fino a 5 MB)</span>
+                                            {t.hero.photoLabel} <span className="text-slate-500 font-normal hidden sm:inline">{t.hero.photoHint}</span>
                                         </label>
                                         {photos.length > 0 && (
                                             <span className="text-[11px] text-brand font-semibold">
-                                                {photos.length}/{MAX_WORK_PHOTOS} foto
+                                                {photos.length}/{MAX_WORK_PHOTOS} {t.hero.photoWord}
                                             </span>
                                         )}
                                     </div>
@@ -555,8 +556,8 @@ export default function Hero() {
                                             <ImagePlus className="h-4 w-4 text-brand" />
                                             <span>
                                                 {photos.length === 0
-                                                    ? "Carica foto del lavoro da fare (anteprima prima dell'invio)"
-                                                    : "Aggiungi altra foto"}
+                                                    ? t.hero.photoUpload
+                                                    : t.hero.photoAddMore}
                                             </span>
                                         </button>
                                     )}
@@ -611,17 +612,17 @@ export default function Hero() {
                                         {submitting ? (
                                             <>
                                                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                                Invio richiesta in corso...
+                                                {t.hero.submitting}
                                             </>
                                         ) : hasWorkDetails ? (
                                             <>
                                                 <Send className="h-4 w-4 mr-1.5" />
-                                                Invia richiesta preventivo {photos.length > 0 ? `(${photos.length} foto)` : ""}
+                                                {t.hero.submitQuote} {photos.length > 0 ? `(${photos.length} ${t.hero.photoWord})` : ""}
                                             </>
                                         ) : (
                                             <>
                                                 <Search className="h-4 w-4 mr-1.5" />
-                                                Avvia Ricerca
+                                                {t.hero.submitSearch}
                                             </>
                                         )}
                                     </Button>
@@ -630,7 +631,7 @@ export default function Hero() {
 
                             {/* Categorie in evidenza: ricerca con un tap */}
                             <div className="mt-4" data-testid="hero-quick-categories">
-                                <p className="text-xs font-semibold text-slate-400 mb-2">Categorie più richieste</p>
+                                <p className="text-xs font-semibold text-slate-400 mb-2">{t.hero.popularCats}</p>
                                 <div className="flex flex-wrap gap-2">
                                     {CATS.map((c) => (
                                         <button key={c} type="button" onClick={() => cercaCategoria(c)}
@@ -665,7 +666,7 @@ export default function Hero() {
                                     <span className="ml-1.5 text-sm font-bold text-white">{Number(avgRating).toFixed(1)}</span>
                                 </div>
                                 <p className="text-xs text-slate-400">
-                                    {verifiedCount === 1 ? "1 artigiano verificato" : `${verifiedCount} artigiani verificati`}{totalRecensioni > 0 ? ` · ${totalRecensioni} ${totalRecensioni === 1 ? "recensione" : "recensioni"}` : " · 0 recensioni"}
+                                    {verifiedCount === 1 ? t.hero.verifiedSingular : `${verifiedCount} ${t.hero.verifiedPlural}`}{` · ${totalRecensioni} ${totalRecensioni === 1 ? t.hero.reviewSingular : t.hero.reviewPlural}`}
                                 </p>
                             </div>
                         </motion.div>
@@ -682,10 +683,10 @@ export default function Hero() {
                         {/* Badge flottante: numero reale di aziende verificate */}
                         <div className="absolute -bottom-5 -left-5 rounded-2xl border border-white/10 bg-navy-700/90 backdrop-blur-xl px-5 py-4 shadow-2xl" data-testid="hero-verified-badge">
                             <p className="font-display font-black text-2xl text-white">{verifiedCount}</p>
-                            <p className="text-xs text-slate-400">{verifiedCount === 1 ? "azienda verificata" : "aziende verificate"}</p>
+                            <p className="text-xs text-slate-400">{verifiedCount === 1 ? t.hero.companySingular : t.hero.companyPlural}</p>
                         </div>
                         <div className="absolute -top-4 right-6 inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-white shadow-lg">
-                            <ShieldCheck className="h-3.5 w-3.5" /> Profili controllati
+                            <ShieldCheck className="h-3.5 w-3.5" /> {t.hero.controlledProfiles}
                         </div>
                     </motion.div>
                 </div>

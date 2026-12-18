@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useLanguage } from "@/context/LanguageContext";
 
 const PRIVATO = {
     title: "Sei un Privato?",
@@ -33,6 +34,7 @@ const AZIENDA = {
 
 function CtaCard({ data, variant }) {
     const navigate = useNavigate();
+    const { localizePath } = useLanguage();
     const orange = variant === "orange";
     return (
         <motion.div
@@ -66,7 +68,7 @@ function CtaCard({ data, variant }) {
             )}
             <Button
                 data-testid={data.testid}
-                onClick={() => navigate(data.to)}
+                onClick={() => navigate(localizePath(data.to))}
                 className={`mt-8 rounded-full px-6 font-semibold ${
                     orange
                         ? "bg-navy text-white hover:bg-navy-600"

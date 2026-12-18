@@ -1,8 +1,9 @@
 import { Component, useEffect, lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
-import { toast } from "sonner";
-import { Toaster } from "@/components/ui/sonner";
+import { BrowserRouter, Routes, Route, Outlet, Navigate, Link, useLocation } from "react-router-dom";
+import { Toaster } from "sonner";
 import { AuthProvider, useAuth, dashboardPathFor } from "@/context/AuthContext";
+import { LanguageProvider, useLanguage } from "@/context/LanguageContext";
+import { PREFIX_LANGS } from "@/lib/i18n";
 import Header, { scrollToSection } from "@/components/site/Header";
 import Footer from "@/components/site/Footer";
 import CookieBanner from "@/components/CookieBanner";
@@ -108,15 +109,14 @@ function PublicLayout() {
     );
 }
 
-function RedirectWithMessage({ to, message }) {
-    useEffect(() => {
-        if (message) toast.error(message);
-    }, [message]);
-    return <Navigate to={to} replace />;
+function LocalizedNavigate({ to }) {
+    const { localizePath } = useLanguage();
+    return <Navigate to={localizePath(to)} replace />;
 }
 
 function ProtectedRoute({ roles, children }) {
     const { user, loading } = useAuth();
+    const { localizePath } = useLanguage();
     const location = useLocation();
 
     if (loading) {
@@ -127,36 +127,46 @@ function ProtectedRoute({ roles, children }) {
         );
     }
     if (!user) {
-        return <Navigate to="/login" state={{ from: `${location.pathname}${location.search}` }} replace />;
+        return (
+            <Navigate
+                to={localizePath("/login")}
+                state={{ from: `${location.pathname}${location.search}` }}
+                replace
+            />
+        );
     }
     if (user.deve_cambiare_password) {
-        return <Navigate to="/cambia-password" replace />;
+        return <Navigate to={localizePath("/cambia-password")} replace />;
     }
     if (roles && !roles.includes(user.role)) {
-        return <Navigate to={dashboardPathFor(user.role)} replace />;
+        return <Navigate to={localizePath(dashboardPathFor(user.role))} replace />;
     }
     return children;
 }
 
 function AdminRoute({ children }) {
     const { user, loading } = useAuth();
+    const { localizePath } = useLanguage();
 
     if (loading) {
         return <PageLoader />;
     }
     if (user && user.role !== "admin") {
-        return <Navigate to={dashboardPathFor(user.role)} replace />;
+        return <Navigate to={localizePath(dashboardPathFor(user.role))} replace />;
     }
     return children;
 }
 
 function NotFound() {
+    const { t, localizePath } = useLanguage();
     return (
         <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
             <p className="font-display font-black text-7xl text-stroke">404</p>
-            <h1 className="mt-4 font-display font-bold text-2xl text-white">Pagina non trovata</h1>
-            <p className="mt-2 text-sm text-slate-400">Il link che hai seguito non esiste o è stato spostato.</p>
-            <a href="/" className="mt-6 text-brand font-semibold hover:underline">Torna alla home</a>
+            <h1 className="mt-4 font-display font-bold text-2xl text-white">{t.notFound.title}</h1>
+            <p className="mt-2 text-sm text-slate-400">{t.notFound.subtitle}</p>
+            <Link to={localizePath("/")} className="mt-6 text-brand font-semibold hover:underline">
+                {t.notFound.backHome}
+            </Link>
         </div>
     );
 }
@@ -178,59 +188,73 @@ function PageLoader() {
     );
 }
 
+function AppRoutes() {
+    return (
+        <Routes>
+            <Route element={<PublicLayout />}>
+                <Route index element={<Home />} />
+                <Route path="" element={<Home />} />
+                <Route path="aziende" element={<Aziende />} />
+                <Route path="aziende/:id" element={<AziendaDettaglio />} />
+                <Route path="noleggio" element={<Annunci tipo="noleggio" />} />
+                <Route path="marketplace" element={<Annunci tipo="usato" />} />
+                <Route path="gratuito" element={<Prezzi />} />
+                <Route path="prezzi" element={<Prezzi />} />
+                <Route path="annunci/:id" element={<AnnuncioDettaglio />} />
+                <Route path="r/:token" element={<ReportPubblico />} />
+                <Route path="privacy-policy" element={<PrivacyPolicy />} />
+                <Route path="privacy" element={<LocalizedNavigate to="/privacy-policy" />} />
+                <Route path="termini" element={<TerminiServizio />} />
+                <Route path="termini-di-servizio" element={<LocalizedNavigate to="/termini" />} />
+                <Route path="cookie-policy" element={<CookiePolicy />} />
+                <Route path="cookie" element={<LocalizedNavigate to="/cookie-policy" />} />
+                <Route path="gdpr" element={<DirittiGdpr />} />
+                <Route path="blog" element={<Blog />} />
+                <Route path="blog/noleggio-e-attrezzature" element={<BlogNoleggioAttrezzature />} />
+                <Route path="blog/:slug" element={<Blog />} />
+                <Route path="ristrutturazioni" element={<Ristrutturazioni />} />
+                <Route path="recensione" element={<RecensioneAzienda />} />
+                <Route path="*" element={<NotFound />} />
+            </Route>
+            <Route path="login" element={<Login />} />
+            <Route path="registrati" element={<Registrati />} />
+            <Route path="reset-password" element={<ResetPassword />} />
+            <Route path="cambia-password" element={<CambiaPassword />} />
+            <Route path="imposta-password" element={<ImpostaPassword />} />
+            <Route path="nuova-richiesta" element={<ProtectedRoute roles={["privato"]}><DashLayout><NuovaRichiesta /></DashLayout></ProtectedRoute>} />
+            <Route path="area-privato" element={<ProtectedRoute roles={["privato"]}><DashLayout><DashboardPrivato /></DashLayout></ProtectedRoute>} />
+            <Route path="dashboard" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
+            <Route path="dashboard/azienda" element={<LocalizedNavigate to="/dashboard" />} />
+            <Route path="dashboard/:section" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
+            <Route path="analisi-energetica" element={<LocalizedNavigate to="/nuova-richiesta" />} />
+            <Route path="admin/import" element={<AdminRoute><AdminImport /></AdminRoute>} />
+            <Route path="payment/success" element={<PaymentSuccess />} />
+            <Route path="payment/cancel" element={<PaymentCancel />} />
+        </Routes>
+    );
+}
+
 function App() {
     return (
         <ErrorBoundary>
             <BrowserRouter>
-                <AuthProvider>
-                    <SeoManager />
-                    <SmoothScroll />
-                    <ScrollToTop />
-                    <Toaster theme="dark" position="top-center" richColors />
-                    <Suspense fallback={<PageLoader />}>
-                    <Routes>
-                        <Route element={<PublicLayout />}>
-                            <Route path="/" element={<Home />} />
-                            <Route path="/aziende" element={<Aziende />} />
-                            <Route path="/aziende/:id" element={<AziendaDettaglio />} />
-                            <Route path="/noleggio" element={<Annunci tipo="noleggio" />} />
-                            <Route path="/marketplace" element={<Annunci tipo="usato" />} />
-                            <Route path="/gratuito" element={<Prezzi />} />
-                            <Route path="/prezzi" element={<Prezzi />} />
-                            <Route path="/annunci/:id" element={<AnnuncioDettaglio />} />
-                            <Route path="/r/:token" element={<ReportPubblico />} />
-                            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-                            <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
-                            <Route path="/termini" element={<TerminiServizio />} />
-                            <Route path="/termini-di-servizio" element={<Navigate to="/termini" replace />} />
-                            <Route path="/cookie-policy" element={<CookiePolicy />} />
-                            <Route path="/cookie" element={<Navigate to="/cookie-policy" replace />} />
-                            <Route path="/gdpr" element={<DirittiGdpr />} />
-                            <Route path="/blog" element={<Blog />} />
-                            <Route path="/blog/noleggio-e-attrezzature" element={<BlogNoleggioAttrezzature />} />
-                            <Route path="/blog/:slug" element={<Blog />} />
-                            <Route path="/ristrutturazioni" element={<Ristrutturazioni />} />
-                            <Route path="/recensione" element={<RecensioneAzienda />} />
-                            <Route path="*" element={<NotFound />} />
-                        </Route>
-                        <Route path="/login" element={<Login />} />
-                        <Route path="/registrati" element={<Registrati />} />
-                        <Route path="/reset-password" element={<ResetPassword />} />
-                        <Route path="/cambia-password" element={<CambiaPassword />} />
-                        <Route path="/imposta-password" element={<ImpostaPassword />} />
-                        <Route path="/nuova-richiesta" element={<ProtectedRoute roles={["privato"]}><DashLayout><NuovaRichiesta /></DashLayout></ProtectedRoute>} />
-                        <Route path="/area-privato" element={<ProtectedRoute roles={["privato"]}><DashLayout><DashboardPrivato /></DashLayout></ProtectedRoute>} />
-                        <Route path="/dashboard" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
-                        <Route path="/dashboard/azienda" element={<Navigate to="/dashboard" replace />} />
-                        <Route path="/dashboard/:section" element={<ProtectedRoute roles={["azienda"]}><DashLayout><DashboardAzienda /></DashLayout></ProtectedRoute>} />
-                        <Route path="/analisi-energetica" element={<Navigate to="/nuova-richiesta" replace />} />
-                        <Route path="/admin/import" element={<AdminRoute><AdminImport /></AdminRoute>} />
-                        <Route path="/payment/success" element={<PaymentSuccess />} />
-                        <Route path="/payment/cancel" element={<PaymentCancel />} />
-                    </Routes>
-                    </Suspense>
-                    <CookieBanner />
-                </AuthProvider>
+                <LanguageProvider>
+                    <AuthProvider>
+                        <SeoManager />
+                        <SmoothScroll />
+                        <ScrollToTop />
+                        <Toaster theme="dark" position="top-center" richColors />
+                        <Suspense fallback={<PageLoader />}>
+                            <Routes>
+                                {PREFIX_LANGS.map((langCode) => (
+                                    <Route key={langCode} path={`/${langCode}/*`} element={<AppRoutes />} />
+                                ))}
+                                <Route path="/*" element={<AppRoutes />} />
+                            </Routes>
+                        </Suspense>
+                        <CookieBanner />
+                    </AuthProvider>
+                </LanguageProvider>
             </BrowserRouter>
         </ErrorBoundary>
     );

@@ -97,6 +97,7 @@ import {
   resolveProductCategoryNodeCore,
   sanitizePgError,
   validateItalianPartitaIvaCore,
+  validateRegistrationTaxIdCore,
 } from "./neon-core.ts";
 
 export {
@@ -190,6 +191,7 @@ export {
   resolveProductCategoryNodeCore,
   sanitizePgError,
   validateItalianPartitaIvaCore,
+  validateRegistrationTaxIdCore,
 };
 
 let pool: Pool | null = null;

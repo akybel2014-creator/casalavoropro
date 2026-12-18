@@ -12,12 +12,14 @@ import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/compone
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
 import CompanyReviewsSection from "@/components/CompanyReviewsSection";
+import { useLanguage } from "@/context/LanguageContext";
 
 export { AziendaAvatar, VerifiedBadge };
 
 const RAGGI = [10, 25, 50, 100];
 
 export default function Aziende() {
+    const { t, localizePath } = useLanguage();
     const [params, setParams] = useSearchParams();
     const [q, setQ] = useState(params.get("q") || "");
     const [zona, setZona] = useState(params.get("zona") || "");
@@ -88,9 +90,9 @@ export default function Aziende() {
             <section className="relative border-b border-white/10 bg-navy-600/30 pt-28 sm:pt-32 pb-10 overflow-hidden">
                 <div className="absolute inset-0 grid-pattern opacity-50" aria-hidden="true" />
                 <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Directory</p>
+                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">{t.directory.eyebrow}</p>
                     <h1 className="mt-2 font-display font-black tracking-tight text-3xl sm:text-4xl text-white">
-                        Aziende del settore casa
+                        {t.directory.title}
                     </h1>
                     <form onSubmit={applyFilters} data-testid="directory-filters" className="mt-6 flex flex-col md:flex-row gap-2 md:items-center">
                         <label className="flex-1 flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-navy/80 border border-white/10">
@@ -98,7 +100,7 @@ export default function Aziende() {
                             <Input
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
-                                placeholder="Cerca per nome o attività"
+                                placeholder={t.directory.searchPlaceholder}
                                 className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
                             />
                         </label>
@@ -107,7 +109,7 @@ export default function Aziende() {
                             <Input
                                 value={zona}
                                 onChange={(e) => setZona(e.target.value)}
-                                placeholder="Zona: città o provincia"
+                                placeholder={t.directory.zonePlaceholder}
                                 className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
                             />
                         </label>
@@ -119,12 +121,12 @@ export default function Aziende() {
                             }}
                         >
                             <SelectTrigger data-testid="directory-category-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
-                                <SelectValue placeholder="Categoria" />
+                                <SelectValue placeholder={t.directory.categoryPlaceholder} />
                             </SelectTrigger>
                             <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                <SelectItem value="all">Tutte le categorie</SelectItem>
+                                <SelectItem value="all">{t.directory.allCategories}</SelectItem>
                                 {SERVICE_CATEGORIES.map((c) => (
-                                    <SelectItem key={c} value={c}>{c}</SelectItem>
+                                    <SelectItem key={c} value={c}>{t.categories.service[c] || c}</SelectItem>
                                 ))}
                             </SelectContent>
                         </Select>
@@ -134,10 +136,10 @@ export default function Aziende() {
                                 onValueChange={(v) => setSottocategoria(v === "all" ? "" : v)}
                             >
                                 <SelectTrigger data-testid="directory-subcategory-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
-                                    <SelectValue placeholder="Sottocategoria" />
+                                    <SelectValue placeholder={t.directory.subcategoryPlaceholder} />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    <SelectItem value="all">Tutte le sottocategorie</SelectItem>
+                                    <SelectItem value="all">{t.directory.allSubcategories}</SelectItem>
                                     {availableSubcategories.map((sub) => (
                                         <SelectItem key={sub} value={sub}>{sub}</SelectItem>
                                     ))}
@@ -145,7 +147,7 @@ export default function Aziende() {
                             </Select>
                         )}
                         <Button type="submit" className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6">
-                            Filtra
+                            {t.directory.filterButton}
                         </Button>
                         <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-navy/80 border border-white/10 text-sm text-slate-300 cursor-pointer">
                             <input
@@ -155,7 +157,7 @@ export default function Aziende() {
                                 onChange={(e) => setVerificate(e.target.checked)}
                                 className="h-4 w-4 accent-[#FF5A1F]"
                             />
-                            Solo verificate
+                            {t.directory.verifiedOnly}
                         </label>
                         <label className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-navy/80 border border-brand/40 text-sm text-brand cursor-pointer">
                             <input
@@ -165,7 +167,7 @@ export default function Aziende() {
                                 onChange={(e) => setEmergenze(e.target.checked)}
                                 className="h-4 w-4 accent-[#FF5A1F]"
                             />
-                            <Siren className="h-4 w-4" /> Emergenze 24/7
+                            <Siren className="h-4 w-4" /> {t.directory.emergencies247}
                         </label>
                     </form>
 
@@ -175,7 +177,7 @@ export default function Aziende() {
                                 value={geo}
                                 onChange={setGeo}
                                 testPrefix="directory"
-                                placeholder="Cerca un indirizzo per trovare le aziende vicine"
+                                placeholder={t.directory.nearbyPlaceholder}
                             />
                         </div>
                         {geo && (
@@ -185,14 +187,14 @@ export default function Aziende() {
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white">
                                     {RAGGI.map((r) => (
-                                        <SelectItem key={r} value={String(r)}>Raggio {r} km</SelectItem>
+                                        <SelectItem key={r} value={String(r)}>{t.directory.radiusPrefix} {r} km</SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
                         )}
                         <p className="text-xs text-slate-500 flex items-center gap-1.5">
                             <Navigation className="h-3.5 w-3.5 text-brand" />
-                            {geo ? "Aziende ordinate per distanza" : "Attiva la posizione per vedere la distanza e ordinare per vicinanza"}
+                            {geo ? t.directory.sortedByDistance : t.directory.enableLocationHint}
                         </p>
                     </div>
                 </div>
@@ -201,13 +203,13 @@ export default function Aziende() {
             <section className="py-10 sm:py-14">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {error && <p className="text-red-400" data-testid="directory-error">{error}</p>}
-                    {!items && !error && <p className="text-slate-400" data-testid="directory-loading">Caricamento aziende…</p>}
+                    {!items && !error && <p className="text-slate-400" data-testid="directory-loading">{t.directory.loading}</p>}
                     {items && items.length === 0 && (
                         <div className="rounded-2xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="directory-empty">
                             <SearchX className="h-10 w-10 text-slate-500 mx-auto" />
-                            <h3 className="mt-4 font-display font-bold text-white text-lg">Nessuna azienda trovata</h3>
+                            <h3 className="mt-4 font-display font-bold text-white text-lg">{t.directory.emptyTitle}</h3>
                             <p className="mt-1 text-sm text-slate-400">
-                                {geo ? "Nessuna azienda entro il raggio scelto: prova ad allargarlo o rimuovi i filtri." : "Prova a rimuovere qualche filtro o amplia la zona di ricerca."}
+                                {geo ? t.directory.emptyRadiusHint : t.directory.emptyDefaultHint}
                             </p>
                         </div>
                     )}
@@ -215,13 +217,13 @@ export default function Aziende() {
                         <>
                             <div className="flex items-center justify-between gap-3 mb-6">
                                 <p className="text-sm text-slate-400" data-testid="directory-count">
-                                    {items.length} {items.length === 1 ? "azienda trovata" : "aziende trovate"}
-                                    {geo ? " · ordinate per distanza" : ""}
+                                    {items.length} {items.length === 1 ? t.directory.foundSingular : t.directory.foundPlural}
+                                    {geo ? ` ${t.directory.sortedSuffix}` : ""}
                                 </p>
                                 <div className="flex rounded-full border border-white/10 bg-navy-700/80 p-1" data-testid="directory-view-toggle">
                                     {[
-                                        { v: "griglia", label: "Griglia", icon: LayoutGrid, t: "directory-view-grid" },
-                                        { v: "mappa", label: "Mappa", icon: MapIcon, t: "directory-view-map" },
+                                        { v: "griglia", label: t.directory.viewGrid, icon: LayoutGrid, t: "directory-view-grid" },
+                                        { v: "mappa", label: t.directory.viewMap, icon: MapIcon, t: "directory-view-map" },
                                     ].map((o) => (
                                         <button
                                             key={o.v}
@@ -240,7 +242,7 @@ export default function Aziende() {
                             {vista === "mappa" && <MapView items={items} geo={geo} radius={radius} />}
                             {vista === "mappa" && (
                                 <p className="mt-3 text-xs text-slate-500">
-                                    Clicca su un pin per aprire il profilo azienda. Mostrata con OpenStreetMap.
+                                    {t.directory.mapHint}
                                 </p>
                             )}
                         </>
@@ -263,13 +265,13 @@ export default function Aziende() {
                                                 <VerifiedBadge verified={isVerified} />
                                                 {a.emergenze && (
                                                     <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white" data-testid="company-card-emergenze-badge">
-                                                        <Siren className="h-3 w-3" /> Emergenze
+                                                        <Siren className="h-3 w-3" /> {t.directory.emergenciesBadge}
                                                     </span>
                                                 )}
                                             </div>
                                             <div className="mt-1 flex items-center gap-1 text-sm text-brand-amber">
                                                 <Star className="h-3.5 w-3.5 fill-current" />
-                                                <span className="font-semibold text-white">{a.rating > 0 ? a.rating.toFixed(1) : "Nuova"}</span>
+                                                <span className="font-semibold text-white">{a.rating > 0 ? a.rating.toFixed(1) : t.common.newLabel}</span>
                                                 {a.recensioni > 0 && <span className="text-slate-500">({a.recensioni})</span>}
                                             </div>
                                         </div>
@@ -291,7 +293,9 @@ export default function Aziende() {
                                     <p className="mt-4 text-sm text-slate-400 leading-relaxed line-clamp-3">{descClean}</p>
                                     <div className="mt-4 flex flex-wrap gap-1.5">
                                         {a.categorie?.slice(0, 3).map((c) => (
-                                            <span key={c} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs text-slate-300">{c}</span>
+                                            <span key={c} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs text-slate-300">
+                                                {t.categories.service[c] || c}
+                                            </span>
                                         ))}
                                         {a.sottocategorie?.slice(0, 2).map((sub) => (
                                             <span key={sub} className="rounded-full bg-brand/10 border border-brand/25 px-2.5 py-0.5 text-xs text-brand">{sub}</span>
@@ -302,8 +306,8 @@ export default function Aziende() {
                                     </div>
                                     <div className="mt-auto pt-5">
                                         <Button asChild className="w-full rounded-xl bg-white/5 border border-white/10 text-white hover:bg-brand hover:text-navy hover:border-brand font-semibold">
-                                            <Link to={`/aziende/${a.id}`} data-testid={`company-view-${a.id}`}>
-                                                Vedi profilo <ArrowRight className="h-4 w-4 ml-1.5" />
+                                            <Link to={localizePath(`/aziende/${a.id}`)} data-testid={`company-view-${a.id}`}>
+                                                {t.directory.viewProfile} <ArrowRight className="h-4 w-4 ml-1.5" />
                                             </Link>
                                         </Button>
                                     </div>

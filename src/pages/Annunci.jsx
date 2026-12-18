@@ -30,22 +30,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import CompanyReviewsSection from "@/components/CompanyReviewsSection";
+import { useLanguage } from "@/context/LanguageContext";
 
-const COPY = {
-    noleggio: {
-        eyebrow: "Noleggio Attrezzi",
-        icon: Truck,
-        title: "Macchinari e attrezzature a noleggio",
-        text: "Catalogo aggiornato su PostgreSQL: attrezzature professionali verificate, noleggio a giornata o a ore e tariffe trasparenti.",
-        empty: "Nessun attrezzo disponibile con i filtri selezionati.",
-    },
-    usato: {
-        eyebrow: "Marketplace",
-        icon: Recycle,
-        title: "Prodotti nuovi e attrezzatura usata",
-        text: "Catalogo aggiornato su PostgreSQL: materiali nuovi, utensili e attrezzature professionali venduti da imprese e professionisti verificati.",
-        empty: "Nessun articolo del marketplace con questi filtri.",
-    },
+const COPY_ICONS = {
+    noleggio: Truck,
+    usato: Recycle,
 };
 
 export const PRESET_CATEGORIES = [
@@ -84,8 +73,11 @@ const PAGE_SIZE = 24;
 export default function Annunci({ tipo = "noleggio" }) {
     const [params, setParams] = useSearchParams();
     const { user } = useAuth();
+    const { t, localizePath } = useLanguage();
     const isAzienda = user?.role === "azienda";
-    const c = COPY[tipo] || COPY.noleggio;
+    const copySection = t.annunciPage[tipo] || t.annunciPage.noleggio;
+    const SectionIcon = COPY_ICONS[tipo] || Truck;
+    const c = { ...copySection, icon: SectionIcon };
 
     const [q, setQ] = useState(params.get("q") || "");
     const [comune, setComune] = useState(params.get("comune") || params.get("zona") || "");
@@ -146,7 +138,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             if (saved) await api.delete(`/preferiti-annunci/${a.id}`);
             else {
                 await api.put(`/preferiti-annunci/${a.id}`);
-                toast.success("Salvato nei preferiti.");
+                toast.success(t.annunciPage.savedToast);
             }
         } catch (e) {
             setSavedIds((prev) => {
@@ -498,12 +490,12 @@ export default function Annunci({ tipo = "noleggio" }) {
                     {tipo !== "noleggio" && (
                         <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
                             <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
-                                Condizione:
+                                {t.annunciPage.conditionLabel}
                             </span>
                             {[
-                                { v: "tutti", l: "Tutti (Nuovo e Usato)" },
-                                { v: "nuovo", l: "Solo Nuovo" },
-                                { v: "usato", l: "Solo Usato" },
+                                { v: "tutti", l: t.annunciPage.conditionAll },
+                                { v: "nuovo", l: t.annunciPage.conditionNew },
+                                { v: "usato", l: t.annunciPage.conditionUsed },
                             ].map((opt) => (
                                 <button
                                     key={opt.v}
@@ -534,7 +526,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
                                 data-testid="annunci-q-input"
-                                placeholder="Cerca prodotto, modello o marca"
+                                placeholder={t.annunciPage.searchPlaceholder}
                                 className={inputCls}
                             />
                         </label>
@@ -545,7 +537,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 value={comune}
                                 onChange={(e) => setComune(e.target.value)}
                                 data-testid="annunci-zona-input"
-                                placeholder="Comune / zona"
+                                placeholder={t.annunciPage.zonePlaceholder}
                                 className={inputCls}
                             />
                         </label>
@@ -556,11 +548,11 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 onValueChange={(v) => handleSelectCategory(v)}
                             >
                                 <SelectTrigger
-                                    aria-label="Categoria"
+                                    aria-label={t.directory.categoryPlaceholder}
                                     data-testid="annunci-categoria-select"
                                     className="w-full min-h-[44px] h-full rounded-xl bg-navy/80 border-white/10 text-white hover:border-white/25 focus:ring-brand"
                                 >
-                                    <SelectValue placeholder="Tutte le categorie" />
+                                    <SelectValue placeholder={t.annunciPage.allCategories} />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/15 text-white max-h-72 w-[var(--radix-select-trigger-width)] min-w-[240px]">
                                     {availableCategories.map((x) => (
@@ -569,7 +561,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                             value={x}
                                             className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
                                         >
-                                            {x === "Tutti" ? "Tutte le categorie" : x}
+                                            {x === "Tutti" ? t.annunciPage.allCategories : (t.categories.annunci[x] || x)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -585,7 +577,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     value={min}
                                     onChange={(e) => setMin(e.target.value)}
                                     data-testid="annunci-min-input"
-                                    placeholder="Min"
+                                    placeholder={t.annunciPage.priceMin}
                                     className={inputCls}
                                 />
                             </label>
@@ -598,7 +590,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     value={max}
                                     onChange={(e) => setMax(e.target.value)}
                                     data-testid="annunci-max-input"
-                                    placeholder="Max"
+                                    placeholder={t.annunciPage.priceMax}
                                     className={inputCls}
                                 />
                             </label>
@@ -619,7 +611,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                                     onValueChange={(v) => handleSelectCascadeLevel(lvl.levelIndex, v)}
                                                 >
                                                     <SelectTrigger
-                                                        aria-label={isRootSubLevel ? "Sottocategoria" : "Dettaglio sottocategoria"}
+                                                        aria-label={isRootSubLevel ? t.annunciPage.subcategoryPlaceholder : t.annunciPage.detailPlaceholder}
                                                         data-testid={
                                                             isRootSubLevel
                                                                 ? "annunci-sottocategoria-select"
@@ -629,7 +621,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                                     >
                                                         <SelectValue
                                                             placeholder={
-                                                                isRootSubLevel ? "Tutte le sottocategorie" : "Tutte le tipologie"
+                                                                isRootSubLevel ? t.annunciPage.allSubcategories : t.annunciPage.allTypes
                                                             }
                                                         />
                                                     </SelectTrigger>
@@ -638,7 +630,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                                             value="__all__"
                                                             className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
                                                         >
-                                                            {isRootSubLevel ? "Tutte le sottocategorie" : "Tutte le tipologie"}
+                                                            {isRootSubLevel ? t.annunciPage.allSubcategories : t.annunciPage.allTypes}
                                                         </SelectItem>
                                                         {lvl.options.map((opt) => (
                                                             <SelectItem
@@ -661,11 +653,11 @@ export default function Annunci({ tipo = "noleggio" }) {
                                             onValueChange={(v) => handleSelectSubcategory(v)}
                                         >
                                             <SelectTrigger
-                                                aria-label="Sottocategoria"
+                                                aria-label={t.annunciPage.subcategoryPlaceholder}
                                                 data-testid="annunci-sottocategoria-select"
                                                 className="w-full min-h-[44px] h-full rounded-xl bg-navy/80 border-white/10 text-white hover:border-white/25 focus:ring-brand"
                                             >
-                                                <SelectValue placeholder="Tutte le sottocategorie" />
+                                                <SelectValue placeholder={t.annunciPage.allSubcategories} />
                                             </SelectTrigger>
                                             <SelectContent className="bg-navy-700 border-white/15 text-white max-h-72 w-[var(--radix-select-trigger-width)] min-w-[240px]">
                                                 {availableSubcategories.map((s) => (
@@ -674,7 +666,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                                         value={s}
                                                         className="text-slate-100 focus:bg-brand/20 focus:text-white data-[highlighted]:bg-brand/20 data-[highlighted]:text-white"
                                                     >
-                                                        {s === "Tutti" ? "Tutte le sottocategorie" : s}
+                                                        {s === "Tutti" ? t.annunciPage.allSubcategories : s}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>
@@ -690,7 +682,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 data-testid="annunci-filter-button"
                                 className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6 shadow-md shadow-brand/20"
                             >
-                                Filtra
+                                {t.annunciPage.filterButton}
                             </Button>
 
                             {hasFilters && (
@@ -701,7 +693,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     data-testid="annunci-reset-button"
                                     className="rounded-xl text-slate-300 hover:text-white hover:bg-white/5"
                                 >
-                                    Azzera filtri
+                                    {t.annunciPage.resetFilters}
                                 </Button>
                             )}
 
@@ -714,18 +706,18 @@ export default function Annunci({ tipo = "noleggio" }) {
                                 }}
                                 disabled={loading}
                                 className="rounded-xl border-white/10 text-slate-300 hover:text-white hover:bg-white/5 gap-1.5"
-                                title="Aggiorna catalogo"
+                                title={t.annunciPage.reloadTooltip}
                             >
                                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                                Ricarica
+                                {t.annunciPage.reloadButton}
                             </Button>
 
                             <Link
-                                to={tipo === "noleggio" ? "/marketplace" : "/noleggio"}
+                                to={localizePath(tipo === "noleggio" ? "/marketplace" : "/noleggio")}
                                 data-testid="annunci-switch-link"
                                 className="ml-auto inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:text-white transition-colors"
                             >
-                                {tipo === "noleggio" ? "Vai al Marketplace" : "Vai al Noleggio Attrezzi"}
+                                {tipo === "noleggio" ? t.annunciPage.switchToMarketplace : t.annunciPage.switchToRental}
                                 <ArrowRight className="h-4 w-4" />
                             </Link>
                         </div>
@@ -743,7 +735,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                         <div data-testid="annunci-loading">
                             <div className="flex items-center gap-2 mb-6 text-slate-400 text-sm">
                                 <Loader2 className="h-4 w-4 animate-spin text-brand" />
-                                <span>Caricamento attrezzi in corso…</span>
+                                <span>{t.annunciPage.loadingText}</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
                                 <CardSkeleton />
@@ -768,7 +760,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                         {c.empty}
                                     </h3>
                                     <p className="mt-1 text-sm text-slate-400">
-                                        Prova a selezionare un'altra categoria o ad azzerare i filtri di ricerca.
+                                        {t.annunciPage.emptyHint}
                                     </p>
                                     {hasFilters && (
                                         <Button
@@ -776,7 +768,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                                             variant="outline"
                                             className="mt-5 rounded-full border-white/20 text-white hover:bg-white/10"
                                         >
-                                            Mostra tutti gli annunci
+                                            {t.annunciPage.showAllAds}
                                         </Button>
                                     )}
                                 </div>
@@ -789,9 +781,9 @@ export default function Annunci({ tipo = "noleggio" }) {
                                     <div className="flex items-center justify-between gap-4 mb-6">
                                         <p className="text-sm text-slate-400" data-testid="annunci-count">
                                             <span className="font-semibold text-white">{listaSicura.length}</span>{" "}
-                                            {listaSicura.length === 1 ? "attrezzo disponibile" : "attrezzi disponibili"}
+                                            {listaSicura.length === 1 ? t.annunciPage.availableSingular : t.annunciPage.availablePlural}
                                             {categoria && categoria !== "Tutti" && (
-                                                <span> per <strong className="text-brand">{categoria}</strong></span>
+                                                <span> {t.annunciPage.forCategoryPrefix} <strong className="text-brand">{t.categories.annunci[categoria] || categoria}</strong></span>
                                             )}
                                         </p>
                                     </div>
@@ -830,10 +822,10 @@ export default function Annunci({ tipo = "noleggio" }) {
                                                 {loadingMore ? (
                                                     <>
                                                         <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                                        Caricamento…
+                                                        {t.annunciPage.loadingMore}
                                                     </>
                                                 ) : (
-                                                    "Carica altri annunci"
+                                                    t.annunciPage.loadMore
                                                 )}
                                             </Button>
                                         </div>

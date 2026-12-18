@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 
 export function parseAziendaDescrizione(raw) {
     const text = String(raw || "").replace(/\s+(?=(?:Tipo contatto|Sito web|WhatsApp):\s*)/gi, "\n");
@@ -55,6 +56,7 @@ function aziendaLogoUrl(logo, foto) {
 
 export function AziendaAvatar({ nome, logo, foto, verified = false, size = "h-14 w-14 text-lg" }) {
     const [err, setErr] = useState(false);
+    const { t } = useLanguage();
     const url = aziendaLogoUrl(logo, foto);
     const inner = url && !err ? (
         <img
@@ -80,7 +82,7 @@ export function AziendaAvatar({ nome, logo, foto, verified = false, size = "h-14
         <span className="relative inline-flex shrink-0" data-testid="avatar-verified">
             {inner}
             <span
-                title="Azienda verificata"
+                title={t.common.verifiedCompanyTitle}
                 className="absolute -bottom-1 -right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 border-2 border-navy-700 shadow-md"
             >
                 <ShieldCheck className="h-3 w-3 text-white" />
@@ -90,10 +92,11 @@ export function AziendaAvatar({ nome, logo, foto, verified = false, size = "h-14
 }
 
 export function VerifiedBadge({ verified }) {
+    const { t } = useLanguage();
     if (!verified) return null;
     return (
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
-            <ShieldCheck className="h-3.5 w-3.5" /> Verificata
+            <ShieldCheck className="h-3.5 w-3.5" /> {t.common.verifiedBadge}
         </span>
     );
 }

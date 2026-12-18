@@ -1,37 +1,10 @@
 import { motion } from "framer-motion";
-
-const STEPS = [
-    {
-        n: "01",
-        title: "Per i Privati",
-        desc: "Inserisci la tua richiesta specificando la città e la tipologia di lavoro. Ricevi fino a 5 preventivi trasparenti dalle migliori aziende vicine a te.",
-        badge: "Gratuito al 100%",
-        id: "come-funziona-step-1",
-    },
-    {
-        n: "02",
-        title: "Per le Aziende",
-        desc: "Crea il profilo professionale della tua impresa, carica certificazioni e portfolio. Ricevi richieste qualificate direttamente dai clienti della tua zona.",
-        badge: "Nuovi Clienti",
-        id: "come-funziona-step-2",
-    },
-    {
-        n: "03",
-        title: "Un solo intermediario",
-        desc: "CasaLavoroPRO gestisce messaggistica, verifiche e preventivi su una singola piattaforma intuitiva, senza costi nascosti o commissioni sulle opere.",
-        badge: "Semplice & Diretto",
-        id: "come-funziona-step-3",
-    },
-    {
-        n: "04",
-        title: "Sicurezza e Garanzia",
-        desc: "Tutte le aziende del network superano un audit con verifica di Partita IVA, visura camerale e recensioni reali inviate solo da utenti con lavori completati.",
-        badge: "Aziende Verificate",
-        id: "come-funziona-step-4",
-    },
-];
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function HowItWorks() {
+    const { t } = useLanguage();
+    const steps = t.howItWorks.steps;
+
     return (
         <section id="come-funziona" className="relative bg-navy-600/30 border-y border-white/5 py-16 sm:py-24 lg:py-32 overflow-hidden">
             <div className="absolute inset-0 grid-pattern opacity-40" aria-hidden="true" />
@@ -43,14 +16,14 @@ export default function HowItWorks() {
                     transition={{ duration: 0.6 }}
                     className="max-w-2xl"
                 >
-                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Come funziona</p>
+                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">{t.howItWorks.eyebrow}</p>
                     <h2 className="mt-3 font-display font-black tracking-tight text-2xl sm:text-3xl lg:text-4xl text-white">
-                        Dalla richiesta al cantiere, in quattro passi
+                        {t.howItWorks.title}
                     </h2>
                 </motion.div>
 
                 <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                    {STEPS.map((s, i) => (
+                    {steps.map((s, i) => (
                         <motion.div
                             key={s.n}
                             data-testid={s.id}

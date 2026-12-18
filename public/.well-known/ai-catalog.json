@@ -3,50 +3,73 @@
   "host": {
     "displayName": "CasaLavoroPRO",
     "identifier": "did:web:casalavoropro.com",
-    "documentationUrl": "https://casalavoropro.com",
+    "documentationUrl": "https://casalavoropro.com/llms.txt",
     "logoUrl": "https://casalavoropro.com/favicon.svg"
   },
   "entries": [
     {
       "identifier": "urn:air:casalavoropro:marketplace:directory",
-      "displayName": "Directory artigiani e aziende di servizi per la casa",
-      "description": "Marketplace italiano che collega privati e aziende con Partita IVA per lavori in casa: idraulica, elettricità, edilizia, climatizzazione, imbiancatura, giardinaggio, pavimenti e altri servizi. Ricerca per zona, profili verificati e richiesta di preventivo gratuito.",
+      "displayName": "Multi-country directory of tradespeople and home-service companies",
+      "description": "Free European and international marketplace connecting homeowners directly with tradespeople, plumbers, electricians, painters, energy consultants and construction companies across Italy (/), Spain (/es/), International EN (/en/), Portugal (/pt/), France (/fr/) and Germany (/de/), with zero quote fees or paid lead credits.",
       "type": "text/html",
       "url": "https://casalavoropro.com/aziende",
       "representativeQueries": [
-        "Trova un idraulico verificato nella mia zona in Italia",
-        "Aziende di ristrutturazione ed edilizia con preventivo gratuito",
-        "Elettricisti e tecnici di climatizzazione vicino a me",
-        "Noleggio di attrezzature e mezzi da cantiere tra imprese"
+        "Trova un idraulico o elettricista vicino a me in Italia",
+        "Buscar fontaneros y electricistas en España sin comisiones",
+        "Find local plumbers, electricians and builders with zero quote fees",
+        "Encontrar canalizadores e eletricistas em Portugal gratuitamente",
+        "Trouver des plombiers et artisans en France sans frais de devis",
+        "Handwerker, Klempner und Elektriker in Deutschland direkt finden"
       ],
-      "tags": ["marketplace", "home-services", "italia", "artigiani", "preventivi"],
-      "version": "1.0.0",
-      "updatedAt": "2026-10-20T00:00:00Z"
+      "tags": [
+        "marketplace",
+        "home-services",
+        "multi-country",
+        "italia",
+        "espana",
+        "portugal",
+        "france",
+        "deutschland",
+        "zero-lead-fees"
+      ],
+      "version": "1.1.0",
+      "updatedAt": "2026-12-18T00:00:00Z"
     },
     {
-      "identifier": "urn:air:casalavoropro:marketplace:service-categories",
-      "displayName": "Categorie di servizi disponibili",
-      "description": "Elenco delle categorie di servizi per la casa coperte dal marketplace CasaLavoroPRO.",
+      "identifier": "urn:air:casalavoropro:marketplace:locales-and-categories",
+      "displayName": "Supported countries, language prefixes, and service categories",
+      "description": "Active country/language prefixes and core service categories covered by CasaLavoroPRO.",
       "type": "application/json",
       "representativeQueries": [
-        "Quali categorie di servizi per la casa sono disponibili",
-        "Elenco dei mestieri e professionisti presenti sulla piattaforma"
+        "Which countries and languages are supported by CasaLavoroPRO",
+        "What service categories are listed on CasaLavoroPRO"
       ],
       "data": {
+        "languages": [
+          { "lang": "it", "country": "IT", "prefix": "/", "hreflang": "it", "ogLocale": "it_IT" },
+          { "lang": "es", "country": "ES", "prefix": "/es/", "hreflang": "es", "ogLocale": "es_ES" },
+          { "lang": "en", "country": "INTL", "prefix": "/en/", "hreflang": "en", "ogLocale": "en_US" },
+          { "lang": "pt", "country": "PT", "prefix": "/pt/", "hreflang": "pt", "ogLocale": "pt_PT" },
+          { "lang": "fr", "country": "FR", "prefix": "/fr/", "hreflang": "fr", "ogLocale": "fr_FR" },
+          { "lang": "de", "country": "DE", "prefix": "/de/", "hreflang": "de", "ogLocale": "de_DE" }
+        ],
         "categorie": [
-          "Idraulica",
-          "Termoidraulica",
-          "Elettricità",
-          "Edilizia",
-          "Imbiancatura",
-          "Giardinaggio",
-          "Pavimenti",
-          "Altri Servizi"
+          "Edilizia & Muratura",
+          "Idraulica & Termoidraulica",
+          "Elettricità & Fotovoltaico",
+          "Pittura, Cartongesso & Finiture",
+          "Serramenti, Infissi & Fabbro",
+          "Pavimenti & Rivestimenti",
+          "Giardinaggio & Esterni",
+          "Pulizie, Sanificazioni & Sgomberi",
+          "Traslochi & Trasporti",
+          "Tecnici & Pratiche Edilizie",
+          "Corsi di formazione"
         ]
       },
-      "tags": ["categories", "home-services", "italia"],
-      "version": "1.0.0",
-      "updatedAt": "2026-10-20T00:00:00Z"
+      "tags": ["categories", "locales", "hreflang", "home-services"],
+      "version": "1.1.0",
+      "updatedAt": "2026-12-18T00:00:00Z"
     }
   ]
 }

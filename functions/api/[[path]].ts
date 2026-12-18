@@ -98,8 +98,10 @@ import {
   parseImportPayload,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
+  resolveAziendaLocaleAndCountryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  searchLocationsNominatimCore,
   validateItalianPartitaIvaCore,
   validateRegistrationTaxIdCore,
   verifyPasswordCore,
@@ -4284,6 +4286,23 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
     }
 
+    if (method === "GET" && path === "/locations/search") {
+      const result = await searchLocationsNominatimCore({
+        q: url.searchParams.get("q"),
+        countrycodes: url.searchParams.get("countrycodes"),
+        country_code: url.searchParams.get("country_code"),
+        country: url.searchParams.get("country"),
+        lang: url.searchParams.get("lang"),
+        locale: url.searchParams.get("locale"),
+        limit: url.searchParams.get("limit"),
+      });
+      return jsonRes(
+        result,
+        200,
+        new Headers({ "Cache-Control": "public, max-age=300, stale-while-revalidate=600" })
+      );
+    }
+
     // 3. Stats & Founder Offer
     if (method === "GET" && path === "/stats/hero") {
       if (!isNeonConfiguredCore()) {
@@ -4479,6 +4498,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const auditCtx = extractRequestAuditContextCore((h) => req.headers.get(h));
       const regLang = String(body.lang || body.locale || azIn.lang || "").trim();
       const regCountry = String(body.country || azIn.country || "").trim();
+      const { locale: azLocaleCol, country_code: azCountryCodeCol } =
+        resolveAziendaLocaleAndCountryCore(regLang, regCountry);
       const pivaCheck = validateRegistrationTaxIdCore(rawPiva, {
         required: role === "azienda",
         lang: regLang,
@@ -4517,6 +4538,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         azLocation = await geocodeAddressNominatimCore({
           indirizzo: azIndirizzo,
           zone,
+          lang: regLang,
+          country_code: azCountryCodeCol,
         }).catch(() => null);
       }
 
@@ -4585,41 +4608,81 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const catParam = adaptArrayForColumn(schemaMeta, "aziende", "categorie", categorie);
         const subcatParam = adaptArrayForColumn(schemaMeta, "aziende", "sottocategorie", sottocategorie);
         const zoneParam = adaptArrayForColumn(schemaMeta, "aziende", "zone", zone);
+        const hasLocaleCols = Boolean(
+          schemaMeta?.aziende?.locale && schemaMeta?.aziende?.country_code
+        );
         try {
           const azRes = await edgeQuery(
-            `INSERT INTO aziende (
-               id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
-               indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
-               verification_status, verified_at, plan, piano, subscription_status,
-               founder50, trial_used, trial_ends_at, attivo, suspended,
-               ip_address, user_agent, accepted_terms_at, terms_version, created_at
-             ) VALUES (
-               $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
-               $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
-               'pending', NULL, 'free', 'free', 'none',
-               FALSE, FALSE, NULL, TRUE, FALSE,
-               $14, $15, $16::timestamptz, $17, $18::timestamptz
-             ) RETURNING *`,
-            [
-              azId,
-              userId,
-              aziendaNome,
-              catParam.value,
-              subcatParam.value,
-              zoneParam.value,
-              piva,
-              descrizione,
-              telefono,
-              email,
-              azPec,
-              azIndirizzo,
-              azLocation ? JSON.stringify(azLocation) : null,
-              auditCtx.ipAddress,
-              auditCtx.userAgent,
-              acceptedTermsAtIso,
-              termsVersion,
-              createdAt,
-            ]
+            hasLocaleCols
+              ? `INSERT INTO aziende (
+                   id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
+                   indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
+                   verification_status, verified_at, plan, piano, subscription_status,
+                   founder50, trial_used, trial_ends_at, attivo, suspended,
+                   ip_address, user_agent, accepted_terms_at, terms_version, locale, country_code, created_at
+                 ) VALUES (
+                   $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+                   $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
+                   'pending', NULL, 'free', 'free', 'none',
+                   FALSE, FALSE, NULL, TRUE, FALSE,
+                   $14, $15, $16::timestamptz, $17, $18, $19, $20::timestamptz
+                 ) RETURNING *`
+              : `INSERT INTO aziende (
+                   id, owner_id, nome, categorie, sottocategorie, zone, piva, descrizione, telefono, email, pec,
+                   indirizzo, location, verified, verificato, verificata, is_claimed, is_verified, is_premium,
+                   verification_status, verified_at, plan, piano, subscription_status,
+                   founder50, trial_used, trial_ends_at, attivo, suspended,
+                   ip_address, user_agent, accepted_terms_at, terms_version, created_at
+                 ) VALUES (
+                   $1, $2, $3, $4${catParam.cast}, $5${subcatParam.cast}, $6${zoneParam.cast}, $7, $8, $9, $10, $11,
+                   $12, $13::jsonb, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE,
+                   'pending', NULL, 'free', 'free', 'none',
+                   FALSE, FALSE, NULL, TRUE, FALSE,
+                   $14, $15, $16::timestamptz, $17, $18::timestamptz
+                 ) RETURNING *`,
+            hasLocaleCols
+              ? [
+                  azId,
+                  userId,
+                  aziendaNome,
+                  catParam.value,
+                  subcatParam.value,
+                  zoneParam.value,
+                  piva,
+                  descrizione,
+                  telefono,
+                  email,
+                  azPec,
+                  azIndirizzo,
+                  azLocation ? JSON.stringify(azLocation) : null,
+                  auditCtx.ipAddress,
+                  auditCtx.userAgent,
+                  acceptedTermsAtIso,
+                  termsVersion,
+                  azLocaleCol,
+                  azCountryCodeCol,
+                  createdAt,
+                ]
+              : [
+                  azId,
+                  userId,
+                  aziendaNome,
+                  catParam.value,
+                  subcatParam.value,
+                  zoneParam.value,
+                  piva,
+                  descrizione,
+                  telefono,
+                  email,
+                  azPec,
+                  azIndirizzo,
+                  azLocation ? JSON.stringify(azLocation) : null,
+                  auditCtx.ipAddress,
+                  auditCtx.userAgent,
+                  acceptedTermsAtIso,
+                  termsVersion,
+                  createdAt,
+                ]
           );
           mappedAz = mapAziendaRow(azRes.rows[0], false);
         } catch (err) {

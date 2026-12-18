@@ -3,27 +3,69 @@ import { toast } from "sonner";
 import { MapPin, Navigation, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useLanguage } from "@/context/LanguageContext";
+import { getLocationSearchConfig } from "@/lib/i18n";
 
-export default function LocationPicker({ value, onChange, placeholder, testPrefix = "location" }) {
+export default function LocationPicker({
+    value,
+    onChange,
+    placeholder,
+    testPrefix = "location",
+    countrycodes,
+}) {
+    const { lang, t } = useLanguage();
     const [text, setText] = useState("");
     const [suggestions, setSuggestions] = useState([]);
     const [busy, setBusy] = useState(false);
     const reqId = useRef(0);
 
+    const searchCfg = getLocationSearchConfig(lang, countrycodes);
+
     useEffect(() => {
-        if (text.trim().length < 3) {
+        const queryText = text.trim();
+        if (queryText.length < 3) {
             setSuggestions([]);
             return undefined;
         }
         const id = ++reqId.current;
         const timer = setTimeout(async () => {
             try {
-                const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
-                    text.trim(),
-                )}&countrycodes=it&limit=5&accept-language=it`;
-                const res = await fetch(url);
-                if (!res.ok) return;
-                const data = await res.json();
+                const backendParams = new URLSearchParams({
+                    q: queryText,
+                    limit: "5",
+                    lang,
+                    countrycodes: searchCfg.countrycodes || "all",
+                });
+                let data = null;
+                try {
+                    const backendRes = await fetch(`/api/locations/search?${backendParams.toString()}`);
+                    if (backendRes.ok) {
+                        const parsed = await backendRes.json();
+                        if (Array.isArray(parsed)) {
+                            data = parsed;
+                        } else if (Array.isArray(parsed?.items)) {
+                            data = parsed.items;
+                        }
+                    }
+                } catch {
+                    /* fallback diretto a Nominatim sotto */
+                }
+
+                if (!Array.isArray(data)) {
+                    const nomParams = new URLSearchParams({
+                        format: "jsonv2",
+                        q: queryText,
+                        limit: "5",
+                        "accept-language": searchCfg.acceptLanguage,
+                    });
+                    if (searchCfg.countrycodes) {
+                        nomParams.set("countrycodes", searchCfg.countrycodes);
+                    }
+                    const res = await fetch(`https://nominatim.openstreetmap.org/search?${nomParams.toString()}`);
+                    if (!res.ok) return;
+                    data = await res.json();
+                }
+
                 if (id === reqId.current) {
                     setSuggestions(Array.isArray(data) ? data : []);
                 }
@@ -32,22 +74,26 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
             }
         }, 350);
         return () => clearTimeout(timer);
-    }, [text]);
+    }, [text, lang, searchCfg.countrycodes, searchCfg.acceptLanguage]);
 
     const locate = () => {
         if (!navigator.geolocation) {
-            toast.error("Geolocalizzazione non disponibile su questo browser");
+            toast.error(t.locationPicker.geoUnsupportedError);
             return;
         }
         setBusy(true);
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 setBusy(false);
-                onChange({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: "La mia posizione" });
+                onChange({
+                    lat: pos.coords.latitude,
+                    lng: pos.coords.longitude,
+                    label: t.locationPicker.myLocationLabel,
+                });
             },
             () => {
                 setBusy(false);
-                toast.error("Posizione non disponibile: consenti la geolocalizzazione al browser");
+                toast.error(t.locationPicker.geoDeniedError);
             },
             { timeout: 8000 },
         );
@@ -64,7 +110,7 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
                         type="button"
                         data-testid={`${testPrefix}-reset-button`}
                         onClick={() => { onChange(null); setText(""); }}
-                        aria-label="Rimuovi posizione"
+                        aria-label={t.locationPicker.removeLocationAria}
                         className="text-slate-400 hover:text-white transition-colors"
                     >
                         <X className="h-4 w-4" />
@@ -76,22 +122,22 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
                         <Input
                             value={text}
                             onChange={(e) => setText(e.target.value)}
-                            placeholder={placeholder || "Cerca un indirizzo o una città"}
+                            placeholder={placeholder || t.locationPicker.searchPlaceholder}
                             data-testid={`${testPrefix}-search-input`}
                             className="bg-navy/80 border-white/10 text-white placeholder:text-slate-500"
                         />
                         {suggestions.length > 0 && (
                             <ul className="absolute z-20 mt-1 w-full rounded-xl border border-white/10 bg-navy-700 shadow-2xl overflow-hidden" data-testid={`${testPrefix}-suggestions`}>
                                 {suggestions.map((s, i) => {
-                                    const label = s.display_name || text;
+                                    const label = s.display_name || s.label || text;
                                     return (
-                                        <li key={s.place_id || i}>
+                                        <li key={s.place_id || `${label}-${i}`}>
                                             <button
                                                 type="button"
                                                 className="w-full px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-white/5 hover:text-white"
                                                 onClick={() => {
                                                     const lat = parseFloat(s.lat);
-                                                    const lng = parseFloat(s.lon);
+                                                    const lng = parseFloat(s.lng ?? s.lon);
                                                     if (Number.isFinite(lat) && Number.isFinite(lng)) {
                                                         onChange({ lat, lng, label });
                                                         setText(label);
@@ -116,7 +162,7 @@ export default function LocationPicker({ value, onChange, placeholder, testPrefi
                         className="rounded-xl border-brand/50 text-brand hover:bg-brand hover:text-white hover:border-brand shrink-0"
                     >
                         {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Navigation className="h-4 w-4 mr-2" />}
-                        Usa la mia posizione
+                        {t.locationPicker.useMyLocation}
                     </Button>
                 </div>
             )}

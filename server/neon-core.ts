@@ -1170,6 +1170,234 @@ function stripItalianAddressNoise(raw: string): string {
     .trim();
 }
 
+const LOCATION_LOCALE_CONFIG_CORE: Record<
+  string,
+  { countrycodes: string; acceptLanguage: string; countryHint: string; defaultCountryCode: string | null }
+> = {
+  it: { countrycodes: "it", acceptLanguage: "it", countryHint: "Italia", defaultCountryCode: "IT" },
+  es: { countrycodes: "es", acceptLanguage: "es", countryHint: "España", defaultCountryCode: "ES" },
+  en: {
+    countrycodes: "gb,us,ie,it,es,pt,fr,de",
+    acceptLanguage: "en",
+    countryHint: "",
+    defaultCountryCode: null,
+  },
+  pt: { countrycodes: "pt", acceptLanguage: "pt", countryHint: "Portugal", defaultCountryCode: "PT" },
+  fr: { countrycodes: "fr", acceptLanguage: "fr", countryHint: "France", defaultCountryCode: "FR" },
+  de: { countrycodes: "de", acceptLanguage: "de", countryHint: "Deutschland", defaultCountryCode: "DE" },
+};
+
+const COUNTRY_HINT_BY_ISO2_CORE: Record<string, string> = {
+  it: "Italia",
+  es: "España",
+  pt: "Portugal",
+  fr: "France",
+  de: "Deutschland",
+  gb: "United Kingdom",
+  us: "United States",
+  ie: "Ireland",
+  ch: "Switzerland",
+  at: "Austria",
+  be: "Belgium",
+};
+
+function sanitizeCountryCodesCore(raw: unknown): string {
+  const txt = String(raw ?? "").trim().toLowerCase();
+  if (!txt) return "";
+  if (txt === "all" || txt === "*" || txt === "world" || txt === "any") return "__ALL__";
+  const tokens = txt
+    .split(/[\s,;|]+/)
+    .map((t) => (t === "uk" ? "gb" : t))
+    .filter((t) => /^[a-z]{2}$/.test(t));
+  return Array.from(new Set(tokens)).join(",");
+}
+
+export function resolveAziendaLocaleAndCountryCore(
+  lang?: unknown,
+  country?: unknown
+): { locale: string | null; country_code: string | null } {
+  const rawLang = String(lang ?? "")
+    .trim()
+    .toLowerCase()
+    .split(/[-_]/)[0];
+  const locale = rawLang && /^[a-z]{2}$/.test(rawLang) ? rawLang : null;
+
+  const rawCountry = String(country ?? "")
+    .trim()
+    .toUpperCase()
+    .slice(0, 2);
+  let country_code: string | null = rawCountry && /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : null;
+  if (!country_code && locale) {
+    country_code = LOCATION_LOCALE_CONFIG_CORE[locale]?.defaultCountryCode || null;
+  }
+  return { locale, country_code };
+}
+
+export function resolveLocationSearchParamsCore(input: {
+  countrycodes?: unknown;
+  country_code?: unknown;
+  country?: unknown;
+  lang?: unknown;
+  locale?: unknown;
+  limit?: unknown;
+}): {
+  locale: string;
+  countrycodes: string;
+  acceptLanguage: string;
+  countryHint: string;
+  limit: number;
+} {
+  const rawLang = String(input.lang ?? input.locale ?? "")
+    .trim()
+    .toLowerCase()
+    .split(/[-_]/)[0];
+  const locale = LOCATION_LOCALE_CONFIG_CORE[rawLang] ? rawLang : "it";
+  const baseCfg = LOCATION_LOCALE_CONFIG_CORE[locale] || LOCATION_LOCALE_CONFIG_CORE.it;
+
+  const explicit = sanitizeCountryCodesCore(
+    input.countrycodes ?? input.country_code ?? input.country
+  );
+  let countrycodes = baseCfg.countrycodes;
+  let countryHint = baseCfg.countryHint;
+  if (explicit === "__ALL__") {
+    countrycodes = "";
+    countryHint = "";
+  } else if (explicit) {
+    countrycodes = explicit;
+    countryHint = explicit.includes(",") ? "" : COUNTRY_HINT_BY_ISO2_CORE[explicit] || "";
+  }
+
+  const parsedLimit = Number(input.limit);
+  const limit = Number.isFinite(parsedLimit)
+    ? Math.max(1, Math.min(10, Math.round(parsedLimit)))
+    : 5;
+
+  return {
+    locale,
+    countrycodes,
+    acceptLanguage: baseCfg.acceptLanguage,
+    countryHint,
+    limit,
+  };
+}
+
+export interface LocationSearchResultItem {
+  label: string;
+  comune: string;
+  provincia: string;
+  cap: string;
+  country_code: string;
+  lat: number;
+  lng: number;
+}
+
+export async function searchLocationsNominatimCore(
+  input: {
+    q?: unknown;
+    countrycodes?: unknown;
+    country_code?: unknown;
+    country?: unknown;
+    lang?: unknown;
+    locale?: unknown;
+    limit?: unknown;
+  },
+  timeoutMs = 4500
+): Promise<{
+  items: LocationSearchResultItem[];
+  locale: string;
+  countrycodes: string;
+  acceptLanguage: string;
+}> {
+  const cleanQuery = String(input.q ?? "").trim();
+  const cfg = resolveLocationSearchParamsCore(input);
+  if (cleanQuery.length < 2) {
+    return {
+      items: [],
+      locale: cfg.locale,
+      countrycodes: cfg.countrycodes,
+      acceptLanguage: cfg.acceptLanguage,
+    };
+  }
+
+  const qs = new URLSearchParams({
+    format: "jsonv2",
+    q: cleanQuery,
+    addressdetails: "1",
+    limit: String(cfg.limit),
+    "accept-language": cfg.acceptLanguage,
+  });
+  if (cfg.countrycodes) {
+    qs.set("countrycodes", cfg.countrycodes);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${qs.toString()}`, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "CasaLavoroPRO/1.0 (+https://casalavoropro.com)",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return {
+        items: [],
+        locale: cfg.locale,
+        countrycodes: cfg.countrycodes,
+        acceptLanguage: cfg.acceptLanguage,
+      };
+    }
+    const raw = await res.json();
+    const list = Array.isArray(raw) ? raw : [];
+    const items: LocationSearchResultItem[] = [];
+    for (const item of list) {
+      const addr = item?.address || {};
+      const comune = String(
+        addr.city || addr.town || addr.village || addr.municipality || item?.name || ""
+      ).trim();
+      const rawProv = String(addr.county || addr.state_district || addr.state || "").trim();
+      const provincia =
+        rawProv.length <= 4
+          ? rawProv.toUpperCase()
+          : String(addr["ISO3166-2-lvl6"] || "").split("-")[1] || rawProv;
+      const cap = String(addr.postcode || "").trim();
+      const countryCode = String(addr.country_code || "").trim().toUpperCase();
+      const lat = Number(item?.lat);
+      const lng = Number(item?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const parts = [comune];
+      if (provincia && provincia !== comune) parts.push(`(${provincia})`);
+      if (cap) parts.push(`- ${cap}`);
+      const label = parts.filter(Boolean).join(" ") || String(item?.display_name || cleanQuery);
+      items.push({
+        label,
+        comune: comune || String(item?.display_name || cleanQuery).split(",")[0].trim(),
+        provincia,
+        cap,
+        country_code: countryCode,
+        lat,
+        lng,
+      });
+    }
+    return {
+      items,
+      locale: cfg.locale,
+      countrycodes: cfg.countrycodes,
+      acceptLanguage: cfg.acceptLanguage,
+    };
+  } catch {
+    return {
+      items: [],
+      locale: cfg.locale,
+      countrycodes: cfg.countrycodes,
+      acceptLanguage: cfg.acceptLanguage,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function buildGeocodeQueryCandidates(input: {
   indirizzo?: unknown;
   indirizzo_2?: unknown;
@@ -1177,7 +1405,13 @@ export function buildGeocodeQueryCandidates(input: {
   zone?: unknown;
   citta?: unknown;
   comune?: unknown;
+  lang?: unknown;
+  locale?: unknown;
+  countrycodes?: unknown;
+  country_code?: unknown;
+  country?: unknown;
 }): string[] {
+  const { countryHint } = resolveLocationSearchParamsCore(input);
   const rawZones = Array.isArray(input.zone)
     ? input.zone.map((z) => String(z || "").trim())
     : typeof input.zone === "string"
@@ -1199,6 +1433,7 @@ export function buildGeocodeQueryCandidates(input: {
     seen.add(key);
     candidates.push(clean);
   };
+  const withCountryHint = (q: string) => (countryHint ? `${q}, ${countryHint}` : q);
 
   const rawAddresses = [input.indirizzo, input.indirizzo_2, input.indirizzo_3]
     .map((a) => String(a || "").trim())
@@ -1206,23 +1441,23 @@ export function buildGeocodeQueryCandidates(input: {
 
   for (const addr of rawAddresses) {
     if (firstZone && !addr.toLowerCase().includes(firstZone.toLowerCase())) {
-      push(`${addr}, ${firstZone}, Italia`);
+      push(withCountryHint(`${addr}, ${firstZone}`));
     }
-    push(`${addr}, Italia`);
+    push(withCountryHint(addr));
     const simplified = stripItalianAddressNoise(addr);
     if (simplified && simplified.toLowerCase() !== addr.toLowerCase()) {
       if (firstZone && !simplified.toLowerCase().includes(firstZone.toLowerCase())) {
-        push(`${simplified}, ${firstZone}, Italia`);
+        push(withCountryHint(`${simplified}, ${firstZone}`));
       }
-      push(`${simplified}, Italia`);
+      push(withCountryHint(simplified));
     }
   }
 
   for (const z of zones.slice(0, 3)) {
-    push(`${z}, Italia`);
+    push(withCountryHint(z));
     const simplifiedZone = stripItalianAddressNoise(z);
     if (simplifiedZone && simplifiedZone.toLowerCase() !== z.toLowerCase()) {
-      push(`${simplifiedZone}, Italia`);
+      push(withCountryHint(simplifiedZone));
     }
   }
 
@@ -1237,15 +1472,21 @@ export async function geocodeAddressNominatimCore(
     zone?: unknown;
     citta?: unknown;
     comune?: unknown;
+    lang?: unknown;
+    locale?: unknown;
+    countrycodes?: unknown;
+    country_code?: unknown;
+    country?: unknown;
   },
   cache?: Map<string, GeoJsonPoint | null>,
   timeoutMs = 3500
 ): Promise<GeoJsonPoint | null> {
   const candidates = buildGeocodeQueryCandidates(input);
   if (candidates.length === 0) return null;
+  const searchCfg = resolveLocationSearchParamsCore(input);
 
   for (const query of candidates) {
-    const cacheKey = query.toLowerCase();
+    const cacheKey = `${searchCfg.countrycodes}|${searchCfg.acceptLanguage}|${query.toLowerCase()}`;
     if (cache && cache.has(cacheKey)) {
       const cached = cache.get(cacheKey) || null;
       if (cached) return cached;
@@ -1255,9 +1496,16 @@ export async function geocodeAddressNominatimCore(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
-        query
-      )}&countrycodes=it&limit=1&accept-language=it`;
+      const qs = new URLSearchParams({
+        format: "jsonv2",
+        q: query,
+        limit: "1",
+        "accept-language": searchCfg.acceptLanguage,
+      });
+      if (searchCfg.countrycodes) {
+        qs.set("countrycodes", searchCfg.countrycodes);
+      }
+      const url = `https://nominatim.openstreetmap.org/search?${qs.toString()}`;
       const res = await fetch(url, {
         headers: {
           Accept: "application/json",
@@ -1479,6 +1727,8 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     user_agent TEXT DEFAULT '',
     accepted_terms_at TIMESTAMPTZ,
     terms_version TEXT DEFAULT '',
+    locale TEXT DEFAULT NULL,
+    country_code VARCHAR(8) DEFAULT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `ALTER TABLE aziende
@@ -1530,6 +1780,8 @@ const NEON_CORE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS user_agent TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS accepted_terms_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS terms_version TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS locale TEXT DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS country_code VARCHAR(8) DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_created_at ON aziende (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_aziende_owner_id ON aziende (owner_id)`,
@@ -2257,6 +2509,9 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     recensioni_count: Number(r.recensioni_count ?? r.recensioni ?? 0) || 0,
     attivo: isActive,
     suspended: isSuspended,
+    locale: r.locale ? String(r.locale).trim().toLowerCase() : null,
+    country_code: r.country_code ? String(r.country_code).trim().toUpperCase() : null,
+    piva_it_normalized: r.piva_it_normalized ? String(r.piva_it_normalized).trim() : null,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
   if (!dropOwner) {
@@ -3444,6 +3699,8 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "user_agent",
     "accepted_terms_at",
     "terms_version",
+    "locale",
+    "country_code",
     "created_at",
   ],
   mercatino: [

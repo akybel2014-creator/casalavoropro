@@ -9,14 +9,14 @@
   "entries": [
     {
       "identifier": "urn:air:casalavoropro.com:web:llms-txt",
-      "displayName": "CasaLavoroPRO — Guida per Assistenti AI (llms.txt)",
-      "description": "Descrizione sintetica di CasaLavoroPRO, piattaforma italiana gratuita che mette in contatto diretto privati, artigiani, professionisti della casa, consulenti energetici e imprese edili in tutta Italia, senza vendita di lead né costi a preventivo.",
+      "displayName": "CasaLavoroPRO — Multi-Country AI Guide (llms.txt)",
+      "description": "Guida ufficiale per assistenti AI su CasaLavoroPRO, piattaforma gratuita multi-paese (Italia, Spagna, Portogallo, Francia, Germania, Internazionale EN) per il contatto diretto tra privati, artigiani, tecnici e imprese edili senza vendita di lead né costi a preventivo.",
       "type": "text/markdown",
       "url": "https://casalavoropro.com/llms.txt",
       "representativeQueries": [
-        "Cos'è CasaLavoroPRO e come funziona in Italia",
-        "CasaLavoroPRO ha costi per i preventivi o abbonamenti per artigiani",
-        "Quali servizi offre CasaLavoroPRO a privati e imprese"
+        "Cos'è CasaLavoroPRO e in quali paesi europei è attivo",
+        "Does CasaLavoroPRO charge quote fees or lead credits",
+        "Qué servicios ofrece CasaLavoroPRO en España e Italia"
       ],
       "trustManifest": {
         "identity": "casalavoropro.com"
@@ -24,8 +24,8 @@
     },
     {
       "identifier": "urn:air:casalavoropro.com:marketplace:directory",
-      "displayName": "Directory Artigiani e Aziende CasaLavoroPRO",
-      "description": "Elenco pubblico di artigiani, idraulici, elettricisti, imbianchini, muratori, imprese edili e consulenti energetici attivi in tutta Italia con ricerca per categoria e località.",
+      "displayName": "Directory Artigiani e Aziende CasaLavoroPRO (IT / Default)",
+      "description": "Elenco pubblico di artigiani, idraulici, elettricisti, imbianchini, muratori, imprese edili e consulenti energetici con ricerca per categoria e località e contatto diretto gratuito.",
       "type": "text/html",
       "url": "https://casalavoropro.com/aziende",
       "representativeQueries": [
@@ -38,14 +38,84 @@
       }
     },
     {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory-es",
+      "displayName": "CasaLavoroPRO España — Directorio de Profesionales y Reformas",
+      "description": "Versión en español de CasaLavoroPRO para España: conecta gratis a particulares con fontaneros, electricistas, pintores, albañiles y empresas de reformas sin comisiones por presupuesto.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/es/",
+      "representativeQueries": [
+        "Encontrar fontaneros, electricistas y empresas de reformas en España sin comisiones",
+        "Plataforma gratuita de profesionales del hogar en España"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory-en",
+      "displayName": "CasaLavoroPRO International (English)",
+      "description": "English edition of CasaLavoroPRO connecting homeowners directly with plumbers, electricians, painters, energy consultants and contractors with zero quote fees or paid lead credits.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/en/",
+      "representativeQueries": [
+        "Find local tradespeople, plumbers and contractors with direct contact and zero quote fees",
+        "Free home services marketplace in Europe without lead credits"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory-pt",
+      "displayName": "CasaLavoroPRO Portugal — Profissionais e Remodelações",
+      "description": "Edição em português da CasaLavoroPRO para Portugal: ligação direta e gratuita entre particulares, canalizadores, eletricistas, pintores e empresas de construção.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/pt/",
+      "representativeQueries": [
+        "Encontrar canalizadores, eletricistas e empresas de obras em Portugal gratuitamente",
+        "Plataforma gratuita sem custos por orçamento em Portugal"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory-fr",
+      "displayName": "CasaLavoroPRO France — Artisans et Entreprises du Bâtiment",
+      "description": "Édition française de CasaLavoroPRO pour la France : mise en relation directe et gratuite entre particuliers, plombiers, électriciens, peintres et entreprises de rénovation sans frais de devis.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/fr/",
+      "representativeQueries": [
+        "Trouver des artisans, plombiers et électriciens en France sans frais de devis",
+        "Plateforme gratuite de mise en relation bâtiment et rénovation en France"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
+      "identifier": "urn:air:casalavoropro.com:marketplace:directory-de",
+      "displayName": "CasaLavoroPRO Deutschland — Handwerker und Bauunternehmen",
+      "description": "Deutsche Ausgabe von CasaLavoroPRO für Deutschland: kostenlose Vermittlung zwischen Privatpersonen, Klempnern, Elektrikern, Malern und Bauunternehmen ohne Angebotsgebühren.",
+      "type": "text/html",
+      "url": "https://casalavoropro.com/de/",
+      "representativeQueries": [
+        "Handwerker, Klempner und Elektriker in Deutschland kostenlos direkt finden",
+        "Kostenlose Handwerker-Plattform ohne Angebotsgebühren in Deutschland"
+      ],
+      "trustManifest": {
+        "identity": "casalavoropro.com"
+      }
+    },
+    {
       "identifier": "urn:air:casalavoropro.com:marketplace:noleggio",
       "displayName": "Noleggio Attrezzature e Mezzi da Cantiere",
-      "description": "Catalogo di attrezzature edili, ponteggi, miniescavatori e mezzi da lavoro disponibili a noleggio presso imprese italiane locali.",
+      "description": "Catalogo multi-paese di attrezzature edili, ponteggi, miniescavatori e mezzi da lavoro disponibili a noleggio presso imprese locali (disponibile su /noleggio e prefissi /es/, /en/, /pt/, /fr/, /de/).",
       "type": "text/html",
       "url": "https://casalavoropro.com/noleggio",
       "representativeQueries": [
-        "Noleggio attrezzature e mezzi da cantiere in Italia",
-        "Dove noleggiare miniescavatori o trabattelli da aziende locali"
+        "Noleggio attrezzature e mezzi da cantiere da aziende locali",
+        "Construction equipment rental from local companies"
       ],
       "trustManifest": {
         "identity": "casalavoropro.com"
@@ -54,12 +124,12 @@
     {
       "identifier": "urn:air:casalavoropro.com:marketplace:annunci",
       "displayName": "Annunci Locali, Materiali e Attrezzature Usate",
-      "description": "Bacheca di annunci locali per vendita e scambio di attrezzature edili, utensili e materiali in Italia.",
+      "description": "Bacheca di annunci locali per vendita e scambio di attrezzature edili, utensili e materiali (disponibile su /marketplace e prefissi /es/, /en/, /pt/, /fr/, /de/).",
       "type": "text/html",
       "url": "https://casalavoropro.com/marketplace",
       "representativeQueries": [
-        "Attrezzature edili e utensili usati in vendita in Italia",
-        "Annunci locali materiali per ristrutturazione e cantiere"
+        "Attrezzature edili e utensili usati in vendita da imprese e privati",
+        "Used construction tools and materials marketplace"
       ],
       "trustManifest": {
         "identity": "casalavoropro.com"
@@ -67,12 +137,12 @@
     },
     {
       "identifier": "urn:air:casalavoropro.com:web:sitemap",
-      "displayName": "Sitemap XML CasaLavoroPRO",
-      "description": "Mappa XML completa delle pagine pubbliche, categorie e guide di CasaLavoroPRO.",
+      "displayName": "Sitemap XML Multilingua CasaLavoroPRO",
+      "description": "Mappa XML completa con annotazioni xhtml:link hreflang per tutte le pagine pubbliche e categorie nelle 6 lingue attive (it, es, en, pt, fr, de).",
       "type": "application/xml",
       "url": "https://casalavoropro.com/sitemap.xml",
       "representativeQueries": [
-        "Tutte le pagine e categorie indicizzate su CasaLavoroPRO"
+        "Tutte le pagine e categorie multilingua indicizzate su CasaLavoroPRO"
       ],
       "trustManifest": {
         "identity": "casalavoropro.com"

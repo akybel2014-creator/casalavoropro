@@ -4,6 +4,7 @@ import { ArrowUpRight, MapPin, Star, Building2 } from "lucide-react";
 import { api, extractApiList } from "@/lib/api";
 import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
 import { resolveCanonicalCategory } from "@/lib/serviceCategories";
+import { useLanguage } from "@/context/LanguageContext";
 
 function normalizeHomeCompany(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -50,6 +51,7 @@ function normalizeHomeCompany(raw) {
 }
 
 export default function FeaturedAziende() {
+    const { t, localizePath } = useLanguage();
     const [companies, setCompanies] = useState([]);
     const [loading, setLoading] = useState(true);
 
@@ -108,19 +110,19 @@ export default function FeaturedAziende() {
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
                     <div>
-                        <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Professionisti</p>
+                        <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">{t.featuredAziende.eyebrow}</p>
                         <h2 className="mt-2 font-display font-black tracking-tight text-2xl sm:text-3xl text-white">
-                            Aziende e artigiani attivi
+                            {t.featuredAziende.title}
                         </h2>
                         <p className="mt-1.5 text-sm text-slate-400">
-                            Imprese locali disponibili per preventivi e lavori in casa.
+                            {t.featuredAziende.subtitle}
                         </p>
                     </div>
                     <Link
-                        to="/aziende"
+                        to={localizePath("/aziende")}
                         className="text-sm font-semibold text-brand hover:text-white transition-colors inline-flex items-center gap-1.5"
                     >
-                        Vedi tutte le aziende <ArrowUpRight className="h-4 w-4" />
+                        {t.featuredAziende.viewAll} <ArrowUpRight className="h-4 w-4" />
                     </Link>
                 </div>
 
@@ -136,13 +138,13 @@ export default function FeaturedAziende() {
                     <div className="mt-8 rounded-2xl border border-white/10 bg-navy-700/40 p-8 text-center">
                         <Building2 className="h-8 w-8 text-slate-500 mx-auto" />
                         <p className="mt-3 text-sm text-slate-300 font-medium">
-                            Nessuna azienda ancora pubblicata al momento.
+                            {t.featuredAziende.empty}
                         </p>
                         <Link
-                            to="/registrati?type=company"
+                            to={localizePath("/registrati?type=company")}
                             className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:text-white transition-colors"
                         >
-                            Registra la tua azienda <ArrowUpRight className="h-4 w-4" />
+                            {t.featuredAziende.registerCompany} <ArrowUpRight className="h-4 w-4" />
                         </Link>
                     </div>
                 )}
@@ -152,7 +154,7 @@ export default function FeaturedAziende() {
                         {companies.map((a) => (
                             <Link
                                 key={a.id || a.nome}
-                                to={a.id ? `/aziende/${a.id}` : "/aziende"}
+                                to={localizePath(a.id ? `/aziende/${a.id}` : "/aziende")}
                                 data-testid={`home-azienda-card-${a.id || a.nome}`}
                                 className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-navy-700/60 p-5 hover:-translate-y-1 hover:border-brand/50 hover:shadow-xl hover:shadow-brand/10 transition-all duration-300"
                             >
@@ -190,12 +192,12 @@ export default function FeaturedAziende() {
                                     )}
 
                                     <div className="mt-3 flex flex-wrap gap-1.5">
-                                        {(a.categorie.length > 0 ? a.categorie.slice(0, 2) : ["Servizi per la casa"]).map((cat) => (
+                                        {(a.categorie.length > 0 ? a.categorie.slice(0, 2) : [t.common.homeServicesFallback]).map((cat) => (
                                             <span
                                                 key={cat}
                                                 className="rounded-full bg-brand/10 border border-brand/25 px-2.5 py-0.5 text-[11px] font-medium text-brand"
                                             >
-                                                {cat}
+                                                {t.categories.service[cat] || cat}
                                             </span>
                                         ))}
                                         {a.sottocategorie.slice(0, 1).map((sub) => (
@@ -213,11 +215,11 @@ export default function FeaturedAziende() {
                                     <span className="inline-flex items-center gap-1 truncate">
                                         <MapPin className="h-3.5 w-3.5 text-brand shrink-0" />
                                         <span className="truncate">
-                                            {a.zone.length > 0 ? a.zone.slice(0, 2).join(" · ") : a.indirizzo || "Italia"}
+                                            {a.zone.length > 0 ? a.zone.slice(0, 2).join(" · ") : a.indirizzo || t.common.italyFallback}
                                         </span>
                                     </span>
                                     <span className="font-semibold text-brand shrink-0 inline-flex items-center gap-1">
-                                        Scheda <ArrowUpRight className="h-3.5 w-3.5" />
+                                        {t.featuredAziende.viewCard} <ArrowUpRight className="h-3.5 w-3.5" />
                                     </span>
                                 </div>
                             </Link>

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, LayoutDashboard } from "lucide-react";
+import { Menu, X, LogOut, LayoutDashboard, ChevronDown } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import Logo from "@/components/Logo";
@@ -10,14 +10,14 @@ import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 
 export const NAV_ITEMS = [
-    { key: "howItWorks", to: "/#come-funziona", id: "header-nav-come-funziona" },
-    { key: "categories", to: "/#categorie", id: "header-nav-categorie" },
-    { key: "companies", to: "/aziende", id: "header-nav-aziende" },
-    { key: "rental", to: "/noleggio", id: "header-nav-noleggio" },
-    { key: "marketplace", to: "/marketplace", id: "header-nav-marketplace" },
-    { key: "forCompanies", to: "/#per-le-aziende", id: "header-nav-per-aziende" },
-    { key: "free", to: "/gratuito", id: "header-nav-gratuito" },
-    { key: "contact", to: "/#contatti", id: "header-nav-contatti" },
+    { key: "howItWorks", to: "/#come-funziona", id: "header-nav-come-funziona", primary: true },
+    { key: "categories", to: "/#categorie", id: "header-nav-categorie", primary: true },
+    { key: "companies", to: "/aziende", id: "header-nav-aziende", primary: true },
+    { key: "rental", to: "/noleggio", id: "header-nav-noleggio", primary: true },
+    { key: "marketplace", to: "/marketplace", id: "header-nav-marketplace", primary: true },
+    { key: "forCompanies", to: "/#per-le-aziende", id: "header-nav-per-aziende", primary: false },
+    { key: "free", to: "/gratuito", id: "header-nav-gratuito", primary: false },
+    { key: "contact", to: "/#contatti", id: "header-nav-contatti", primary: false },
 ];
 
 export function scrollToSection(hash) {
@@ -46,13 +46,17 @@ export function scrollToSection(hash) {
 export default function Header() {
     const [scrolled, setScrolled] = useState(false);
     const [open, setOpen] = useState(false);
+    const [moreOpen, setMoreOpen] = useState(false);
     const [unread, setUnread] = useState(0);
+    const moreMenuRef = useRef(null);
     const { user, loading: authLoading, logout } = useAuth();
     const { t, strippedPath, localizePath } = useLanguage();
     const navigate = useNavigate();
     const location = useLocation();
 
     const navItems = NAV_ITEMS;
+    const primaryNavItems = navItems.filter((item) => item.primary);
+    const secondaryNavItems = navItems.filter((item) => !item.primary);
 
     useEffect(() => {
         if (authLoading || !user?.id) {
@@ -128,11 +132,31 @@ export default function Header() {
 
     useEffect(() => {
         setOpen(false);
+        setMoreOpen(false);
     }, [location.pathname]);
+
+    useEffect(() => {
+        if (!moreOpen) return undefined;
+        const onOutsideClick = (e) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+                setMoreOpen(false);
+            }
+        };
+        const onEscape = (e) => {
+            if (e.key === "Escape") setMoreOpen(false);
+        };
+        document.addEventListener("mousedown", onOutsideClick);
+        document.addEventListener("keydown", onEscape);
+        return () => {
+            document.removeEventListener("mousedown", onOutsideClick);
+            document.removeEventListener("keydown", onEscape);
+        };
+    }, [moreOpen]);
 
     const onNavClick = (e, to) => {
         e.preventDefault();
         setOpen(false);
+        setMoreOpen(false);
         if (to.includes("#")) {
             const hash = to.split("#")[1];
             if (strippedPath !== "/") {
@@ -146,9 +170,13 @@ export default function Header() {
         }
     };
 
+    const hasActiveSecondary = secondaryNavItems.some(
+        (item) => !item.to.includes("#") && strippedPath === item.to
+    );
+
     return (
         <header
-            className={`fixed top-0 inset-x-0 z-50 transition-all duration-300 border-b ${
+            className={`fixed top-0 inset-x-0 z-50 overflow-x-clip transition-all duration-300 border-b ${
                 scrolled
                     ? "bg-navy/85 backdrop-blur-xl border-white/10 shadow-2xl"
                     : "bg-navy/40 backdrop-blur-md border-white/5"
@@ -156,45 +184,96 @@ export default function Header() {
         >
             <LaunchBanner />
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex items-center justify-between h-16 sm:h-[72px] gap-2">
-                    <Link to={localizePath("/")} data-testid="header-logo" className="shrink-0">
-                        <Logo />
-                    </Link>
+                <div className="flex items-center justify-between h-16 sm:h-[72px] gap-3">
+                    <div className="flex items-center gap-3 2xl:gap-4 min-w-0">
+                        <Link to={localizePath("/")} data-testid="header-logo" className="shrink-0 whitespace-nowrap">
+                            <Logo />
+                        </Link>
 
-                    <nav className="hidden xl:flex items-center gap-0.5">
-                        {navItems.map((item) => {
-                            const isActive = !item.to.includes("#") && strippedPath === item.to;
-                            const label = t.nav[item.key];
-                            const href = localizePath(item.to);
-                            return (
-                                <a
-                                    key={item.id}
-                                    href={href}
-                                    data-testid={item.id}
-                                    onClick={(e) => onNavClick(e, item.to)}
-                                    className={`px-2 2xl:px-2.5 py-2 text-[13px] 2xl:text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                                        isActive
+                        <nav className="hidden xl:flex items-center gap-1.5 2xl:gap-3 min-w-0">
+                            {primaryNavItems.map((item) => {
+                                const isActive = !item.to.includes("#") && strippedPath === item.to;
+                                const label = t.nav[item.key];
+                                const href = localizePath(item.to);
+                                return (
+                                    <a
+                                        key={item.id}
+                                        href={href}
+                                        data-testid={item.id}
+                                        onClick={(e) => onNavClick(e, item.to)}
+                                        className={`px-1.5 2xl:px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                                            isActive
+                                                ? "text-brand bg-brand/10"
+                                                : "text-slate-300 hover:text-white hover:bg-white/5"
+                                        }`}
+                                    >
+                                        {label}
+                                    </a>
+                                );
+                            })}
+
+                            <div className="relative shrink-0" ref={moreMenuRef}>
+                                <button
+                                    type="button"
+                                    aria-expanded={moreOpen}
+                                    aria-haspopup="menu"
+                                    data-testid="header-nav-more-toggle"
+                                    onClick={() => setMoreOpen((prev) => !prev)}
+                                    className={`inline-flex items-center gap-1 px-1.5 2xl:px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                                        hasActiveSecondary || moreOpen
                                             ? "text-brand bg-brand/10"
                                             : "text-slate-300 hover:text-white hover:bg-white/5"
                                     }`}
                                 >
-                                    {label}
-                                </a>
-                            );
-                        })}
-                    </nav>
+                                    {t.nav.more}
+                                    <ChevronDown
+                                        className={`h-3.5 w-3.5 transition-transform ${moreOpen ? "rotate-180" : ""}`}
+                                        aria-hidden="true"
+                                    />
+                                </button>
 
-                    <div className="hidden xl:flex items-center gap-2 shrink-0">
+                                {moreOpen && (
+                                    <div
+                                        role="menu"
+                                        data-testid="header-nav-more-menu"
+                                        className="absolute left-0 mt-2 w-52 rounded-xl border border-white/10 bg-navy/95 backdrop-blur-xl shadow-2xl py-1.5 z-50"
+                                    >
+                                        {secondaryNavItems.map((item) => {
+                                            const isActive = !item.to.includes("#") && strippedPath === item.to;
+                                            return (
+                                                <a
+                                                    key={item.id}
+                                                    role="menuitem"
+                                                    href={localizePath(item.to)}
+                                                    data-testid={item.id}
+                                                    onClick={(e) => onNavClick(e, item.to)}
+                                                    className={`block px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                                                        isActive
+                                                            ? "text-brand bg-brand/10"
+                                                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                                                    }`}
+                                                >
+                                                    {t.nav[item.key]}
+                                                </a>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </nav>
+                    </div>
+
+                    <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
                         <LanguageSwitcher compact testId="header-language-switcher" />
                         {user ? (
                             <>
                                 <Button
                                     data-testid="header-dashboard-button"
                                     variant="ghost"
-                                    className="text-slate-200 hover:text-white hover:bg-white/10"
+                                    className="text-slate-200 hover:text-white hover:bg-white/10 whitespace-nowrap px-3"
                                     onClick={() => navigate(localizePath(dashboardPathFor(user.role)))}
                                 >
-                                    <LayoutDashboard className="h-4 w-4 mr-2" />
+                                    <LayoutDashboard className="h-4 w-4 mr-1.5 shrink-0" />
                                     {user.role === "admin"
                                         ? t.auth.dashboardAdmin
                                         : user.role === "azienda"
@@ -211,7 +290,7 @@ export default function Header() {
                                     variant="ghost"
                                     size="icon"
                                     aria-label={t.auth.logout}
-                                    className="text-slate-400 hover:text-brand hover:bg-white/10"
+                                    className="text-slate-400 hover:text-brand hover:bg-white/10 shrink-0"
                                     onClick={() => logout()}
                                 >
                                     <LogOut className="h-4 w-4" />
@@ -222,14 +301,14 @@ export default function Header() {
                                 <Button
                                     data-testid="header-login-button"
                                     variant="ghost"
-                                    className="text-slate-200 hover:text-white hover:bg-white/10"
+                                    className="text-slate-200 hover:text-white hover:bg-white/10 whitespace-nowrap px-3 text-sm"
                                     onClick={() => navigate(localizePath("/login"))}
                                 >
                                     {t.auth.login}
                                 </Button>
                                 <Button
                                     data-testid="header-register-button"
-                                    className="bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white shadow-lg shadow-orange-500/25 rounded-full px-5"
+                                    className="bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white shadow-lg shadow-orange-500/25 rounded-full px-4 text-sm whitespace-nowrap shrink-0"
                                     onClick={() => navigate(localizePath("/registrati"))}
                                 >
                                     {t.auth.register}

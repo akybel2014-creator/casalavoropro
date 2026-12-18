@@ -195,6 +195,7 @@ export interface TranslationSchema {
     forCompanies: string;
     free: string;
     contact: string;
+    more: string;
   };
   auth: {
     login: string;
@@ -351,6 +352,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Per le aziende",
       free: "100% Gratuito",
       contact: "Contatti",
+      more: "Altro",
     },
     auth: {
       login: "Accedi",
@@ -560,6 +562,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Para empresas",
       free: "100% Gratis",
       contact: "Contacto",
+      more: "Más",
     },
     auth: {
       login: "Iniciar sesión",
@@ -763,6 +766,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "For companies",
       free: "100% Free",
       contact: "Contact",
+      more: "More",
     },
     auth: {
       login: "Log in",
@@ -965,6 +969,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Para empresas",
       free: "100% Gratuito",
       contact: "Contactos",
+      more: "Mais",
     },
     auth: {
       login: "Entrar",
@@ -1167,6 +1172,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Pour les entreprises",
       free: "100% Gratuit",
       contact: "Contact",
+      more: "Plus",
     },
     auth: {
       login: "Connexion",
@@ -1369,6 +1375,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Für Betriebe",
       free: "100% Kostenlos",
       contact: "Kontakt",
+      more: "Mehr",
     },
     auth: {
       login: "Anmelden",

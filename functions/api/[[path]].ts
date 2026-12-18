@@ -1298,6 +1298,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       return jsonRes(status, status.ok ? 200 : 503);
     }
 
+    if (method === "GET" && path === "/__diag") {
+      const hasNeon = isNeonConfiguredCore();
+      let host: string | null = null;
+      if (hasNeon) {
+        try {
+          host = new URL(getNeonConnectionString()).hostname || null;
+        } catch {
+          host = null;
+        }
+      }
+      const pooled = Boolean(host && /-pooler\./i.test(host));
+      return jsonRes({
+        driver: hasNeon ? "neon" : "memory",
+        hasNeon,
+        host,
+        pooled,
+      });
+    }
+
     // 2. Admin Neon Import & Diagnostics
     if (method === "POST" && path === "/admin/auth") {
       const expected = getAdminImportKey();

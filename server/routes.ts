@@ -53,6 +53,7 @@ import {
   geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   getLegacySubcategoryCompatSqlCore,
+  getNeonConnectionString,
   getNeonSchemaMeta,
   importRowsIntoNeon,
   isAllowedImportTable,
@@ -679,6 +680,26 @@ apiRouter.get("/media/health", async (_req, res) => {
     queryFn: neonQuery,
   });
   res.status(status.ok ? 200 : 503).json(status);
+});
+
+apiRouter.get("/__diag", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const hasNeon = isNeonConfigured();
+  let host: string | null = null;
+  if (hasNeon) {
+    try {
+      host = new URL(getNeonConnectionString()).hostname || null;
+    } catch {
+      host = null;
+    }
+  }
+  const pooled = Boolean(host && /-pooler\./i.test(host));
+  res.json({
+    driver: hasNeon ? "neon" : "memory",
+    hasNeon,
+    host,
+    pooled,
+  });
 });
 
 apiRouter.get("/stats/hero", async (_req, res) => {

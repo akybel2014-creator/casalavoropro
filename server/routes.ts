@@ -138,6 +138,7 @@ import {
   handleAdminRevokeReviewInvite,
   handlePublicGetReviewInvite,
   handlePublicSubmitReviewInvite,
+  resolveCanonicalPublicOrigin,
   resolveSafeCompanyLogo,
 } from "./review-invites.ts";
 
@@ -11659,7 +11660,7 @@ apiRouter.post("/admin/aziende/:azienda_id/review-invites", requireAdminAccess, 
     res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
     return;
   }
-  const origin = resolveBaseAppOrigin(getRequestOriginForEmail(req));
+  const origin = resolveCanonicalPublicOrigin(getRequestOriginForEmail(req));
   const createdBy = req.user?.email || "admin";
   const result = await handleAdminCreateReviewInvite(
     neonQuery,

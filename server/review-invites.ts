@@ -20,7 +20,37 @@ export interface ReviewInviteHttpResult {
 const VALID_LOCALES = new Set(["it", "es", "en", "pt", "fr", "de"]);
 const TOKEN_FORMAT_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-const PUBLIC_SITE_ORIGIN = "https://casalavoropro.com";
+export const PUBLIC_SITE_ORIGIN = "https://casalavoropro.com";
+
+const FORBIDDEN_PUBLIC_HOST_RE = /(?:^|\.)pages\.dev$|(?:^|\.)run\.app$|^localhost$|^127\.0\.0\.1$|^0\.0\.0\.0$/i;
+
+/**
+ * Risolve sempre il dominio pubblico canonico (es. https://casalavoropro.com) per i link d'invito
+ * e i messaggi WhatsApp. Scarta qualsiasi host preview/temporaneo come *.pages.dev, *.run.app o localhost.
+ */
+export function resolveCanonicalPublicOrigin(rawOrigin?: string | null): string {
+  const envOrigin =
+    typeof process !== "undefined" && process?.env
+      ? String(process.env.PUBLIC_SITE_URL || process.env.CANONICAL_SITE_URL || "").trim()
+      : "";
+  const candidates = [envOrigin, String(rawOrigin || "").trim()];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    try {
+      const parsed = new URL(cand);
+      if (parsed.protocol !== "https:") continue;
+      if (FORBIDDEN_PUBLIC_HOST_RE.test(parsed.hostname)) continue;
+      return parsed.origin;
+    } catch {
+      continue;
+    }
+  }
+  return PUBLIC_SITE_ORIGIN;
+}
+
+function replacePreviewHostsInText(raw: string): string {
+  return String(raw || "").replace(/https?:\/\/[a-z0-9.-]*pages\.dev/gi, PUBLIC_SITE_ORIGIN);
+}
 
 // In-memory burst rate limiter (complements DB-backed rate limit in review_invite_submissions)
 const burstHits = new Map<string, number[]>();
@@ -67,8 +97,8 @@ export function generateInviteToken(): string {
   return crypto.randomBytes(24).toString("base64url");
 }
 
-export function buildReviewInviteUrl(token: string, locale: string, origin = PUBLIC_SITE_ORIGIN): string {
-  const safeOrigin = String(origin || PUBLIC_SITE_ORIGIN).trim().replace(/\/+$/, "") || PUBLIC_SITE_ORIGIN;
+export function buildReviewInviteUrl(token: string, locale: string, origin?: string | null): string {
+  const safeOrigin = resolveCanonicalPublicOrigin(origin);
   const loc = normalizeInviteLocale(locale);
   const prefix = loc === "it" ? "" : `/${loc}`;
   return `${safeOrigin}${prefix}/recensione/${encodeURIComponent(token)}`;
@@ -82,7 +112,7 @@ export function buildReviewInviteWhatsAppMessage(params: {
 }): string {
   const company = String(params.companyName || "CasaLavoroPRO").trim();
   const recipient = String(params.recipientName || "").trim();
-  const url = params.reviewUrl;
+  const url = replacePreviewHostsInText(params.reviewUrl);
   const loc = normalizeInviteLocale(params.locale);
 
   const greet = (base: string, named: string) => (recipient ? named : base);
@@ -593,13 +623,16 @@ export async function handleAdminCreateReviewInvite(
       ]
     );
 
-    const reviewUrl = buildReviewInviteUrl(token, locale, opts.origin || PUBLIC_SITE_ORIGIN);
-    const whatsappMessage = buildReviewInviteWhatsAppMessage({
-      companyName: resolved.company.nome,
-      recipientName,
-      reviewUrl,
-      locale,
-    });
+    const canonicalOrigin = resolveCanonicalPublicOrigin(opts.origin);
+    const reviewUrl = buildReviewInviteUrl(token, locale, canonicalOrigin);
+    const whatsappMessage = replacePreviewHostsInText(
+      buildReviewInviteWhatsAppMessage({
+        companyName: resolved.company.nome,
+        recipientName,
+        reviewUrl,
+        locale,
+      })
+    );
     const phoneOverride = body.phone ? String(body.phone).trim() : "";
     const targetPhone = phoneOverride || resolved.company.whatsapp || resolved.company.telefono || "";
     const whatsappUrl = buildReviewInviteWhatsAppUrl(whatsappMessage, targetPhone);

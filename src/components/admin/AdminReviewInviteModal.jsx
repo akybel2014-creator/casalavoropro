@@ -25,6 +25,35 @@ const STATUS_LABELS = {
     revoked: { label: "Revocato", cls: "border-red-400/35 bg-red-500/15 text-red-300" },
 };
 
+const CANONICAL_SITE_ORIGIN = "https://casalavoropro.com";
+
+function stripPreviewOrigin(raw) {
+    return String(raw || "").replace(/https?:\/\/[a-z0-9.-]*pages\.dev/gi, CANONICAL_SITE_ORIGIN);
+}
+
+function normalizeInviteShareResult(data) {
+    if (!data || typeof data !== "object") return data;
+    const reviewUrl = stripPreviewOrigin(data.review_url);
+    const whatsappMessage = stripPreviewOrigin(data.whatsapp_message);
+    const encoded = encodeURIComponent(whatsappMessage);
+    let whatsappUrl = stripPreviewOrigin(data.whatsapp_url);
+    let whatsappShareAnyUrl = stripPreviewOrigin(data.whatsapp_share_any_url);
+    if (whatsappUrl.includes("wa.me/")) {
+        const prefix = whatsappUrl.split("?")[0];
+        whatsappUrl = `${prefix}?text=${encoded}`;
+    } else {
+        whatsappUrl = `https://wa.me/?text=${encoded}`;
+    }
+    whatsappShareAnyUrl = `https://wa.me/?text=${encoded}`;
+    return {
+        ...data,
+        review_url: reviewUrl,
+        whatsapp_message: whatsappMessage,
+        whatsapp_url: whatsappUrl,
+        whatsapp_share_any_url: whatsappShareAnyUrl,
+    };
+}
+
 export default function AdminReviewInviteModal({
     company,
     adminHeaders,
@@ -103,7 +132,7 @@ export default function AdminReviewInviteModal({
                 },
                 { headers: adminHeaders() }
             );
-            setCreatedResult(data);
+            setCreatedResult(normalizeInviteShareResult(data));
             toast.success("Link diretto di recensione generato.");
             await loadInvites();
         } catch (err) {

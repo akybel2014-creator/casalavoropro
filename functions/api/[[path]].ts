@@ -121,6 +121,7 @@ import {
   handlePublicGetReviewInvite,
   handlePublicSubmitReviewInvite,
   handlePublicVerifyCompanyForReview,
+  resolveCanonicalPublicOrigin,
 } from "../../server/review-invites.ts";
 
 interface CloudflarePagesContext {
@@ -1470,7 +1471,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
       }
       const body = await readJsonBody(req);
-      const origin = resolveBaseAppOrigin(req.headers.get("origin") || url.origin);
+      const origin = resolveCanonicalPublicOrigin(String(serverEnv.publicAppUrl || ""));
       const result = await handleAdminCreateReviewInvite(edgeQuery, azId, body, {
         origin,
         createdBy: user?.email || "admin",

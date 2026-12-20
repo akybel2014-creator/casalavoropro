@@ -9,6 +9,34 @@ import {
 
 const SITE_ORIGIN = "https://casalavoropro.com";
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.svg`;
+const SITE_LOGO_OG_IMAGE = `${SITE_ORIGIN}/pwa-512x512.png`;
+
+const REVIEW_INVITE_OG_BY_LANG: Record<AppLang, { title: string; description: string }> = {
+  it: {
+    title: "Lascia una valutazione su CasaLavoroPRO",
+    description: "Valutazione rapida senza registrazione su CasaLavoroPRO. Bastano pochi secondi.",
+  },
+  es: {
+    title: "Deja una valoración en CasaLavoroPRO",
+    description: "Valoración rápida sin registro en CasaLavoroPRO. Solo tarda unos segundos.",
+  },
+  en: {
+    title: "Leave a rating on CasaLavoroPRO",
+    description: "Quick rating on CasaLavoroPRO with no sign-up required. Takes just a few seconds.",
+  },
+  pt: {
+    title: "Deixe uma avaliação no CasaLavoroPRO",
+    description: "Avaliação rápida sem registo no CasaLavoroPRO. Demora apenas alguns segundos.",
+  },
+  fr: {
+    title: "Laissez un avis sur CasaLavoroPRO",
+    description: "Évaluation rapide sans inscription sur CasaLavoroPRO. Quelques secondes suffisent.",
+  },
+  de: {
+    title: "Bewertung auf CasaLavoroPRO abgeben",
+    description: "Schnelle Bewertung ohne Registrierung auf CasaLavoroPRO. Dauert nur wenige Sekunden.",
+  },
+};
 
 const STATIC_SKIP_PREFIXES = ["/api/", "/media/", "/.well-known/", "/assets/", "/icons/"];
 const STATIC_SKIP_EXACT = new Set([
@@ -105,7 +133,9 @@ export interface EdgeSeoContext {
   metaLanguage: string;
   title: string;
   description: string;
+  ogSiteName: string;
   ogImage: string;
+  isReviewInviteRoute: boolean;
   hreflangLinks: Array<{ hreflang: string; href: string }>;
   jsonLdString: string;
 }
@@ -182,7 +212,10 @@ export function buildEdgeSeoContext(pathname: string): EdgeSeoContext {
   const canonicalUrl = `${SITE_ORIGIN}${localizedPath}`;
   const langCfg = LANG_CONFIG[lang];
   const schemaCfg = SCHEMA_BY_LANG[lang];
-  const routeMeta = resolveRouteSeoMeta(lang, cleanPath);
+  const isReviewInviteRoute = cleanPath === "/recensione" || cleanPath.startsWith("/recensione/");
+  const routeMeta = isReviewInviteRoute
+    ? REVIEW_INVITE_OG_BY_LANG[lang]
+    : resolveRouteSeoMeta(lang, cleanPath);
 
   const hreflangLinks = SUPPORTED_LANGS.map((code) => ({
     hreflang: LANG_CONFIG[code].hreflang,
@@ -253,7 +286,9 @@ export function buildEdgeSeoContext(pathname: string): EdgeSeoContext {
     metaLanguage: schemaCfg.metaLanguage,
     title: routeMeta.title,
     description: routeMeta.description,
-    ogImage: DEFAULT_OG_IMAGE,
+    ogSiteName: "CasaLavoroPRO",
+    ogImage: isReviewInviteRoute ? SITE_LOGO_OG_IMAGE : DEFAULT_OG_IMAGE,
+    isReviewInviteRoute,
     hreflangLinks,
     jsonLdString,
   };
@@ -337,6 +372,11 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
         el.setAttribute("href", seo.canonicalUrl);
       },
     })
+    .on('meta[property="og:site_name"]', {
+      element(el) {
+        el.setAttribute("content", seo.ogSiteName);
+      },
+    })
     .on('meta[property="og:locale"]', {
       element(el) {
         el.setAttribute("content", seo.ogLocale);
@@ -357,6 +397,11 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
         el.setAttribute("content", seo.description);
       },
     })
+    .on('meta[property="og:image"]', {
+      element(el) {
+        el.setAttribute("content", seo.ogImage);
+      },
+    })
     .on('meta[name="twitter:title"]', {
       element(el) {
         el.setAttribute("content", seo.title);
@@ -367,6 +412,11 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
         el.setAttribute("content", seo.description);
       },
     })
+    .on('meta[name="twitter:image"]', {
+      element(el) {
+        el.setAttribute("content", seo.ogImage);
+      },
+    })
     .on('link[rel="alternate"][hreflang]', {
       element(el) {
         el.remove();
@@ -374,7 +424,10 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
     })
     .on("head", {
       element(el) {
-        el.append(hreflangHtml, { html: true });
+        const extraOgImageMeta = seo.isReviewInviteRoute
+          ? `\n    <meta property="og:image:secure_url" content="${escapeAttr(seo.ogImage)}" />\n    <meta property="og:image:type" content="image/png" />\n    <meta property="og:image:width" content="512" />\n    <meta property="og:image:height" content="512" />\n    <meta property="og:image:alt" content="Logo CasaLavoroPRO" />`
+          : "";
+        el.append(`${extraOgImageMeta}${hreflangHtml}`, { html: true });
       },
     })
     .on('script[type="application/ld+json"]', {

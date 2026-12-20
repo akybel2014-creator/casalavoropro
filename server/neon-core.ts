@@ -713,29 +713,217 @@ function mergeProductTreeWithSeedCore(
   return result;
 }
 
-export function buildProductTreeFromRowsCore(rows: any[]): ProductCategorySeedNode[] {
-  const dbIdBySlug = new Map<string, number>();
-  for (const r of Array.isArray(rows) ? rows : []) {
-    const slug = String(r?.slug || "").trim().toLowerCase();
-    const id = Number(r?.id);
-    if (slug && Number.isFinite(id) && id > 0) {
-      dbIdBySlug.set(slug, id);
+export const SUPPORTED_CATEGORY_LOCALES = ["it", "es", "en", "pt", "fr", "de"] as const;
+
+export function slugifyCategorySegmentCore(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96);
+}
+
+export function normalizeTranslationsJsonCore(raw: unknown): Record<string, string> {
+  let obj: any = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return {};
     }
   }
-  const attachDbIds = (node: ProductCategorySeedNode): ProductCategorySeedNode => {
-    const dbId = dbIdBySlug.get(String(node.slug || "").toLowerCase());
-    const parentDbId = node.parent_slug
-      ? dbIdBySlug.get(String(node.parent_slug).toLowerCase()) ?? null
-      : null;
-    const out: any = {
-      ...node,
-      children: Array.isArray(node.children) ? node.children.map(attachDbIds) : [],
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const out: Record<string, string> = {};
+  for (const loc of SUPPORTED_CATEGORY_LOCALES) {
+    const val = String(obj[loc] ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+    if (val) out[loc] = val;
+  }
+  return out;
+}
+
+export function buildServiceCatalogFromRowsCore(
+  catRows?: any[] | null,
+  subRows?: any[] | null,
+  options: { includeInactive?: boolean } = {}
+) {
+  const cats = Array.isArray(catRows) ? catRows : [];
+  const subs = Array.isArray(subRows) ? subRows : [];
+  if (cats.length === 0) {
+    return {
+      source: "static" as const,
+      categorie: [...SERVICE_CATEGORIES_CORE],
+      sottocategorie: { ...SERVICE_SUBCATEGORIES_CORE } as Record<string, string[]>,
+      catalog: SERVICE_CATEGORY_CATALOG_CORE.map((c, idx) => ({
+        slug: c.slug,
+        name: c.name,
+        nome: c.name,
+        ordine: idx + 1,
+        attiva: true,
+        translations: {} as Record<string, string>,
+        subcategories: [...c.subcategories],
+        sottocategorie: c.subcategories.map((s, sIdx) => ({
+          slug: `${c.slug}-${slugifyCategorySegmentCore(s)}`,
+          categoria_slug: c.slug,
+          nome: s,
+          ordine: sIdx + 1,
+          attiva: true,
+          translations: {} as Record<string, string>,
+        })),
+      })),
     };
-    if (dbId !== undefined) out.id = dbId;
-    if (parentDbId !== null) out.parent_id = parentDbId;
-    return out;
+  }
+
+  const includeInactive = Boolean(options.includeInactive);
+  const subsByCatSlug = new Map<string, any[]>();
+  for (const r of subs) {
+    const catSlug = String(r?.categoria_slug || "").trim();
+    const nome = String(r?.nome || "").trim();
+    if (!catSlug || !nome) continue;
+    const isActive = r?.attiva !== false;
+    if (!includeInactive && !isActive) continue;
+    const list = subsByCatSlug.get(catSlug) || [];
+    list.push({
+      slug: String(r?.slug || "").trim(),
+      categoria_slug: catSlug,
+      nome,
+      ordine: Number(r?.ordine) || 0,
+      attiva: isActive,
+      translations: normalizeTranslationsJsonCore(r?.translations),
+      updated_at: r?.updated_at instanceof Date ? r.updated_at.toISOString() : r?.updated_at || null,
+    });
+    subsByCatSlug.set(catSlug, list);
+  }
+  for (const [, list] of subsByCatSlug) {
+    list.sort((a, b) => (a.ordine - b.ordine) || a.nome.localeCompare(b.nome, "it", { sensitivity: "base" }));
+  }
+
+  const filteredCats = cats
+    .filter((r) => {
+      const slug = String(r?.slug || "").trim();
+      const nome = String(r?.nome || "").trim();
+      if (!slug || !nome) return false;
+      return includeInactive || r?.attiva !== false;
+    })
+    .map((r) => {
+      const slug = String(r.slug).trim();
+      const nome = String(r.nome).trim();
+      const catSubs = subsByCatSlug.get(slug) || [];
+      return {
+        slug,
+        name: nome,
+        nome,
+        ordine: Number(r?.ordine) || 0,
+        attiva: r?.attiva !== false,
+        translations: normalizeTranslationsJsonCore(r?.translations),
+        updated_at: r?.updated_at instanceof Date ? r.updated_at.toISOString() : r?.updated_at || null,
+        subcategories: catSubs.map((s) => s.nome),
+        sottocategorie: catSubs,
+      };
+    })
+    .sort((a, b) => (a.ordine - b.ordine) || a.nome.localeCompare(b.nome, "it", { sensitivity: "base" }));
+
+  const categorie = filteredCats.map((c) => c.nome);
+  const sottocategorie: Record<string, string[]> = {};
+  for (const c of filteredCats) {
+    sottocategorie[c.nome] = c.subcategories;
+  }
+
+  return {
+    source: "neon" as const,
+    categorie,
+    sottocategorie,
+    catalog: filteredCats,
   };
-  return PRODUCT_CATEGORY_TREE_CORE.map(attachDbIds);
+}
+
+export function buildProductTreeFromRowsCore(
+  rows: any[],
+  options: { includeInactive?: boolean } = {}
+): ProductCategorySeedNode[] {
+  const inputRows = Array.isArray(rows) ? rows : [];
+  if (inputRows.length === 0) {
+    return PRODUCT_CATEGORY_TREE_CORE.map(cloneProductTreeNodeCore);
+  }
+
+  const includeInactive = Boolean(options.includeInactive);
+  const nodeById = new Map<number, any>();
+  const rowById = new Map<number, any>();
+  const filteredRows = inputRows.filter((r) => {
+    const id = Number(r?.id);
+    const nome = String(r?.nome || "").trim();
+    const slug = String(r?.slug || "").trim();
+    if (!Number.isFinite(id) || id <= 0 || !nome || !slug) return false;
+    return includeInactive || r?.attiva !== false;
+  });
+
+  if (filteredRows.length === 0) {
+    return [];
+  }
+
+  for (const r of filteredRows) {
+    const id = Number(r.id);
+    rowById.set(id, r);
+    nodeById.set(id, {
+      id,
+      parent_id: r?.parent_id !== null && r?.parent_id !== undefined ? Number(r.parent_id) : null,
+      slug: String(r.slug).trim(),
+      nome: String(r.nome).trim(),
+      sort_order: Number(r?.sort_order) || 0,
+      depth: Number(r?.depth) || (r?.parent_id ? 2 : 1),
+      path: String(r?.path || r.nome).trim(),
+      sub_path: "",
+      root_nome: String(r.nome).trim(),
+      parent_slug: null,
+      attiva: r?.attiva !== false,
+      translations: normalizeTranslationsJsonCore(r?.translations),
+      updated_at: r?.updated_at instanceof Date ? r.updated_at.toISOString() : r?.updated_at || null,
+      children: [],
+    });
+  }
+
+  const roots: any[] = [];
+  for (const [, node] of nodeById) {
+    const pid = node.parent_id;
+    if (pid !== null && pid > 0 && nodeById.has(pid) && pid !== node.id) {
+      const parent = nodeById.get(pid);
+      node.parent_slug = parent.slug;
+      parent.children.push(node);
+    } else if (pid === null || !rowById.has(pid)) {
+      node.parent_id = pid && rowById.has(pid) ? pid : null;
+      roots.push(node);
+    }
+  }
+
+  const sortRec = (list: any[]) => {
+    list.sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
+    for (const n of list) {
+      if (Array.isArray(n.children) && n.children.length > 0) {
+        sortRec(n.children);
+      }
+    }
+  };
+  sortRec(roots);
+
+  const finalizePaths = (node: any, rootName: string, ancestorSegments: string[], depth: number) => {
+    const segments = [...ancestorSegments, node.nome];
+    node.root_nome = rootName;
+    node.depth = depth;
+    node.path = segments.join(" > ");
+    node.sub_path = depth > 1 ? segments.slice(1).join(" > ") : "";
+    for (const child of node.children || []) {
+      child.parent_slug = node.slug;
+      finalizePaths(child, rootName, segments, depth + 1);
+    }
+  };
+
+  for (const root of roots) {
+    finalizePaths(root, root.nome, [], 1);
+  }
+
+  return roots;
 }
 
 const PRODUCT_FLAT_SUBS_BY_ROOT: Record<string, string[]> = Object.fromEntries(
@@ -1015,8 +1203,15 @@ export function getLegacySubcategoryCompatSqlCore(rawSub: unknown): string {
   return "";
 }
 
-export function buildOrderedAnnunciMetaCore(treeRows?: any[] | null) {
-  const tree = buildProductTreeFromRowsCore(Array.isArray(treeRows) ? treeRows : []);
+export function buildOrderedAnnunciMetaCore(treeRows?: any[] | null, opts: { fromNeon?: boolean } = {}) {
+  const hasRows = Array.isArray(treeRows) && treeRows.length > 0;
+  const fromNeon = Boolean(opts.fromNeon || hasRows);
+  const tree = hasRows
+    ? buildProductTreeFromRowsCore(treeRows as any[])
+    : fromNeon
+      ? []
+      : PRODUCT_CATEGORY_TREE_CORE.map(cloneProductTreeNodeCore);
+
   const dynamicRootsMap: Record<string, string[]> = {};
   const dynamicRootNames: string[] = [];
 
@@ -1028,20 +1223,10 @@ export function buildOrderedAnnunciMetaCore(treeRows?: any[] | null) {
     dynamicRootNames.push(root.nome);
   }
 
-  const mergedSubs: Record<string, string[]> = { ...dynamicRootsMap };
-  const mergedCats: string[] = [...dynamicRootNames];
-  for (const [cat, subs] of Object.entries(CATEGORIE_ANNUNCI_CORE)) {
-    if (!mergedCats.includes(cat)) {
-      mergedCats.push(cat);
-      mergedSubs[cat] = subs;
-    } else if ((!mergedSubs[cat] || mergedSubs[cat].length === 0) && subs.length > 0) {
-      mergedSubs[cat] = subs;
-    }
-  }
-
   return {
-    categorie: mergedCats,
-    sottocategorie: mergedSubs,
+    source: fromNeon ? "neon" : "static",
+    categorie: dynamicRootNames,
+    sottocategorie: dynamicRootsMap,
     albero_categorie_prodotti: tree,
     unita: [...UNITA_ANNUNCI_CORE],
     stati_usato: [...STATI_USATO_CORE],
@@ -1542,7 +1727,7 @@ const CATEGORIE_SERVIZI_SEED_SQL = (() => {
   });
   return `INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
 VALUES ${rows.join(", ")}
-ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+ON CONFLICT (slug) DO NOTHING`;
 })();
 
 const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
@@ -1561,12 +1746,11 @@ const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
   });
   return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
 VALUES ${rows.join(", ")}
-ON CONFLICT (slug) DO UPDATE SET nome = EXCLUDED.nome, ordine = EXCLUDED.ordine, attiva = TRUE`;
+ON CONFLICT (slug) DO NOTHING`;
 })();
 
 const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
   const esc = (v: string) => v.replace(/'/g, "''");
-  const allSlugs = PRODUCT_CATEGORY_FLAT_CORE.map((n) => `'${esc(n.slug)}'`).join(", ");
   const statements = PRODUCT_CATEGORY_FLAT_CORE.map((node) => {
     const parentExpr = node.parent_slug
       ? `(SELECT id FROM categorie_prodotti WHERE slug = '${esc(node.parent_slug)}' LIMIT 1)`
@@ -1574,17 +1758,8 @@ const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
     return `INSERT INTO categorie_prodotti (parent_id, slug, nome, sort_order, depth, path, attiva)
 SELECT ${parentExpr}, '${esc(node.slug)}', '${esc(node.nome)}', ${node.sort_order}, ${node.depth}, '${esc(node.path)}', TRUE
 WHERE ${node.parent_slug ? `${parentExpr} IS NOT NULL` : "TRUE"}
-ON CONFLICT (slug) DO UPDATE SET
-  parent_id = EXCLUDED.parent_id,
-  nome = EXCLUDED.nome,
-  sort_order = EXCLUDED.sort_order,
-  depth = EXCLUDED.depth,
-  path = EXCLUDED.path,
-  attiva = TRUE`;
+ON CONFLICT (slug) DO NOTHING`;
   });
-  if (allSlugs) {
-    statements.push(`UPDATE categorie_prodotti SET attiva = FALSE WHERE slug NOT IN (${allSlugs})`);
-  }
   return statements.join(";\n");
 })();
 
@@ -2305,16 +2480,32 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     slug TEXT PRIMARY KEY,
     nome TEXT UNIQUE NOT NULL,
     ordine INTEGER NOT NULL DEFAULT 0,
-    attiva BOOLEAN NOT NULL DEFAULT TRUE
+    attiva BOOLEAN NOT NULL DEFAULT TRUE,
+    translations JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE categorie_servizi
+    ADD COLUMN IF NOT EXISTS translations JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE TABLE IF NOT EXISTS sottocategorie_servizi (
     slug TEXT PRIMARY KEY,
     categoria_slug TEXT NOT NULL REFERENCES categorie_servizi(slug) ON DELETE CASCADE,
     nome TEXT NOT NULL,
     ordine INTEGER NOT NULL DEFAULT 0,
     attiva BOOLEAN NOT NULL DEFAULT TRUE,
+    translations JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (categoria_slug, nome)
   )`,
+  `ALTER TABLE sottocategorie_servizi
+    ADD COLUMN IF NOT EXISTS translations JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE categorie_prodotti
+    ADD COLUMN IF NOT EXISTS translations JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `CREATE INDEX IF NOT EXISTS idx_categorie_servizi_attiva_ordine ON categorie_servizi (attiva, ordine, nome)`,
+  `CREATE INDEX IF NOT EXISTS idx_sottocategorie_servizi_cat_ordine ON sottocategorie_servizi (categoria_slug, attiva, ordine, nome)`,
+  `CREATE INDEX IF NOT EXISTS idx_categorie_prodotti_attiva_sort ON categorie_prodotti (attiva, depth, sort_order, id)`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 

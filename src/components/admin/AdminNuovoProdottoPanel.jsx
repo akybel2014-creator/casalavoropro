@@ -85,6 +85,7 @@ export default function AdminNuovoProdottoPanel({
     onUnauthorized,
     onCountsChanged,
     onOpenMercatinoList,
+    categoriesVersion = 0,
 }) {
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [companies, setCompanies] = useState([]);
@@ -160,7 +161,7 @@ export default function AdminNuovoProdottoPanel({
             loadMetaAndCompanies();
             loadRecentProducts(recentTipoFilter);
         }
-    }, [authorized, recentTipoFilter, loadMetaAndCompanies, loadRecentProducts]);
+    }, [authorized, recentTipoFilter, categoriesVersion, loadMetaAndCompanies, loadRecentProducts]);
 
     useEffect(() => {
         let cancelled = false;

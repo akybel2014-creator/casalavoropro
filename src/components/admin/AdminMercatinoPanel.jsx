@@ -75,7 +75,13 @@ function emptyProductForm(defaultCat = DEFAULT_ANNUNCI_META.categorie[0] || "Edi
     };
 }
 
-export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauthorized, onCountsChanged }) {
+export default function AdminMercatinoPanel({
+    authorized,
+    adminHeaders,
+    onUnauthorized,
+    onCountsChanged,
+    categoriesVersion = 0,
+}) {
     const [items, setItems] = useState([]);
     const [total, setTotal] = useState(0);
     const [counts, setCounts] = useState({
@@ -158,7 +164,7 @@ export default function AdminMercatinoPanel({ authorized, adminHeaders, onUnauth
             loadProducts(search, tipoFilter, statusFilter);
             loadMetaAndCompanies();
         }
-    }, [authorized, tipoFilter, statusFilter, loadProducts, loadMetaAndCompanies]);
+    }, [authorized, tipoFilter, statusFilter, categoriesVersion, loadProducts, loadMetaAndCompanies]);
 
     const openCreateModal = () => {
         loadMetaAndCompanies();

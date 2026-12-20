@@ -26,6 +26,7 @@ import {
     Plus,
     Star,
     Trash2,
+    FolderTree,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { extractRatingFromLine, parseBulkReviewsText } from "@/lib/reviewParser";
@@ -40,6 +41,7 @@ import AdminAziendePanel from "@/components/admin/AdminAziendePanel";
 import AdminPrivatiPanel from "@/components/admin/AdminPrivatiPanel";
 import AdminMercatinoPanel from "@/components/admin/AdminMercatinoPanel";
 import AdminNuovoProdottoPanel from "@/components/admin/AdminNuovoProdottoPanel";
+import AdminCategoriePanel from "@/components/admin/AdminCategoriePanel";
 
 const ADMIN_SESSION_STORAGE_KEY = "clpro_admin_session_token";
 
@@ -377,7 +379,7 @@ function normalizeCatalogBool(raw) {
     return true;
 }
 
-function parseProductsCatalogFile(text, fileName = "") {
+function parseProductsCatalogFile(text, fileName = "", remoteProductMeta = null) {
     const cleaned = String(text || "").replace(/^\uFEFF/, "").trim();
     if (!cleaned) {
         throw new Error("Il file selezionato è vuoto.");
@@ -431,7 +433,7 @@ function parseProductsCatalogFile(text, fileName = "") {
             entries.sottocategoria ?? entries.subcategory ?? entries.sottocategoria_prodotto ?? ""
         ).trim() || null;
         const rawSlug = String(entries.categoria_slug ?? entries.slug_categoria ?? "").trim() || null;
-        const resolvedNode = resolveProductCategoryNode(null, rawCategoria, rawSottocategoria || "", rawSlug || "");
+        const resolvedNode = resolveProductCategoryNode(remoteProductMeta, rawCategoria, rawSottocategoria || "", rawSlug || "");
         const categoria = resolvedNode?.root_nome || rawCategoria;
         const sottocategoria = resolvedNode?.sub_path || rawSottocategoria;
         const categoria_slug = resolvedNode?.slug || rawSlug;
@@ -475,7 +477,7 @@ export default function AdminImport() {
     const [activeTab, setActiveTab] = useState(() => {
         try {
             const tab = new URLSearchParams(window.location.search).get("tab");
-            if (["aziende", "privati", "mercatino", "nuovo", "import", "artigiano-link"].includes(tab || "")) {
+            if (["aziende", "privati", "mercatino", "nuovo", "categorie", "import", "artigiano-link"].includes(tab || "")) {
                 return tab;
             }
         } catch {
@@ -483,6 +485,9 @@ export default function AdminImport() {
         }
         return "aziende";
     });
+    const [categoriesVersion, setCategoriesVersion] = useState(0);
+    const [liveServiceMeta, setLiveServiceMeta] = useState(null);
+    const [liveProductMeta, setLiveProductMeta] = useState(null);
 
     const [table, setTable] = useState("aziende");
     const [format, setFormat] = useState("auto");
@@ -634,6 +639,29 @@ export default function AdminImport() {
         loadStatus();
     }, [loadStatus]);
 
+    const loadLiveCategoriesMeta = useCallback(async () => {
+        try {
+            const [serviceRes, productRes] = await Promise.all([
+                api.get("/categorie/meta").catch(() => null),
+                api.get("/annunci/meta").catch(() => null),
+            ]);
+            if (serviceRes?.data && typeof serviceRes.data === "object") {
+                setLiveServiceMeta(serviceRes.data);
+            }
+            if (productRes?.data && typeof productRes.data === "object") {
+                setLiveProductMeta(productRes.data);
+            }
+        } catch {
+            // fallback silenzioso
+        }
+    }, []);
+
+    useEffect(() => {
+        if (status?.authorized) {
+            loadLiveCategoriesMeta();
+        }
+    }, [status?.authorized, categoriesVersion, loadLiveCategoriesMeta]);
+
     const handleAuth = async (e) => {
         e.preventDefault();
         if (!adminKey.trim()) return;
@@ -683,6 +711,7 @@ export default function AdminImport() {
         try {
             const { data } = await api.post("/admin/init-schema", {}, { headers: adminHeaders() });
             toast.success(data?.message || "Schema Neon inizializzato.");
+            setCategoriesVersion((v) => v + 1);
             await loadStatus();
         } catch (err) {
             toast.error(formatApiError(err));
@@ -946,6 +975,34 @@ export default function AdminImport() {
     const aziendeTotalBadge = status?.counts?.aziende;
     const privatiTotalBadge = status?.counts?.privati;
     const mercatinoTotalBadge = status?.counts?.mercatino;
+    const artisanCategorySuggestions = (() => {
+        const seen = new Set();
+        const out = [];
+        const cats = Array.isArray(liveServiceMeta?.categorie) ? liveServiceMeta.categorie : [];
+        const subMap = liveServiceMeta?.sottocategorie && typeof liveServiceMeta.sottocategorie === "object"
+            ? liveServiceMeta.sottocategorie
+            : {};
+        for (const cat of cats) {
+            const clean = String(cat || "").trim();
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                out.push(clean);
+            }
+            const subs = Array.isArray(subMap[clean]) ? subMap[clean] : [];
+            for (const sub of subs) {
+                const cleanSub = String(sub || "").trim();
+                if (!cleanSub) continue;
+                const subKey = cleanSub.toLowerCase();
+                if (!seen.has(subKey)) {
+                    seen.add(subKey);
+                    out.push(cleanSub);
+                }
+            }
+        }
+        return out;
+    })();
 
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 py-12 sm:py-16" data-testid="admin-import-page">
@@ -1114,6 +1171,19 @@ export default function AdminImport() {
                             </button>
                             <button
                                 type="button"
+                                data-testid="admin-tab-categorie"
+                                onClick={() => setActiveTab("categorie")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "categorie"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <FolderTree className="h-4 w-4" />
+                                Categorie
+                            </button>
+                            <button
+                                type="button"
                                 data-testid="admin-tab-import"
                                 onClick={() => setActiveTab("import")}
                                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
@@ -1146,6 +1216,7 @@ export default function AdminImport() {
                                 adminHeaders={adminHeaders}
                                 onUnauthorized={handleUnauthorizedIfNeeded}
                                 onCountsChanged={loadStatus}
+                                categoriesVersion={categoriesVersion}
                             />
                         )}
 
@@ -1165,6 +1236,16 @@ export default function AdminImport() {
                                 onUnauthorized={handleUnauthorizedIfNeeded}
                                 onCountsChanged={loadStatus}
                                 onOpenMercatinoList={() => setActiveTab("mercatino")}
+                                categoriesVersion={categoriesVersion}
+                            />
+                        )}
+
+                        {activeTab === "categorie" && (
+                            <AdminCategoriePanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCategoriesChanged={() => setCategoriesVersion((v) => v + 1)}
                             />
                         )}
 
@@ -1231,15 +1312,28 @@ export default function AdminImport() {
                                             />
                                         </div>
                                         <div className="space-y-1.5">
-                                            <Label htmlFor="art-categoria" className="text-slate-300">Categoria</Label>
+                                            <Label htmlFor="art-categoria" className="text-slate-300 flex items-center justify-between gap-2">
+                                                <span>Categoria</span>
+                                                {artisanCategorySuggestions.length > 0 && (
+                                                    <span className="text-[10px] font-medium text-emerald-400">
+                                                        {liveServiceMeta?.source === "neon" ? "Live Neon" : "Catalogo"} ({artisanCategorySuggestions.length})
+                                                    </span>
+                                                )}
+                                            </Label>
                                             <Input
                                                 id="art-categoria"
+                                                list="artisan-categories-datalist"
                                                 value={artisanForm.categoria}
                                                 onChange={(e) => setArtisanForm((p) => ({ ...p, categoria: e.target.value }))}
                                                 placeholder="Es. Idraulico, Elettricista, Edilizia"
                                                 data-testid="artisan-categoria-input"
                                                 className="bg-navy/80 border-white/10 text-white"
                                             />
+                                            <datalist id="artisan-categories-datalist">
+                                                {artisanCategorySuggestions.map((cat) => (
+                                                    <option key={cat} value={cat} />
+                                                ))}
+                                            </datalist>
                                         </div>
                                         <div className="space-y-1.5 sm:col-span-2">
                                             <Label htmlFor="art-citta" className="text-slate-300">Città</Label>
@@ -1431,7 +1525,7 @@ export default function AdminImport() {
                                                     if (!file) return;
                                                     try {
                                                         const text = await file.text();
-                                                        const { products, skipped } = parseProductsCatalogFile(text, file.name);
+                                                        const { products, skipped } = parseProductsCatalogFile(text, file.name, liveProductMeta);
                                                         if (products.length > 1000) {
                                                             toast.warning(`Rilevati ${products.length} prodotti: verranno importati i primi 1000.`);
                                                             setArtisanProducts(products.slice(0, 1000));
@@ -1625,6 +1719,7 @@ export default function AdminImport() {
                                 adminHeaders={adminHeaders}
                                 onUnauthorized={handleUnauthorizedIfNeeded}
                                 onCountsChanged={loadStatus}
+                                categoriesVersion={categoriesVersion}
                             />
                         )}
 

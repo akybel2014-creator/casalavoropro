@@ -106,6 +106,14 @@ import {
   validateRegistrationTaxIdCore,
   verifyPasswordCore,
 } from "../../server/neon-core.ts";
+import {
+  fetchPublicProductMetaFromDb,
+  fetchPublicServiceMetaFromDb,
+  handleAdminCreateCategory,
+  handleAdminDeleteCategory,
+  handleAdminGetCategories,
+  handleAdminUpdateCategory,
+} from "../../server/admin-categories.ts";
 
 interface CloudflarePagesContext {
   request: Request;
@@ -1334,6 +1342,57 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         200,
         new Headers({ "Cache-Control": "public, max-age=300, stale-while-revalidate=600" })
       );
+    }
+
+    // 1b. Gestione completa categorie e sottocategorie (protetta per admin, prima dei fallback)
+    if (path === "/admin/categories" || path.startsWith("/admin/categories/")) {
+      const user = await getAuthedUser(req, url).catch(() => null);
+      if (!isAdminAuthorizedEdge(req, user)) {
+        return jsonRes(
+          {
+            detail: user
+              ? "Accesso negato: area riservata esclusivamente all'amministratore."
+              : "Accesso amministratore richiesto.",
+          },
+          user ? 403 : 401
+        );
+      }
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." }, 503);
+      }
+
+      if (method === "GET" && path === "/admin/categories") {
+        const resCat = await handleAdminGetCategories(edgeQuery, url.searchParams.get("scope") || "all");
+        return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
+      }
+      if (method === "POST" && path === "/admin/categories") {
+        const body = await readJsonBody(req);
+        const resCat = await handleAdminCreateCategory(edgeQuery, body);
+        return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
+      }
+      const catItemMatch = path.match(/^\/admin\/categories\/([^/]+)\/([^/]+)\/(.+)$/);
+      if (catItemMatch) {
+        const [, domainParam, kindParam, idParam] = catItemMatch;
+        if (method === "PATCH" || method === "PUT") {
+          const body = await readJsonBody(req);
+          const resCat = await handleAdminUpdateCategory(edgeQuery, domainParam, kindParam, idParam, body);
+          return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
+        }
+        if (method === "DELETE") {
+          let body: any = {};
+          try {
+            body = await readJsonBody(req);
+          } catch {
+            body = {};
+          }
+          const resCat = await handleAdminDeleteCategory(edgeQuery, domainParam, kindParam, idParam, {
+            action: url.searchParams.get("action") || body?.action || "block",
+            reassign_to: url.searchParams.get("reassign_to") || body?.reassign_to || "",
+          });
+          return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
+        }
+      }
+      return jsonRes({ detail: "Endpoint categorie admin non trovato." }, 404);
     }
 
     // 2. Admin Neon Import & Diagnostics
@@ -4388,7 +4447,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     }
 
     if (method === "GET" && path === "/categorie/meta") {
+      if (isNeonConfiguredCore()) {
+        const payload = await fetchPublicServiceMetaFromDb(edgeQuery);
+        return jsonRes(payload, 200, new Headers({ "Cache-Control": "no-store" }));
+      }
       return jsonRes({
+        source: "static",
         categorie: [...SERVICE_CATEGORIES_CORE],
         sottocategorie: SERVICE_SUBCATEGORIES_CORE,
         catalog: SERVICE_CATEGORY_CATALOG_CORE,
@@ -5437,19 +5501,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
     // 6. Annunci / Marketplace
     if (method === "GET" && path === "/annunci/meta") {
       if (isNeonConfiguredCore()) {
-        try {
-          const { rows } = await edgeQuery(
-            `SELECT id, parent_id, slug, nome, sort_order, depth, path
-             FROM categorie_prodotti
-             WHERE attiva = TRUE
-             ORDER BY depth ASC, sort_order ASC, id ASC`
-          );
-          return jsonRes(buildOrderedAnnunciMetaCore(rows));
-        } catch {
-          // fallback statico ordinato se categorie_prodotti non ancora creata
-        }
+        const payload = await fetchPublicProductMetaFromDb(edgeQuery);
+        return jsonRes(payload, 200, new Headers({ "Cache-Control": "no-store" }));
       }
-      return jsonRes(buildOrderedAnnunciMetaCore([]));
+      return jsonRes(buildOrderedAnnunciMetaCore([], { fromNeon: false }));
     }
 
     if (

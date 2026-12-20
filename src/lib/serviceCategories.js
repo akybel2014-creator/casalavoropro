@@ -478,7 +478,12 @@ function mergeProductTrees(primaryNodes, fallbackNodes = PRODUCT_CATEGORY_TREE) 
 
 export function getProductTreeFromMeta(metaOrTree) {
     if (Array.isArray(metaOrTree) && metaOrTree.length > 0) {
-        return mergeProductTrees(metaOrTree, PRODUCT_CATEGORY_TREE);
+        return metaOrTree.some((n) => n && (n.id !== undefined || n.source === "neon"))
+            ? metaOrTree
+            : mergeProductTrees(metaOrTree, PRODUCT_CATEGORY_TREE);
+    }
+    if (metaOrTree?.source === "neon" && Array.isArray(metaOrTree?.albero_categorie_prodotti)) {
+        return metaOrTree.albero_categorie_prodotti;
     }
     if (Array.isArray(metaOrTree?.albero_categorie_prodotti) && metaOrTree.albero_categorie_prodotti.length > 0) {
         return mergeProductTrees(metaOrTree.albero_categorie_prodotti, PRODUCT_CATEGORY_TREE);
@@ -783,10 +788,13 @@ export function getAnnunciSubcategoriesFor(categoryName, extraMap = null) {
 }
 
 export function mergeAnnunciMeta(remoteMeta) {
-    const remoteTree = mergeProductTrees(
-        Array.isArray(remoteMeta?.albero_categorie_prodotti) ? remoteMeta.albero_categorie_prodotti : [],
-        PRODUCT_CATEGORY_TREE
-    );
+    const isLiveNeon = remoteMeta?.source === "neon";
+    const remoteTree = isLiveNeon && Array.isArray(remoteMeta?.albero_categorie_prodotti)
+        ? remoteMeta.albero_categorie_prodotti
+        : mergeProductTrees(
+              Array.isArray(remoteMeta?.albero_categorie_prodotti) ? remoteMeta.albero_categorie_prodotti : [],
+              PRODUCT_CATEGORY_TREE
+          );
 
     const mergedSubMap = {};
     for (const root of remoteTree) {
@@ -801,8 +809,13 @@ export function mergeAnnunciMeta(remoteMeta) {
     const unitaSet = new Set(["giorno", "ora", "settimana", "mese", "fisso", ...remoteUnita]);
 
     return {
-        categorie: mergedCats.length > 0 ? mergedCats : ANNUNCI_CATEGORIES,
-        sottocategorie: Object.keys(mergedSubMap).length > 0 ? mergedSubMap : ANNUNCI_SUBCATEGORIES_MAP,
+        source: isLiveNeon ? "neon" : "static",
+        categorie: isLiveNeon ? mergedCats : mergedCats.length > 0 ? mergedCats : ANNUNCI_CATEGORIES,
+        sottocategorie: isLiveNeon
+            ? mergedSubMap
+            : Object.keys(mergedSubMap).length > 0
+                ? mergedSubMap
+                : ANNUNCI_SUBCATEGORIES_MAP,
         albero_categorie_prodotti: remoteTree,
         unita: Array.from(unitaSet),
         stati_usato:

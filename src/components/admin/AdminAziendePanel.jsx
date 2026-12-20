@@ -228,7 +228,13 @@ function normalizeCategoryLabel(val) {
     return String(val || "").trim().replace(/\s+/g, " ");
 }
 
-export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthorized, onCountsChanged }) {
+export default function AdminAziendePanel({
+    authorized,
+    adminHeaders,
+    onUnauthorized,
+    onCountsChanged,
+    categoriesVersion = 0,
+}) {
     const [aziendeList, setAziendeList] = useState([]);
     const [aziendeTotal, setAziendeTotal] = useState(0);
     const [counts, setCounts] = useState({
@@ -281,6 +287,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const itemAvatarInputRef = useRef(null);
     const [itemAvatarTargetId, setItemAvatarTargetId] = useState(null);
     const [dbCategories, setDbCategories] = useState([]);
+    const [liveServiceCategories, setLiveServiceCategories] = useState(null);
 
     const [panelTestEmailTo, setPanelTestEmailTo] = useState("");
     const [panelTestEmailBusy, setPanelTestEmailBusy] = useState(false);
@@ -312,9 +319,12 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     const allCategories = useMemo(() => {
         const seen = new Set();
         const items = [];
+        const baseServiceCategories = Array.isArray(liveServiceCategories)
+            ? liveServiceCategories
+            : SERVICE_CATEGORIES;
         const sources = [
-            ...SERVICE_CATEGORIES,
-            ...EXTRA_ADMIN_CATEGORIES,
+            ...baseServiceCategories,
+            ...(Array.isArray(liveServiceCategories) ? [] : EXTRA_ADMIN_CATEGORIES),
             ...dbCategories,
             ...aziendeList.flatMap((az) => (Array.isArray(az?.categorie) ? az.categorie : [])),
         ];
@@ -328,15 +338,15 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
             }
         }
         items.sort((a, b) => {
-            const aCanonical = SERVICE_CATEGORIES.indexOf(a);
-            const bCanonical = SERVICE_CATEGORIES.indexOf(b);
+            const aCanonical = baseServiceCategories.indexOf(a);
+            const bCanonical = baseServiceCategories.indexOf(b);
             if (aCanonical !== -1 && bCanonical !== -1) return aCanonical - bCanonical;
             if (aCanonical !== -1) return -1;
             if (bCanonical !== -1) return 1;
             return a.localeCompare(b, "it", { sensitivity: "base" });
         });
         return items;
-    }, [dbCategories, aziendeList]);
+    }, [dbCategories, liveServiceCategories, aziendeList]);
 
     const selectedModalCategories = useMemo(
         () =>
@@ -434,6 +444,18 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
     useEffect(() => {
         if (!authorized) return;
         let cancelled = false;
+        api.get("/categorie/meta")
+            .then(({ data }) => {
+                if (cancelled) return;
+                if (data?.source === "neon" && Array.isArray(data?.categorie)) {
+                    setLiveServiceCategories(data.categorie);
+                } else {
+                    setLiveServiceCategories(null);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setLiveServiceCategories(null);
+            });
         api.get("/aziende/categorie-count")
             .then(({ data }) => {
                 if (cancelled) return;
@@ -456,7 +478,7 @@ export default function AdminAziendePanel({ authorized, adminHeaders, onUnauthor
         return () => {
             cancelled = true;
         };
-    }, [authorized]);
+    }, [authorized, categoriesVersion]);
 
     const resetPasteBox = () => {
         setPastedReviewsText("");

@@ -124,6 +124,14 @@ import {
   sha256Hex,
 } from "./email.ts";
 import { getMediaHealthStatus } from "./media.ts";
+import {
+  fetchPublicProductMetaFromDb,
+  fetchPublicServiceMetaFromDb,
+  handleAdminCreateCategory,
+  handleAdminDeleteCategory,
+  handleAdminGetCategories,
+  handleAdminUpdateCategory,
+} from "./admin-categories.ts";
 
 export const apiRouter = express.Router();
 
@@ -852,8 +860,15 @@ apiRouter.get("/founder-offer", (_req, res) => {
   res.json({ total: 0, taken: 0, remaining: 0, active: false });
 });
 
-apiRouter.get("/categorie/meta", (_req, res) => {
+apiRouter.get("/categorie/meta", async (_req, res) => {
+  if (isNeonConfigured()) {
+    const payload = await fetchPublicServiceMetaFromDb(neonQuery);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(payload);
+    return;
+  }
   res.json({
+    source: "static",
     categorie: [...SERVICE_CATEGORIES_CORE],
     sottocategorie: SERVICE_SUBCATEGORIES_CORE,
     catalog: SERVICE_CATEGORY_CATALOG_CORE,
@@ -4495,20 +4510,12 @@ function buildResolvedAnnuncioCategoryFields(rawCategoria: unknown, rawSottocate
 
 apiRouter.get("/annunci/meta", async (_req, res) => {
   if (isNeonConfigured()) {
-    try {
-      const { rows } = await neonQuery(
-        `SELECT id, parent_id, slug, nome, sort_order, depth, path
-         FROM categorie_prodotti
-         WHERE attiva = TRUE
-         ORDER BY depth ASC, sort_order ASC, id ASC`
-      );
-      res.json(buildOrderedAnnunciMetaCore(rows));
-      return;
-    } catch {
-      // fallback statico ordinato se categorie_prodotti non ancora creata
-    }
+    const payload = await fetchPublicProductMetaFromDb(neonQuery);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(payload);
+    return;
   }
-  res.json(buildOrderedAnnunciMetaCore([]));
+  res.json(buildOrderedAnnunciMetaCore([], { fromNeon: false }));
 });
 
 async function resolveOwnedMercatinoScopeExpress(
@@ -11516,6 +11523,74 @@ apiRouter.post("/admin/init-schema", requireAdminAccess, async (_req, res) => {
   } catch (err: any) {
     res.status(500).json({ detail: sanitizePgError(err, "Impossibile inizializzare le tabelle su Neon.") });
   }
+});
+
+// Gestione completa categorie e sottocategorie (servizi & marketplace) sincronizzata con Neon DB
+apiRouter.get("/admin/categories", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminGetCategories(neonQuery, String(req.query?.scope || "all"));
+  res.setHeader("Cache-Control", "no-store");
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.post("/admin/categories", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminCreateCategory(neonQuery, req.body || {});
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.patch("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminUpdateCategory(
+    neonQuery,
+    String(req.params.domain || ""),
+    String(req.params.kind || ""),
+    String(req.params.id || ""),
+    req.body || {}
+  );
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.put("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminUpdateCategory(
+    neonQuery,
+    String(req.params.domain || ""),
+    String(req.params.kind || ""),
+    String(req.params.id || ""),
+    req.body || {}
+  );
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.delete("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminDeleteCategory(
+    neonQuery,
+    String(req.params.domain || ""),
+    String(req.params.kind || ""),
+    String(req.params.id || ""),
+    {
+      action: String(req.query?.action || req.body?.action || "block"),
+      reassign_to: String(req.query?.reassign_to || req.body?.reassign_to || ""),
+    }
+  );
+  res.status(result.status).json(result.body);
 });
 
 apiRouter.post("/admin/preview", requireAdminAccess, (req, res) => {

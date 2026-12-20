@@ -16,7 +16,116 @@ import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AziendaAvatar } from "@/components/AziendaUi";
+
+const SAFE_CLIENT_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_CLIENT_STORAGE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._\-/]*\.(?:webp|png|jpe?g|gif|avif|svg)$/i;
+const FALLBACK_GRADIENTS = [
+    "from-orange-500 to-amber-400",
+    "from-blue-500 to-cyan-400",
+    "from-violet-500 to-fuchsia-400",
+    "from-emerald-500 to-teal-400",
+    "from-rose-500 to-orange-400",
+];
+
+function normalizeClientLogoUrl(raw) {
+    const val = String(raw || "").trim();
+    if (!val) return null;
+    if (val.startsWith("data:")) {
+        return SAFE_CLIENT_RASTER_DATA_URL_RE.test(val) ? val : null;
+    }
+    if (val.startsWith("/")) {
+        if (val.startsWith("//") || val.includes("..")) return null;
+        return val;
+    }
+    if (/^https?:\/\//i.test(val)) {
+        try {
+            const parsed = new URL(val);
+            if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+            return parsed.toString();
+        } catch {
+            return null;
+        }
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return null;
+    if (!val.includes("..") && SAFE_CLIENT_STORAGE_KEY_RE.test(val)) {
+        return `/api/files/${val}`;
+    }
+    return null;
+}
+
+function resolveCompanyLogoCandidate(company) {
+    if (!company || typeof company !== "object") return null;
+    const candidates = [
+        company.logo,
+        company.logo_url,
+        company.logoUrl,
+        company.image_url,
+        company.avatar_url,
+    ];
+    const firstFoto = Array.isArray(company.foto) ? company.foto[0] : null;
+    if (firstFoto && typeof firstFoto === "object") {
+        candidates.push(firstFoto.path, firstFoto.url);
+    } else if (typeof firstFoto === "string") {
+        candidates.push(firstFoto);
+    }
+    for (const c of candidates) {
+        const safe = normalizeClientLogoUrl(c);
+        if (safe) return safe;
+    }
+    return null;
+}
+
+function CompanyLogoBadge({ company, verifiedLabel }) {
+    const logoUrl = resolveCompanyLogoCandidate(company);
+    const [imgFailed, setImgFailed] = useState(false);
+
+    useEffect(() => {
+        setImgFailed(false);
+    }, [logoUrl]);
+
+    const name = String(company?.nome || "").trim();
+    const initials = (name || "CL")
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase();
+    const gradIdx = name.length % FALLBACK_GRADIENTS.length;
+
+    const showImage = Boolean(logoUrl) && !imgFailed;
+
+    return (
+        <span className="relative inline-flex shrink-0" data-testid="recensione-company-logo">
+            {showImage ? (
+                <span className="inline-flex h-16 w-16 sm:h-[72px] sm:w-[72px] items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-white/20 overflow-hidden">
+                    <img
+                        src={logoUrl}
+                        alt={name ? `Logo ${name}` : "Logo azienda"}
+                        title={name || undefined}
+                        onError={() => setImgFailed(true)}
+                        className="h-full w-full object-contain"
+                    />
+                </span>
+            ) : (
+                <span
+                    aria-label={name ? `Iniziali ${name}` : "Azienda"}
+                    className={`inline-flex h-16 w-16 sm:h-[72px] sm:w-[72px] items-center justify-center rounded-2xl bg-gradient-to-br ${FALLBACK_GRADIENTS[gradIdx]} font-display font-black text-xl text-navy shadow-sm`}
+                >
+                    {initials}
+                </span>
+            )}
+            {company?.is_verified && (
+                <span
+                    title={verifiedLabel}
+                    className="absolute -bottom-1 -right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 border-2 border-navy-700 shadow-md"
+                >
+                    <ShieldCheck className="h-3 w-3 text-white" />
+                </span>
+            )}
+        </span>
+    );
+}
 
 const COPY = {
     it: {
@@ -517,7 +626,7 @@ export default function RecensioneAzienda() {
                     >
                         {/* Intestazione essenziale azienda */}
                         <div className="flex items-center gap-4 pb-5 border-b border-white/10">
-                            <AziendaAvatar a={company} size="md" />
+                            <CompanyLogoBadge company={company} verifiedLabel={copy.verified} />
                             <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <h1 className="font-display font-black text-xl sm:text-2xl text-white break-words">

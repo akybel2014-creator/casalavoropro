@@ -237,6 +237,77 @@ async function getCompanyReviewExtraFlags(queryFn: ReviewInviteQueryFn): Promise
   }
 }
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_STORAGE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._\-/]*\.(?:webp|png|jpe?g|gif|avif|svg)$/i;
+
+/**
+ * Normalizza in modo sicuro un URL o percorso logo aziendale.
+ * Accetta solo https/http validi, percorsi relativi sicuri (/...), chiavi storage (/api/files/...)
+ * o data URL raster base64. Scarta schemi pericolosi (javascript:, data:image/svg+xml, vbscript:, ecc.).
+ */
+export function normalizePublicLogoUrl(raw: unknown): string | null {
+  const val = String(raw ?? "").trim();
+  if (!val || /[\u0000-\u001F\u007F]/.test(val)) return null;
+
+  if (val.startsWith("data:")) {
+    return SAFE_RASTER_DATA_URL_RE.test(val) ? val : null;
+  }
+
+  if (val.startsWith("/")) {
+    // Blocca URL protocol-relative (es. //evil.com) e path traversal
+    if (val.startsWith("//") || val.includes("..")) return null;
+    return val;
+  }
+
+  if (/^https?:\/\//i.test(val)) {
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  // Rifiuta qualsiasi altro schema (javascript:, vbscript:, file:, ecc.)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(val)) return null;
+
+  if (!val.includes("..") && SAFE_STORAGE_KEY_RE.test(val)) {
+    return `/api/files/${val}`;
+  }
+
+  return null;
+}
+
+export function resolveSafeCompanyLogo(row: any, mapped?: any): string | null {
+  const candidates: unknown[] = [
+    row?.logo_url,
+    row?.logo,
+    row?.logoUrl,
+    row?.image_url,
+    row?.avatar_url,
+    mapped?.logo_url,
+    mapped?.logo,
+  ];
+  const fotoList = Array.isArray(mapped?.foto)
+    ? mapped.foto
+    : Array.isArray(row?.foto)
+      ? row.foto
+      : [];
+  const firstFoto = fotoList[0];
+  if (firstFoto && typeof firstFoto === "object") {
+    candidates.push(firstFoto.path, firstFoto.url);
+  } else if (typeof firstFoto === "string") {
+    candidates.push(firstFoto);
+  }
+
+  for (const cand of candidates) {
+    const safe = normalizePublicLogoUrl(cand);
+    if (safe) return safe;
+  }
+  return null;
+}
+
 async function resolvePublicCompanyForReview(
   queryFn: ReviewInviteQueryFn,
   aziendaId: string
@@ -249,6 +320,7 @@ async function resolvePublicCompanyForReview(
     categorie: string[];
     zone: string[];
     logo: string | null;
+    logo_url: string | null;
     is_verified: boolean;
     whatsapp: string | null;
     telefono: string | null;
@@ -269,6 +341,7 @@ async function resolvePublicCompanyForReview(
   if (az) {
     const isActive = !Boolean(az.suspended) && az.attivo !== false;
     const mapped = mapAziendaRow(az, true);
+    const safeLogo = resolveSafeCompanyLogo(az, mapped);
     return {
       found: true,
       active: isActive,
@@ -278,7 +351,8 @@ async function resolvePublicCompanyForReview(
             nome: String(mapped.nome || ""),
             categorie: Array.isArray(mapped.categorie) ? mapped.categorie : [],
             zone: Array.isArray(mapped.zone) ? mapped.zone : [],
-            logo: mapped.logo || null,
+            logo: safeLogo,
+            logo_url: safeLogo,
             is_verified: Boolean(mapped.is_verified),
             whatsapp: az.whatsapp ? String(az.whatsapp) : null,
             telefono: az.telefono ? String(az.telefono) : null,
@@ -300,6 +374,7 @@ async function resolvePublicCompanyForReview(
       const prof = profRes.rows?.[0];
       if (prof) {
         const fallback = mapProfiloToAziendaFallback(prof);
+        const safeLogo = resolveSafeCompanyLogo(prof, fallback);
         return {
           found: true,
           active: !Boolean(prof.suspended),
@@ -309,7 +384,8 @@ async function resolvePublicCompanyForReview(
                 nome: String(fallback.nome || ""),
                 categorie: Array.isArray(fallback.categorie) ? fallback.categorie : [],
                 zone: Array.isArray(fallback.zone) ? fallback.zone : [],
-                logo: fallback.logo || null,
+                logo: safeLogo,
+                logo_url: safeLogo,
                 is_verified: Boolean(fallback.is_verified),
                 whatsapp: prof.telefono ? String(prof.telefono) : null,
                 telefono: prof.telefono ? String(prof.telefono) : null,
@@ -665,6 +741,7 @@ export async function handlePublicGetReviewInvite(
           categorie: resolved.company.categorie.slice(0, 3),
           zone: resolved.company.zone.slice(0, 3),
           logo: resolved.company.logo,
+          logo_url: resolved.company.logo_url,
           is_verified: resolved.company.is_verified,
         },
       },
@@ -984,6 +1061,7 @@ export async function handlePublicVerifyCompanyForReview(
           categorie: resolved.company.categorie.slice(0, 3),
           zone: resolved.company.zone.slice(0, 3),
           logo: resolved.company.logo,
+          logo_url: resolved.company.logo_url,
           is_verified: resolved.company.is_verified,
         },
       },

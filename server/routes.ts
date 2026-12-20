@@ -138,6 +138,7 @@ import {
   handleAdminRevokeReviewInvite,
   handlePublicGetReviewInvite,
   handlePublicSubmitReviewInvite,
+  resolveSafeCompanyLogo,
 } from "./review-invites.ts";
 
 export const apiRouter = express.Router();
@@ -1192,13 +1193,15 @@ apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
           return;
         }
         const mapped = mapAziendaRow(az, true)!;
+        const safeLogo = resolveSafeCompanyLogo(az, mapped);
         res.json({
           registered: true,
           azienda: {
             id: mapped.id,
             nome: mapped.nome,
             zone: mapped.zone,
-            logo: mapped.logo,
+            logo: safeLogo,
+            logo_url: safeLogo,
             is_verified: mapped.is_verified,
             rating: mapped.rating,
             recensioni: mapped.recensioni,
@@ -1220,13 +1223,15 @@ apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
           if (prof && !Boolean(prof.suspended)) {
             const fallbackAz = mapProfiloToAziendaFallback(prof);
             if (fallbackAz) {
+              const safeLogo = resolveSafeCompanyLogo(prof, fallbackAz);
               res.json({
                 registered: true,
                 azienda: {
                   id: fallbackAz.id,
                   nome: fallbackAz.nome,
                   zone: fallbackAz.zone,
-                  logo: fallbackAz.logo,
+                  logo: safeLogo,
+                  logo_url: safeLogo,
                   is_verified: fallbackAz.is_verified,
                   rating: fallbackAz.rating,
                   recensioni: fallbackAz.recensioni,

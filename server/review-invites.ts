@@ -1,0 +1,1001 @@
+import crypto from "node:crypto";
+import {
+  mapAziendaRow,
+  mapCompanyReviewRow,
+  mapProfiloToAziendaFallback,
+  newUuidOrHex,
+  sanitizePgError,
+} from "./neon-core.ts";
+
+export type ReviewInviteQueryFn = (
+  text: string,
+  params?: any[]
+) => Promise<{ rows: any[]; rowCount?: number | null }>;
+
+export interface ReviewInviteHttpResult {
+  status: number;
+  body: Record<string, any>;
+}
+
+const VALID_LOCALES = new Set(["it", "es", "en", "pt", "fr", "de"]);
+const TOKEN_FORMAT_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+const PUBLIC_SITE_ORIGIN = "https://casalavoropro.com";
+
+// In-memory burst rate limiter (complements DB-backed rate limit in review_invite_submissions)
+const burstHits = new Map<string, number[]>();
+const BURST_WINDOW_MS = 60_000;
+const BURST_MAX_PER_IP = 12;
+
+function checkBurstLimit(ipKey: string): boolean {
+  const now = Date.now();
+  const prev = (burstHits.get(ipKey) || []).filter((ts) => now - ts < BURST_WINDOW_MS);
+  if (prev.length >= BURST_MAX_PER_IP) {
+    burstHits.set(ipKey, prev);
+    return false;
+  }
+  prev.push(now);
+  burstHits.set(ipKey, prev);
+  if (burstHits.size > 2000) {
+    for (const [k, list] of burstHits.entries()) {
+      const alive = list.filter((ts) => now - ts < BURST_WINDOW_MS);
+      if (alive.length === 0) burstHits.delete(k);
+      else burstHits.set(k, alive);
+    }
+  }
+  return true;
+}
+
+export function normalizeInviteLocale(raw: unknown): "it" | "es" | "en" | "pt" | "fr" | "de" {
+  const s = String(raw || "").trim().toLowerCase().slice(0, 2);
+  if (VALID_LOCALES.has(s)) return s as "it" | "es" | "en" | "pt" | "fr" | "de";
+  return "it";
+}
+
+export function hashInviteToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(String(rawToken || "").trim()).digest("hex");
+}
+
+export function hashClientIp(rawIp: string): string {
+  const clean = String(rawIp || "").trim().slice(0, 100);
+  if (!clean) return "";
+  const dayBucket = new Date().toISOString().slice(0, 10);
+  return crypto.createHash("sha256").update(`clpro-rev:${dayBucket}:${clean}`).digest("hex").slice(0, 32);
+}
+
+export function generateInviteToken(): string {
+  return crypto.randomBytes(24).toString("base64url");
+}
+
+export function buildReviewInviteUrl(token: string, locale: string, origin = PUBLIC_SITE_ORIGIN): string {
+  const safeOrigin = String(origin || PUBLIC_SITE_ORIGIN).trim().replace(/\/+$/, "") || PUBLIC_SITE_ORIGIN;
+  const loc = normalizeInviteLocale(locale);
+  const prefix = loc === "it" ? "" : `/${loc}`;
+  return `${safeOrigin}${prefix}/recensione/${encodeURIComponent(token)}`;
+}
+
+export function buildReviewInviteWhatsAppMessage(params: {
+  companyName: string;
+  recipientName?: string | null;
+  reviewUrl: string;
+  locale?: string;
+}): string {
+  const company = String(params.companyName || "CasaLavoroPRO").trim();
+  const recipient = String(params.recipientName || "").trim();
+  const url = params.reviewUrl;
+  const loc = normalizeInviteLocale(params.locale);
+
+  const greet = (base: string, named: string) => (recipient ? named : base);
+
+  switch (loc) {
+    case "es":
+      return [
+        greet("Hola,", `Hola ${recipient},`),
+        `Gracias por elegir ${company} en CasaLavoroPRO.`,
+        "¿Podrías dejarnos una breve reseña (sin registro)? Solo tarda 20 segundos:",
+        url,
+      ].join("\n\n");
+    case "en":
+      return [
+        greet("Hi,", `Hi ${recipient},`),
+        `Thank you for choosing ${company} on CasaLavoroPRO.`,
+        "Could you leave a quick rating (no sign-up needed)? It takes 20 seconds:",
+        url,
+      ].join("\n\n");
+    case "pt":
+      return [
+        greet("Olá,", `Olá ${recipient},`),
+        `Obrigado por escolher ${company} no CasaLavoroPRO.`,
+        "Pode deixar uma breve avaliação (sem registo)? Demora apenas 20 segundos:",
+        url,
+      ].join("\n\n");
+    case "fr":
+      return [
+        greet("Bonjour,", `Bonjour ${recipient},`),
+        `Merci d'avoir choisi ${company} sur CasaLavoroPRO.`,
+        "Pourriez-vous laisser un avis rapide (sans inscription) ? Cela prend 20 secondes :",
+        url,
+      ].join("\n\n");
+    case "de":
+      return [
+        greet("Hallo,", `Hallo ${recipient},`),
+        `Vielen Dank, dass Sie ${company} über CasaLavoroPRO gewählt haben.`,
+        "Könnten Sie eine kurze Bewertung abgeben (ohne Registrierung)? Dauert nur 20 Sekunden:",
+        url,
+      ].join("\n\n");
+    default:
+      return [
+        greet("Ciao,", `Ciao ${recipient},`),
+        `Grazie per aver scelto ${company} su CasaLavoroPRO.`,
+        "Ti va di lasciarci una breve valutazione (senza registrazione)? Bastano 20 secondi:",
+        url,
+      ].join("\n\n");
+  }
+}
+
+export function normalizeWhatsAppDigits(rawPhone: unknown): string | null {
+  const raw = String(rawPhone ?? "").trim();
+  if (!raw) return null;
+  let cleaned = raw.replace(/[\s().\-/]+/g, "");
+  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1);
+  else if (cleaned.startsWith("00")) cleaned = cleaned.slice(2);
+  const digits = cleaned.replace(/\D/g, "");
+  if (!digits || /^0+$/.test(digits)) return null;
+  let normalized = digits;
+  if (!normalized.startsWith("39")) {
+    if (normalized.startsWith("3") && normalized.length >= 9 && normalized.length <= 10) {
+      normalized = `39${normalized}`;
+    } else if (normalized.startsWith("0") && normalized.length >= 6 && normalized.length <= 11) {
+      normalized = `39${normalized}`;
+    }
+  }
+  if (normalized.length < 8 || normalized.length > 15) return null;
+  return normalized;
+}
+
+export function buildReviewInviteWhatsAppUrl(message: string, phone?: unknown): string {
+  const digits = normalizeWhatsAppDigits(phone);
+  const encoded = encodeURIComponent(message);
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
+async function ensureReviewInviteSchema(queryFn: ReviewInviteQueryFn): Promise<void> {
+  try {
+    await queryFn(
+      `CREATE TABLE IF NOT EXISTS review_invites (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash TEXT NOT NULL UNIQUE,
+        token_hint TEXT NOT NULL DEFAULT '',
+        azienda_id TEXT NOT NULL,
+        azienda_nome TEXT,
+        recipient_name TEXT,
+        label TEXT,
+        locale TEXT NOT NULL DEFAULT 'it',
+        consent_verified BOOLEAN NOT NULL DEFAULT TRUE,
+        max_uses INTEGER NOT NULL DEFAULT 1 CHECK (max_uses >= 1 AND max_uses <= 100),
+        uses_count INTEGER NOT NULL DEFAULT 0 CHECK (uses_count >= 0),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'used', 'revoked', 'expired')),
+        expires_at TIMESTAMPTZ NOT NULL,
+        last_used_at TIMESTAMPTZ,
+        created_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`
+    );
+    await queryFn(
+      `CREATE INDEX IF NOT EXISTS idx_review_invites_azienda_status
+       ON review_invites (azienda_id, status, expires_at DESC)`
+    );
+    await queryFn(
+      `CREATE TABLE IF NOT EXISTS review_invite_submissions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
+        review_id TEXT,
+        ip_hash TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`
+    );
+    await queryFn(
+      `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_invite
+       ON review_invite_submissions (invite_id, created_at DESC)`
+    );
+    await queryFn(
+      `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_ip
+       ON review_invite_submissions (ip_hash, created_at DESC)`
+    );
+  } catch {
+    // Le tabelle possono essere già presenti o migrate via SQL editor
+  }
+}
+
+async function getCompanyReviewExtraFlags(queryFn: ReviewInviteQueryFn): Promise<{
+  hasSource: boolean;
+  hasInviteId: boolean;
+  hasConsentVerified: boolean;
+  isIntegerId: boolean;
+}> {
+  try {
+    const res = await queryFn(
+      `SELECT column_name, data_type
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'company_reviews'
+         AND column_name IN ('id', 'source', 'invite_id', 'consent_verified')`
+    );
+    const map = new Map<string, string>();
+    for (const r of res.rows || []) {
+      map.set(String(r.column_name).toLowerCase(), String(r.data_type).toLowerCase());
+    }
+    const idType = map.get("id") || "";
+    return {
+      hasSource: map.has("source"),
+      hasInviteId: map.has("invite_id"),
+      hasConsentVerified: map.has("consent_verified"),
+      isIntegerId: idType === "integer" || idType === "bigint" || idType === "smallint",
+    };
+  } catch {
+    return { hasSource: false, hasInviteId: false, hasConsentVerified: false, isIntegerId: false };
+  }
+}
+
+async function resolvePublicCompanyForReview(
+  queryFn: ReviewInviteQueryFn,
+  aziendaId: string
+): Promise<{
+  found: boolean;
+  active: boolean;
+  company: {
+    id: string;
+    nome: string;
+    categorie: string[];
+    zone: string[];
+    logo: string | null;
+    is_verified: boolean;
+    whatsapp: string | null;
+    telefono: string | null;
+  } | null;
+}> {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) return { found: false, active: false, company: null };
+
+  const azRes = await queryFn(
+    `SELECT id, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
+            whatsapp, telefono, suspended, attivo
+     FROM aziende
+     WHERE id::text = $1
+     LIMIT 1`,
+    [cleanId]
+  );
+  const az = azRes.rows?.[0];
+  if (az) {
+    const isActive = !Boolean(az.suspended) && az.attivo !== false;
+    const mapped = mapAziendaRow(az, true);
+    return {
+      found: true,
+      active: isActive,
+      company: mapped
+        ? {
+            id: String(mapped.id),
+            nome: String(mapped.nome || ""),
+            categorie: Array.isArray(mapped.categorie) ? mapped.categorie : [],
+            zone: Array.isArray(mapped.zone) ? mapped.zone : [],
+            logo: mapped.logo || null,
+            is_verified: Boolean(mapped.is_verified),
+            whatsapp: az.whatsapp ? String(az.whatsapp) : null,
+            telefono: az.telefono ? String(az.telefono) : null,
+          }
+        : null,
+    };
+  }
+
+  if (cleanId.startsWith("profilo-")) {
+    const profId = cleanId.slice("profilo-".length).trim();
+    if (profId) {
+      const profRes = await queryFn(
+        `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at
+         FROM profili
+         WHERE id::text = $1 AND LOWER(COALESCE(role, '')) IN ('azienda', 'company')
+         LIMIT 1`,
+        [profId]
+      );
+      const prof = profRes.rows?.[0];
+      if (prof) {
+        const fallback = mapProfiloToAziendaFallback(prof);
+        return {
+          found: true,
+          active: !Boolean(prof.suspended),
+          company: fallback
+            ? {
+                id: String(fallback.id),
+                nome: String(fallback.nome || ""),
+                categorie: Array.isArray(fallback.categorie) ? fallback.categorie : [],
+                zone: Array.isArray(fallback.zone) ? fallback.zone : [],
+                logo: fallback.logo || null,
+                is_verified: Boolean(fallback.is_verified),
+                whatsapp: prof.telefono ? String(prof.telefono) : null,
+                telefono: prof.telefono ? String(prof.telefono) : null,
+              }
+            : null,
+        };
+      }
+    }
+  }
+
+  return { found: false, active: false, company: null };
+}
+
+function mapInviteAdminRow(row: any) {
+  const expiresAt = row?.expires_at ? new Date(row.expires_at) : null;
+  const isExpired = expiresAt ? expiresAt.getTime() <= Date.now() : false;
+  let effectiveStatus = String(row?.status || "active");
+  if (effectiveStatus === "active" && isExpired) {
+    effectiveStatus = "expired";
+  } else if (effectiveStatus === "active" && Number(row?.uses_count || 0) >= Number(row?.max_uses || 1)) {
+    effectiveStatus = "used";
+  }
+  return {
+    id: String(row.id),
+    token_hint: String(row.token_hint || ""),
+    azienda_id: String(row.azienda_id || ""),
+    azienda_nome: row.azienda_nome ? String(row.azienda_nome) : null,
+    recipient_name: row.recipient_name ? String(row.recipient_name) : null,
+    label: row.label ? String(row.label) : null,
+    locale: normalizeInviteLocale(row.locale),
+    consent_verified: Boolean(row.consent_verified),
+    max_uses: Number(row.max_uses || 1),
+    uses_count: Number(row.uses_count || 0),
+    status: effectiveStatus,
+    expires_at: expiresAt ? expiresAt.toISOString() : null,
+    last_used_at: row?.last_used_at ? new Date(row.last_used_at).toISOString() : null,
+    created_at: row?.created_at ? new Date(row.created_at).toISOString() : null,
+  };
+}
+
+export async function recomputeAziendaRatingSafe(
+  queryFn: ReviewInviteQueryFn,
+  aziendaId: string
+): Promise<void> {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) return;
+  try {
+    const aggRes = await queryFn(
+      `SELECT
+         (
+           (SELECT COUNT(*)::int FROM recensioni WHERE azienda_id::text = $1) +
+           (SELECT COUNT(*)::int FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE)
+         ) AS total_count,
+         (
+           COALESCE((SELECT SUM(voto)::float FROM recensioni WHERE azienda_id::text = $1), 0) +
+           COALESCE((SELECT SUM(rating)::float FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE), 0)
+         ) AS total_sum`,
+      [cleanId]
+    );
+    const totalCount = Number(aggRes.rows?.[0]?.total_count ?? 0);
+    const totalSum = Number(aggRes.rows?.[0]?.total_sum ?? 0);
+    const avg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : 0;
+    await queryFn(`UPDATE aziende SET rating = $1, recensioni_count = $2 WHERE id::text = $3`, [
+      avg,
+      totalCount,
+      cleanId,
+    ]);
+  } catch {
+    // non bloccare il salvataggio recensione se la tabella legacy recensioni manca
+    try {
+      const aggOnlyCr = await queryFn(
+        `SELECT COUNT(*)::int AS total_count, COALESCE(SUM(rating)::float, 0) AS total_sum
+         FROM company_reviews
+         WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE`,
+        [cleanId]
+      );
+      const totalCount = Number(aggOnlyCr.rows?.[0]?.total_count ?? 0);
+      const totalSum = Number(aggOnlyCr.rows?.[0]?.total_sum ?? 0);
+      const avg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : 0;
+      await queryFn(`UPDATE aziende SET rating = $1, recensioni_count = $2 WHERE id::text = $3`, [
+        avg,
+        totalCount,
+        cleanId,
+      ]);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function parseRatingStrictly(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 5) return raw;
+  if (typeof raw === "string" && /^[1-5]$/.test(raw.trim())) return Number(raw.trim());
+  return null;
+}
+
+/**
+ * Admin: lista inviti di recensione per azienda (non espone mai token raw).
+ */
+export async function handleAdminListReviewInvites(
+  queryFn: ReviewInviteQueryFn,
+  aziendaId: string
+): Promise<ReviewInviteHttpResult> {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) {
+    return { status: 400, body: { detail: "ID azienda mancante." } };
+  }
+  try {
+    await ensureReviewInviteSchema(queryFn);
+    const res = await queryFn(
+      `SELECT id, token_hint, azienda_id, azienda_nome, recipient_name, label, locale,
+              consent_verified, max_uses, uses_count, status, expires_at, last_used_at, created_at
+       FROM review_invites
+       WHERE azienda_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [cleanId]
+    );
+    return {
+      status: 200,
+      body: { items: (res.rows || []).map(mapInviteAdminRow) },
+    };
+  } catch (err) {
+    return {
+      status: 500,
+      body: { detail: sanitizePgError(err, "Errore durante il caricamento degli inviti di recensione.") },
+    };
+  }
+}
+
+/**
+ * Admin: genera un nuovo invito di recensione diretta con token crittograficamente sicuro e testo WhatsApp.
+ */
+export async function handleAdminCreateReviewInvite(
+  queryFn: ReviewInviteQueryFn,
+  aziendaId: string,
+  rawBody: any,
+  opts: { origin?: string; createdBy?: string } = {}
+): Promise<ReviewInviteHttpResult> {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) {
+    return { status: 400, body: { detail: "ID azienda mancante." } };
+  }
+  const body = rawBody && typeof rawBody === "object" ? rawBody : {};
+  const consentVerified = body.consent_verified !== false;
+  if (!consentVerified) {
+    return {
+      status: 400,
+      body: { detail: "Conferma il consenso verificato dell'azienda/cliente prima di generare il link." },
+    };
+  }
+
+  const locale = normalizeInviteLocale(body.locale);
+  const recipientName = body.recipient_name
+    ? String(body.recipient_name).trim().slice(0, 80)
+    : null;
+  const label = body.label ? String(body.label).trim().slice(0, 120) : null;
+  const rawDays = Number(body.expires_in_days ?? 30);
+  const expiresInDays = Number.isFinite(rawDays)
+    ? Math.min(365, Math.max(1, Math.round(rawDays)))
+    : 30;
+  const rawMaxUses = Number(body.max_uses ?? 1);
+  const maxUses = Number.isFinite(rawMaxUses)
+    ? Math.min(100, Math.max(1, Math.round(rawMaxUses)))
+    : 1;
+
+  try {
+    await ensureReviewInviteSchema(queryFn);
+    const resolved = await resolvePublicCompanyForReview(queryFn, cleanId);
+    if (!resolved.found || !resolved.company) {
+      return { status: 404, body: { detail: "Azienda non trovata su Neon DB." } };
+    }
+    if (!resolved.active) {
+      return {
+        status: 400,
+        body: { detail: "Questa azienda è sospesa o disattivata: riattivala prima di generare un link recensione." },
+      };
+    }
+
+    const token = generateInviteToken();
+    const tokenHash = hashInviteToken(token);
+    const tokenHint = token.slice(-6);
+    const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
+
+    const inserted = await queryFn(
+      `INSERT INTO review_invites (
+         token_hash, token_hint, azienda_id, azienda_nome, recipient_name, label,
+         locale, consent_verified, max_uses, uses_count, status, expires_at, created_by
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 'active', $10::timestamptz, $11)
+       RETURNING id, token_hint, azienda_id, azienda_nome, recipient_name, label, locale,
+                 consent_verified, max_uses, uses_count, status, expires_at, last_used_at, created_at`,
+      [
+        tokenHash,
+        tokenHint,
+        resolved.company.id,
+        resolved.company.nome || null,
+        recipientName,
+        label,
+        locale,
+        consentVerified,
+        maxUses,
+        expiresAt,
+        opts.createdBy ? String(opts.createdBy).slice(0, 120) : "admin",
+      ]
+    );
+
+    const reviewUrl = buildReviewInviteUrl(token, locale, opts.origin || PUBLIC_SITE_ORIGIN);
+    const whatsappMessage = buildReviewInviteWhatsAppMessage({
+      companyName: resolved.company.nome,
+      recipientName,
+      reviewUrl,
+      locale,
+    });
+    const phoneOverride = body.phone ? String(body.phone).trim() : "";
+    const targetPhone = phoneOverride || resolved.company.whatsapp || resolved.company.telefono || "";
+    const whatsappUrl = buildReviewInviteWhatsAppUrl(whatsappMessage, targetPhone);
+    const whatsappShareAnyUrl = buildReviewInviteWhatsAppUrl(whatsappMessage, null);
+
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        invite: mapInviteAdminRow(inserted.rows[0]),
+        token,
+        review_url: reviewUrl,
+        whatsapp_message: whatsappMessage,
+        whatsapp_url: whatsappUrl,
+        whatsapp_share_any_url: whatsappShareAnyUrl,
+      },
+    };
+  } catch (err) {
+    return {
+      status: 500,
+      body: { detail: sanitizePgError(err, "Errore durante la creazione dell'invito di recensione.") },
+    };
+  }
+}
+
+/**
+ * Admin: revoca un invito di recensione esistente.
+ */
+export async function handleAdminRevokeReviewInvite(
+  queryFn: ReviewInviteQueryFn,
+  inviteId: string
+): Promise<ReviewInviteHttpResult> {
+  const cleanId = String(inviteId || "").trim();
+  if (!cleanId) {
+    return { status: 400, body: { detail: "ID invito mancante." } };
+  }
+  try {
+    await ensureReviewInviteSchema(queryFn);
+    const updated = await queryFn(
+      `UPDATE review_invites
+       SET status = 'revoked', updated_at = NOW()
+       WHERE id::text = $1
+       RETURNING id, token_hint, azienda_id, azienda_nome, recipient_name, label, locale,
+                 consent_verified, max_uses, uses_count, status, expires_at, last_used_at, created_at`,
+      [cleanId]
+    );
+    if (!updated.rows?.[0]) {
+      return { status: 404, body: { detail: "Invito non trovato." } };
+    }
+    return {
+      status: 200,
+      body: { ok: true, invite: mapInviteAdminRow(updated.rows[0]) },
+    };
+  } catch (err) {
+    return {
+      status: 500,
+      body: { detail: sanitizePgError(err, "Errore durante la revoca dell'invito.") },
+    };
+  }
+}
+
+/**
+ * Pubblico (protetto da token): legge solo i dati minimi dell'azienda e verifica validità invito.
+ */
+export async function handlePublicGetReviewInvite(
+  queryFn: ReviewInviteQueryFn,
+  rawToken: string
+): Promise<ReviewInviteHttpResult> {
+  const token = String(rawToken || "").trim();
+  if (!TOKEN_FORMAT_RE.test(token)) {
+    return {
+      status: 404,
+      body: { valid: false, reason: "invalid_token", detail: "Il link di recensione non è valido o è incompleto." },
+    };
+  }
+  try {
+    await ensureReviewInviteSchema(queryFn);
+    const tokenHash = hashInviteToken(token);
+    const invRes = await queryFn(
+      `SELECT id, azienda_id, azienda_nome, recipient_name, locale, consent_verified,
+              max_uses, uses_count, status, expires_at
+       FROM review_invites
+       WHERE token_hash = $1
+       LIMIT 1`,
+      [tokenHash]
+    );
+    const inv = invRes.rows?.[0];
+    if (!inv) {
+      return {
+        status: 404,
+        body: { valid: false, reason: "invalid_token", detail: "Il link di recensione non è valido o non è più disponibile." },
+      };
+    }
+
+    const expiresAt = inv.expires_at ? new Date(inv.expires_at) : null;
+    if (inv.status === "revoked") {
+      return {
+        status: 410,
+        body: { valid: false, reason: "revoked", detail: "Questo link di recensione è stato disattivato." },
+      };
+    }
+    if (!expiresAt || expiresAt.getTime() <= Date.now() || inv.status === "expired") {
+      return {
+        status: 410,
+        body: { valid: false, reason: "expired", detail: "Questo link di recensione è scaduto." },
+      };
+    }
+    const usesCount = Number(inv.uses_count || 0);
+    const maxUses = Number(inv.max_uses || 1);
+    if (inv.status === "used" || usesCount >= maxUses) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "already_used", detail: "Questo link di recensione è già stato utilizzato. Grazie per il tuo feedback." },
+      };
+    }
+
+    const resolved = await resolvePublicCompanyForReview(queryFn, String(inv.azienda_id || ""));
+    if (!resolved.found || !resolved.active || !resolved.company) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "unavailable", detail: "Questo invito non è al momento disponibile." },
+      };
+    }
+
+    return {
+      status: 200,
+      body: {
+        valid: true,
+        invite: {
+          locale: normalizeInviteLocale(inv.locale),
+          recipient_name: inv.recipient_name ? String(inv.recipient_name) : null,
+          expires_at: expiresAt.toISOString(),
+          remaining_uses: Math.max(0, maxUses - usesCount),
+          consent_verified: Boolean(inv.consent_verified),
+        },
+        azienda: {
+          id: resolved.company.id,
+          nome: resolved.company.nome,
+          categorie: resolved.company.categorie.slice(0, 3),
+          zone: resolved.company.zone.slice(0, 3),
+          logo: resolved.company.logo,
+          is_verified: resolved.company.is_verified,
+        },
+      },
+    };
+  } catch (err) {
+    return {
+      status: 500,
+      body: { valid: false, reason: "server_error", detail: sanitizePgError(err, "Impossibile verificare il link in questo momento.") },
+    };
+  }
+}
+
+/**
+ * Pubblico (protetto da token): salva valutazione (1-5 stelle obbligatorio) + commento e nome opzionali.
+ * Applica validazione server-side, rate limiting, protezione anti-duplicati e consumo atomico del token.
+ */
+export async function handlePublicSubmitReviewInvite(
+  queryFn: ReviewInviteQueryFn,
+  rawToken: string,
+  rawBody: any,
+  clientIp: string
+): Promise<ReviewInviteHttpResult> {
+  const token = String(rawToken || "").trim();
+  if (!TOKEN_FORMAT_RE.test(token)) {
+    return {
+      status: 404,
+      body: { valid: false, reason: "invalid_token", detail: "Il link di recensione non è valido." },
+    };
+  }
+
+  const body = rawBody && typeof rawBody === "object" ? rawBody : {};
+
+  // Honeypot anti-bot
+  if (String(body.website || body.company_url || "").trim() !== "") {
+    return { status: 400, body: { detail: "Invio non valido." } };
+  }
+
+  const ipHash = hashClientIp(clientIp);
+  if (ipHash && !checkBurstLimit(ipHash)) {
+    return { status: 429, body: { detail: "Troppi tentativi ravvicinati. Riprova tra un minuto." } };
+  }
+
+  const rating = parseRatingStrictly(body.rating ?? body.voto ?? body.stelle ?? body.stars);
+  if (rating === null) {
+    return { status: 400, body: { detail: "Seleziona una valutazione valida da 1 a 5 stelle." } };
+  }
+
+  const comment = String(body.comment ?? body.commento ?? body.testo ?? "").trim();
+  if (comment.length > 1800) {
+    return { status: 400, body: { detail: "Il commento può contenere al massimo 1800 caratteri." } };
+  }
+
+  const rawAuthor = String(body.author_name ?? body.nome ?? body.name ?? "").trim();
+  if (rawAuthor.length > 80) {
+    return { status: 400, body: { detail: "Il nome può contenere al massimo 80 caratteri." } };
+  }
+
+  const serviceCategory = body.service_category
+    ? String(body.service_category).trim().slice(0, 120)
+    : null;
+  const location = body.location
+    ? String(body.location).trim().slice(0, 120)
+    : null;
+
+  try {
+    await ensureReviewInviteSchema(queryFn);
+    const tokenHash = hashInviteToken(token);
+
+    const lookupRes = await queryFn(
+      `SELECT id, azienda_id, azienda_nome, recipient_name, locale, consent_verified,
+              max_uses, uses_count, status, expires_at
+       FROM review_invites
+       WHERE token_hash = $1
+       LIMIT 1`,
+      [tokenHash]
+    );
+    const inviteRow = lookupRes.rows?.[0];
+    if (!inviteRow) {
+      return {
+        status: 404,
+        body: { valid: false, reason: "invalid_token", detail: "Il link di recensione non è valido." },
+      };
+    }
+
+    const expiresAt = inviteRow.expires_at ? new Date(inviteRow.expires_at) : null;
+    if (inviteRow.status === "revoked") {
+      return {
+        status: 410,
+        body: { valid: false, reason: "revoked", detail: "Questo link di recensione è stato disattivato." },
+      };
+    }
+    if (!expiresAt || expiresAt.getTime() <= Date.now() || inviteRow.status === "expired") {
+      return {
+        status: 410,
+        body: { valid: false, reason: "expired", detail: "Questo link di recensione è scaduto." },
+      };
+    }
+    if (inviteRow.status === "used" || Number(inviteRow.uses_count || 0) >= Number(inviteRow.max_uses || 1)) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "already_used", detail: "Questo link di recensione è già stato utilizzato." },
+      };
+    }
+
+    // DB-backed rate limit per IP (max 10 recensioni/ora, max 1 per invito multi-uso nelle ultime 24h)
+    if (ipHash) {
+      const ipRecentRes = await queryFn(
+        `SELECT
+           COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour')::int AS hour_count,
+           COUNT(*) FILTER (WHERE invite_id = $2::uuid AND created_at > NOW() - INTERVAL '24 hours')::int AS same_invite_count
+         FROM review_invite_submissions
+         WHERE ip_hash = $1`,
+        [ipHash, inviteRow.id]
+      ).catch(() => ({ rows: [{ hour_count: 0, same_invite_count: 0 }] }));
+
+      const hourCount = Number(ipRecentRes.rows?.[0]?.hour_count || 0);
+      const sameInviteCount = Number(ipRecentRes.rows?.[0]?.same_invite_count || 0);
+      if (hourCount >= 10) {
+        return {
+          status: 429,
+          body: { detail: "Limite temporaneo raggiunto. Riprova più tardi." },
+        };
+      }
+      if (sameInviteCount >= 1 && Number(inviteRow.max_uses || 1) > 1) {
+        return {
+          status: 409,
+          body: { reason: "duplicate_submission", detail: "Hai già inviato una valutazione con questo invito." },
+        };
+      }
+    }
+
+    // Protezione contro commento duplicato ravvicinato sullo stesso invito
+    if (comment.length >= 10) {
+      const dupRes = await queryFn(
+        `SELECT id FROM company_reviews
+         WHERE azienda_id::text = $1 AND LOWER(TRIM(comment)) = LOWER(TRIM($2))
+           AND created_at > NOW() - INTERVAL '10 minutes'
+         LIMIT 1`,
+        [String(inviteRow.azienda_id), comment]
+      ).catch(() => ({ rows: [] }));
+      if (dupRes.rows?.[0]) {
+        return {
+          status: 409,
+          body: { reason: "duplicate_submission", detail: "Questa valutazione risulta già inviata." },
+        };
+      }
+    }
+
+    const resolved = await resolvePublicCompanyForReview(queryFn, String(inviteRow.azienda_id || ""));
+    if (!resolved.found || !resolved.active || !resolved.company) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "unavailable", detail: "Questo invito non è al momento disponibile." },
+      };
+    }
+
+    // Consumo atomico condizionale per evitare invii duplicati concorrenti
+    const consumedRes = await queryFn(
+      `UPDATE review_invites
+       SET uses_count = uses_count + 1,
+           status = CASE WHEN uses_count + 1 >= max_uses THEN 'used' ELSE 'active' END,
+           last_used_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1::uuid
+         AND status = 'active'
+         AND expires_at > NOW()
+         AND uses_count < max_uses
+       RETURNING id, uses_count, max_uses, status`,
+      [inviteRow.id]
+    );
+    if (!consumedRes.rows?.[0]) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "already_used", detail: "Questo link di recensione è già stato utilizzato." },
+      };
+    }
+
+    const authorName =
+      rawAuthor ||
+      (inviteRow.recipient_name ? String(inviteRow.recipient_name).trim().slice(0, 80) : "") ||
+      "Cliente";
+    const flags = await getCompanyReviewExtraFlags(queryFn);
+    const createdAt = new Date().toISOString();
+    const authorMeta = "Cliente invitato via WhatsApp";
+    const periodLabel = "Recensione diretta";
+
+    try {
+      const cols: string[] = [];
+      const vals: string[] = [];
+      const params: any[] = [];
+      const push = (col: string, val: any, cast = "") => {
+        params.push(val);
+        cols.push(col);
+        vals.push(`$${params.length}${cast}`);
+      };
+
+      if (!flags.isIntegerId) {
+        push("id", newUuidOrHex());
+      }
+      push("azienda_id", resolved.company.id);
+      push("azienda_nome", resolved.company.nome || null);
+      push("author_name", authorName);
+      push("author_meta", authorMeta);
+      push("avatar_url", null);
+      push("rating", rating);
+      push("comment", comment);
+      push("positiva", null);
+      push("location", location);
+      push("service_category", serviceCategory);
+      push("period_label", periodLabel);
+      push("is_active", true);
+      if (flags.hasSource) push("source", "whatsapp_invite");
+      if (flags.hasInviteId) push("invite_id", inviteRow.id, "::uuid");
+      if (flags.hasConsentVerified) push("consent_verified", Boolean(inviteRow.consent_verified));
+      push("created_at", createdAt, "::timestamptz");
+
+      const inserted = await queryFn(
+        `INSERT INTO company_reviews (${cols.join(", ")}) VALUES (${vals.join(", ")}) RETURNING *`,
+        params
+      );
+      const insertedRow = inserted.rows?.[0];
+      const reviewId = insertedRow?.id ? String(insertedRow.id) : null;
+
+      await queryFn(
+        `INSERT INTO review_invite_submissions (invite_id, review_id, ip_hash)
+         VALUES ($1::uuid, $2, $3)`,
+        [inviteRow.id, reviewId, ipHash || null]
+      ).catch(() => {});
+
+      await recomputeAziendaRatingSafe(queryFn, resolved.company.id);
+
+      const mapped = mapCompanyReviewRow(insertedRow);
+      return {
+        status: 201,
+        body: {
+          ok: true,
+          item: {
+            id: reviewId,
+            rating: mapped?.rating ?? rating,
+            comment: mapped?.comment ?? comment,
+            author_name: mapped?.author_name ?? authorName,
+            created_at: mapped?.created_at ?? createdAt,
+          },
+          azienda: {
+            id: resolved.company.id,
+            nome: resolved.company.nome,
+          },
+        },
+      };
+    } catch (insertErr) {
+      // Rollback del consumo atomico in caso di errore inaspettato in INSERT
+      await queryFn(
+        `UPDATE review_invites
+         SET uses_count = GREATEST(0, uses_count - 1),
+             status = 'active',
+             updated_at = NOW()
+         WHERE id = $1::uuid`,
+        [inviteRow.id]
+      ).catch(() => {});
+      throw insertErr;
+    }
+  } catch (err) {
+    return {
+      status: 500,
+      body: { detail: sanitizePgError(err, "Errore durante il salvataggio della valutazione.") },
+    };
+  }
+}
+
+/**
+ * Compatibilità per link legacy /recensione?azienda=<id> su Cloudflare Pages Functions.
+ */
+export async function handlePublicVerifyCompanyForReview(
+  queryFn: ReviewInviteQueryFn,
+  aziendaId: string
+): Promise<ReviewInviteHttpResult> {
+  const cleanId = String(aziendaId || "").trim();
+  if (!cleanId) {
+    return {
+      status: 200,
+      body: {
+        registered: false,
+        reason: "missing_id",
+        detail: "Link recensione incompleto: nessuna azienda specificata.",
+      },
+    };
+  }
+  try {
+    const resolved = await resolvePublicCompanyForReview(queryFn, cleanId);
+    if (!resolved.found || !resolved.company) {
+      return {
+        status: 200,
+        body: {
+          registered: false,
+          reason: "not_found",
+          detail: "Questo link di recensione non è valido o non è più disponibile.",
+        },
+      };
+    }
+    if (!resolved.active) {
+      return {
+        status: 200,
+        body: {
+          registered: false,
+          reason: "inactive",
+          detail: "Questa scheda non è al momento attiva per ricevere nuove valutazioni.",
+        },
+      };
+    }
+    return {
+      status: 200,
+      body: {
+        registered: true,
+        azienda: {
+          id: resolved.company.id,
+          nome: resolved.company.nome,
+          categorie: resolved.company.categorie.slice(0, 3),
+          zone: resolved.company.zone.slice(0, 3),
+          logo: resolved.company.logo,
+          is_verified: resolved.company.is_verified,
+        },
+      },
+    };
+  } catch (err) {
+    return {
+      status: 500,
+      body: {
+        registered: false,
+        reason: "error",
+        detail: sanitizePgError(err, "Impossibile verificare il link in questo momento."),
+      },
+    };
+  }
+}

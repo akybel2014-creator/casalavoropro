@@ -132,6 +132,13 @@ import {
   handleAdminGetCategories,
   handleAdminUpdateCategory,
 } from "./admin-categories.ts";
+import {
+  handleAdminCreateReviewInvite,
+  handleAdminListReviewInvites,
+  handleAdminRevokeReviewInvite,
+  handlePublicGetReviewInvite,
+  handlePublicSubmitReviewInvite,
+} from "./review-invites.ts";
 
 export const apiRouter = express.Router();
 
@@ -1112,6 +1119,43 @@ apiRouter.post("/platform-reviews", requireAuth, async (req: AuthedRequest, res)
   };
   db.platform_reviews.unshift(doc);
   res.status(201).json({ ok: true, item: doc });
+});
+
+// ---------- INVITI RECENSIONE DIRETTA TRAMITE LINK WHATSAPP (NO LOGIN) ----------
+
+apiRouter.get("/review-invites/:token", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isNeonConfigured()) {
+    res.status(503).json({
+      valid: false,
+      reason: "unavailable",
+      detail: "Servizio momentaneamente non disponibile.",
+    });
+    return;
+  }
+  const result = await handlePublicGetReviewInvite(neonQuery, String(req.params.token || ""));
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.post("/review-invites/:token", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isNeonConfigured()) {
+    res.status(503).json({
+      valid: false,
+      reason: "unavailable",
+      detail: "Servizio momentaneamente non disponibile.",
+    });
+    return;
+  }
+  const fwd = String(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.ip || "");
+  const clientIp = fwd.split(",")[0]?.trim() || "";
+  const result = await handlePublicSubmitReviewInvite(
+    neonQuery,
+    String(req.params.token || ""),
+    req.body || {},
+    clientIp
+  );
+  res.status(result.status).json(result.body);
 });
 
 // ---------- VERIFICA AZIENDA PER LINK RECENSIONE ----------
@@ -11590,6 +11634,44 @@ apiRouter.delete("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, a
       reassign_to: String(req.query?.reassign_to || req.body?.reassign_to || ""),
     }
   );
+  res.status(result.status).json(result.body);
+});
+
+// Gestione admin inviti recensione diretta tramite link WhatsApp
+apiRouter.get("/admin/aziende/:azienda_id/review-invites", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminListReviewInvites(neonQuery, String(req.params.azienda_id || ""));
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.post("/admin/aziende/:azienda_id/review-invites", requireAdminAccess, async (req: AuthedRequest, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const origin = resolveBaseAppOrigin(getRequestOriginForEmail(req));
+  const createdBy = req.user?.email || "admin";
+  const result = await handleAdminCreateReviewInvite(
+    neonQuery,
+    String(req.params.azienda_id || ""),
+    req.body || {},
+    { origin, createdBy }
+  );
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.delete("/admin/review-invites/:invite_id", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminRevokeReviewInvite(neonQuery, String(req.params.invite_id || ""));
   res.status(result.status).json(result.body);
 });
 

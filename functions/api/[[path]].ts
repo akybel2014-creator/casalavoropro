@@ -114,6 +114,14 @@ import {
   handleAdminGetCategories,
   handleAdminUpdateCategory,
 } from "../../server/admin-categories.ts";
+import {
+  handleAdminCreateReviewInvite,
+  handleAdminListReviewInvites,
+  handleAdminRevokeReviewInvite,
+  handlePublicGetReviewInvite,
+  handlePublicSubmitReviewInvite,
+  handlePublicVerifyCompanyForReview,
+} from "../../server/review-invites.ts";
 
 interface CloudflarePagesContext {
   request: Request;
@@ -1393,6 +1401,102 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
       }
       return jsonRes({ detail: "Endpoint categorie admin non trovato." }, 404);
+    }
+
+    // 1c. Inviti recensione diretta tramite link WhatsApp (pubblici protetti da token, no login)
+    const reviewInviteMatch = path.match(/^\/review-invites\/([^/]+)$/);
+    if (reviewInviteMatch && (method === "GET" || method === "POST")) {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes(
+          { valid: false, reason: "unavailable", detail: "Servizio momentaneamente non disponibile." },
+          503,
+          new Headers({ "Cache-Control": "no-store" })
+        );
+      }
+      const rawToken = decodeURIComponent(reviewInviteMatch[1] || "");
+      if (method === "GET") {
+        const result = await handlePublicGetReviewInvite(edgeQuery, rawToken);
+        return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
+      }
+      const body = await readJsonBody(req);
+      const clientIp = String(
+        req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || ""
+      )
+        .split(",")[0]
+        ?.trim() || "";
+      const result = await handlePublicSubmitReviewInvite(edgeQuery, rawToken, body, clientIp);
+      return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
+    }
+
+    // Compatibilità verifica azienda per link recensione legacy (/recensione?azienda=...)
+    if (method === "GET" && path === "/recensioni/verifica-azienda") {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes(
+          { registered: false, reason: "unavailable", detail: "Servizio momentaneamente non disponibile." },
+          503,
+          new Headers({ "Cache-Control": "no-store" })
+        );
+      }
+      const azId = String(
+        url.searchParams.get("azienda_id") ||
+          url.searchParams.get("azienda") ||
+          url.searchParams.get("aziendaId") ||
+          ""
+      ).trim();
+      const result = await handlePublicVerifyCompanyForReview(edgeQuery, azId);
+      return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
+    }
+
+    // Gestione admin inviti recensione diretta per azienda
+    const adminAzReviewInvitesMatch = path.match(/^\/admin\/aziende\/([^/]+)\/review-invites$/);
+    if (adminAzReviewInvitesMatch && (method === "GET" || method === "POST")) {
+      const user = await getAuthedUser(req, url).catch(() => null);
+      if (!isAdminAuthorizedEdge(req, user)) {
+        return jsonRes(
+          {
+            detail: user
+              ? "Accesso negato: area riservata esclusivamente all'amministratore."
+              : "Accesso amministratore richiesto.",
+          },
+          user ? 403 : 401
+        );
+      }
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." }, 503);
+      }
+      const azId = decodeURIComponent(adminAzReviewInvitesMatch[1] || "");
+      if (method === "GET") {
+        const result = await handleAdminListReviewInvites(edgeQuery, azId);
+        return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
+      }
+      const body = await readJsonBody(req);
+      const origin = resolveBaseAppOrigin(req.headers.get("origin") || url.origin);
+      const result = await handleAdminCreateReviewInvite(edgeQuery, azId, body, {
+        origin,
+        createdBy: user?.email || "admin",
+      });
+      return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
+    }
+
+    const adminRevokeReviewInviteMatch = path.match(/^\/admin\/review-invites\/([^/]+)$/);
+    if (adminRevokeReviewInviteMatch && method === "DELETE") {
+      const user = await getAuthedUser(req, url).catch(() => null);
+      if (!isAdminAuthorizedEdge(req, user)) {
+        return jsonRes(
+          {
+            detail: user
+              ? "Accesso negato: area riservata esclusivamente all'amministratore."
+              : "Accesso amministratore richiesto.",
+          },
+          user ? 403 : 401
+        );
+      }
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." }, 503);
+      }
+      const invId = decodeURIComponent(adminRevokeReviewInviteMatch[1] || "");
+      const result = await handleAdminRevokeReviewInvite(edgeQuery, invId);
+      return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
     }
 
     // 2. Admin Neon Import & Diagnostics

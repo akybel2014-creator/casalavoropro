@@ -214,6 +214,7 @@ function AppRoutes() {
                 <Route path="blog/:slug" element={<Blog />} />
                 <Route path="ristrutturazioni" element={<Ristrutturazioni />} />
                 <Route path="recensione" element={<RecensioneAzienda />} />
+                <Route path="recensione/:token" element={<RecensioneAzienda />} />
                 <Route path="*" element={<NotFound />} />
             </Route>
             <Route path="login" element={<Login />} />

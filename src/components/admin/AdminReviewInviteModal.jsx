@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+    Ban,
+    CheckCircle2,
+    Copy,
+    Link2,
+    Loader2,
+    MessageCircle,
+    RefreshCw,
+    Sparkles,
+    X,
+} from "lucide-react";
+import { api, formatApiError } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const STATUS_LABELS = {
+    active: { label: "Attivo", cls: "border-emerald-400/35 bg-emerald-500/15 text-emerald-300" },
+    used: { label: "Usato", cls: "border-sky-400/35 bg-sky-500/15 text-sky-300" },
+    expired: { label: "Scaduto", cls: "border-amber-400/35 bg-amber-500/15 text-amber-300" },
+    revoked: { label: "Revocato", cls: "border-red-400/35 bg-red-500/15 text-red-300" },
+};
+
+export default function AdminReviewInviteModal({
+    company,
+    adminHeaders,
+    onUnauthorized,
+    onClose,
+}) {
+    const [locale, setLocale] = useState("it");
+    const [recipientName, setRecipientName] = useState("");
+    const [phone, setPhone] = useState("");
+    const [expiresInDays, setExpiresInDays] = useState("30");
+    const [maxUses, setMaxUses] = useState("1");
+    const [consentVerified, setConsentVerified] = useState(true);
+
+    const [creating, setCreating] = useState(false);
+    const [createdResult, setCreatedResult] = useState(null);
+
+    const [invites, setInvites] = useState([]);
+    const [loadingList, setLoadingList] = useState(false);
+    const [revokingId, setRevokingId] = useState(null);
+
+    const companyId = String(company?.id || "").trim();
+
+    const loadInvites = useCallback(async () => {
+        if (!companyId) return;
+        setLoadingList(true);
+        try {
+            const { data } = await api.get(
+                `/admin/aziende/${encodeURIComponent(companyId)}/review-invites`,
+                { headers: adminHeaders() }
+            );
+            setInvites(Array.isArray(data?.items) ? data.items : []);
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+        } finally {
+            setLoadingList(false);
+        }
+    }, [companyId, adminHeaders, onUnauthorized]);
+
+    useEffect(() => {
+        setCreatedResult(null);
+        setRecipientName("");
+        setPhone(String(company?.whatsapp || company?.telefono || "").trim());
+        loadInvites();
+    }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    if (!company) return null;
+
+    const handleCopy = async (text, label) => {
+        try {
+            await navigator.clipboard.writeText(String(text || ""));
+            toast.success(`${label} copiato negli appunti.`);
+        } catch {
+            toast.error("Impossibile copiare automaticamente: seleziona il testo e copialo.");
+        }
+    };
+
+    const handleGenerate = async (e) => {
+        e.preventDefault();
+        if (!consentVerified) {
+            toast.error("Conferma il consenso verificato prima di generare il link.");
+            return;
+        }
+        setCreating(true);
+        try {
+            const { data } = await api.post(
+                `/admin/aziende/${encodeURIComponent(companyId)}/review-invites`,
+                {
+                    locale,
+                    recipient_name: recipientName.trim() || undefined,
+                    phone: phone.trim() || undefined,
+                    expires_in_days: Number(expiresInDays),
+                    max_uses: Number(maxUses),
+                    consent_verified: true,
+                },
+                { headers: adminHeaders() }
+            );
+            setCreatedResult(data);
+            toast.success("Link diretto di recensione generato.");
+            await loadInvites();
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+            toast.error(formatApiError(err));
+        } finally {
+            setCreating(false);
+        }
+    };
+
+    const handleRevoke = async (inviteId) => {
+        setRevokingId(inviteId);
+        try {
+            await api.delete(`/admin/review-invites/${encodeURIComponent(inviteId)}`, {
+                headers: adminHeaders(),
+            });
+            toast.success("Invito disattivato.");
+            await loadInvites();
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+            toast.error(formatApiError(err));
+        } finally {
+            setRevokingId(null);
+        }
+    };
+
+    return (
+        <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Genera link recensione WhatsApp"
+            data-testid="admin-review-invite-modal"
+        >
+            <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl border border-white/15 bg-navy-800 shadow-2xl">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-white/10 bg-navy-800/95 px-6 py-4 backdrop-blur">
+                    <div className="min-w-0">
+                        <h3 className="font-display font-bold text-lg text-white flex items-center gap-2 truncate">
+                            <Link2 className="h-5 w-5 text-brand shrink-0" />
+                            <span>Link recensione diretta WhatsApp</span>
+                        </h3>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                            {company.nome} · Nessun login richiesto per il cliente
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Chiudi"
+                        className="rounded-xl p-2 text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                    >
+                        <X className="h-5 w-5" />
+                    </button>
+                </div>
+
+                <div className="p-6 space-y-6">
+                    <form onSubmit={handleGenerate} className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="ri-recipient" className="text-slate-300 text-xs">
+                                    Nome / riferimento cliente (opzionale)
+                                </Label>
+                                <Input
+                                    id="ri-recipient"
+                                    value={recipientName}
+                                    onChange={(e) => setRecipientName(e.target.value)}
+                                    placeholder="Es. Marco"
+                                    maxLength={80}
+                                    className="bg-navy border-white/15 text-white text-sm"
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="ri-phone" className="text-slate-300 text-xs">
+                                    Numero WhatsApp destinatario (opzionale)
+                                </Label>
+                                <Input
+                                    id="ri-phone"
+                                    value={phone}
+                                    onChange={(e) => setPhone(e.target.value)}
+                                    placeholder="Es. +39 333 1234567"
+                                    className="bg-navy border-white/15 text-white text-sm"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300 text-xs">Lingua link e testo</Label>
+                                <Select value={locale} onValueChange={setLocale}>
+                                    <SelectTrigger className="bg-navy border-white/15 text-white text-sm">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-800 border-white/15 text-white">
+                                        <SelectItem value="it">Italiano (IT)</SelectItem>
+                                        <SelectItem value="es">Español (ES)</SelectItem>
+                                        <SelectItem value="en">English (EN)</SelectItem>
+                                        <SelectItem value="pt">Português (PT)</SelectItem>
+                                        <SelectItem value="fr">Français (FR)</SelectItem>
+                                        <SelectItem value="de">Deutsch (DE)</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300 text-xs">Scadenza</Label>
+                                <Select value={expiresInDays} onValueChange={setExpiresInDays}>
+                                    <SelectTrigger className="bg-navy border-white/15 text-white text-sm">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-800 border-white/15 text-white">
+                                        <SelectItem value="7">7 giorni</SelectItem>
+                                        <SelectItem value="14">14 giorni</SelectItem>
+                                        <SelectItem value="30">30 giorni</SelectItem>
+                                        <SelectItem value="90">90 giorni</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-300 text-xs">Utilizzi massimi</Label>
+                                <Select value={maxUses} onValueChange={setMaxUses}>
+                                    <SelectTrigger className="bg-navy border-white/15 text-white text-sm">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-navy-800 border-white/15 text-white">
+                                        <SelectItem value="1">1 (uso singolo)</SelectItem>
+                                        <SelectItem value="3">3 utilizzi</SelectItem>
+                                        <SelectItem value="5">5 utilizzi</SelectItem>
+                                        <SelectItem value="10">10 utilizzi</SelectItem>
+                                        <SelectItem value="25">25 utilizzi</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        </div>
+
+                        <label className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-navy/60 px-3.5 py-2.5 text-xs text-slate-300 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={consentVerified}
+                                onChange={(e) => setConsentVerified(e.target.checked)}
+                                className="mt-0.5 accent-orange-500"
+                            />
+                            <span>
+                                Confermo che l&apos;azienda è stata inserita con consenso e autorizza l&apos;invio di questo link diretto di recensione.
+                            </span>
+                        </label>
+
+                        <Button
+                            type="submit"
+                            disabled={creating || !consentVerified}
+                            data-testid="admin-review-invite-generate-button"
+                            className="w-full h-10 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold gap-2"
+                        >
+                            {creating ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <Sparkles className="h-4 w-4" />
+                            )}
+                            {creating ? "Generazione…" : "Genera link e testo WhatsApp"}
+                        </Button>
+                    </form>
+
+                    {createdResult && (
+                        <div
+                            className="rounded-2xl border border-emerald-400/35 bg-emerald-500/10 p-4 space-y-3"
+                            data-testid="admin-review-invite-result"
+                        >
+                            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                <span>Link pronto per l&apos;invio</span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-[11px] uppercase tracking-wider text-slate-300">
+                                    Link diretto (no login)
+                                </Label>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Input
+                                        readOnly
+                                        value={createdResult.review_url || ""}
+                                        data-testid="admin-review-invite-url"
+                                        className="flex-1 min-w-[200px] bg-navy border-white/15 text-brand font-mono text-xs"
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleCopy(createdResult.review_url, "Link")}
+                                        data-testid="admin-review-invite-copy-link"
+                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand gap-1.5"
+                                    >
+                                        <Copy className="h-3.5 w-3.5" />
+                                        Copia link
+                                    </Button>
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-[11px] uppercase tracking-wider text-slate-300">
+                                    Testo pronto per WhatsApp
+                                </Label>
+                                <Textarea
+                                    readOnly
+                                    rows={4}
+                                    value={createdResult.whatsapp_message || ""}
+                                    data-testid="admin-review-invite-message"
+                                    className="bg-navy border-white/15 text-slate-100 text-xs"
+                                />
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleCopy(createdResult.whatsapp_message, "Testo WhatsApp")}
+                                        data-testid="admin-review-invite-copy-message"
+                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 gap-1.5"
+                                    >
+                                        <Copy className="h-3.5 w-3.5 text-emerald-300" />
+                                        Copia testo WhatsApp
+                                    </Button>
+                                    <a
+                                        href={createdResult.whatsapp_url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 h-8 gap-1.5 transition-colors"
+                                    >
+                                        <MessageCircle className="h-3.5 w-3.5" />
+                                        Apri su WhatsApp
+                                    </a>
+                                    {createdResult.whatsapp_share_any_url &&
+                                        createdResult.whatsapp_share_any_url !== createdResult.whatsapp_url && (
+                                            <a
+                                                href={createdResult.whatsapp_share_any_url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold px-3 h-8 gap-1.5 transition-colors"
+                                            >
+                                                <MessageCircle className="h-3.5 w-3.5" />
+                                                Scegli contatto
+                                            </a>
+                                        )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Storico inviti per questa azienda */}
+                    <div className="space-y-2.5 pt-2 border-t border-white/10">
+                        <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                                Inviti generati ({invites.length})
+                            </h4>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={loadInvites}
+                                className="h-7 text-xs text-slate-300 hover:text-white gap-1"
+                            >
+                                <RefreshCw className={`h-3 w-3 ${loadingList ? "animate-spin" : ""}`} />
+                                Aggiorna
+                            </Button>
+                        </div>
+
+                        {loadingList && invites.length === 0 ? (
+                            <p className="text-xs text-slate-500">Caricamento inviti…</p>
+                        ) : invites.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                                Nessun link diretto ancora generato per questa azienda.
+                            </p>
+                        ) : (
+                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                                {invites.map((inv) => {
+                                    const badge = STATUS_LABELS[inv.status] || STATUS_LABELS.expired;
+                                    const canRevoke = inv.status === "active";
+                                    return (
+                                        <div
+                                            key={inv.id}
+                                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-navy/60 px-3 py-2 text-xs"
+                                        >
+                                            <div className="min-w-0 space-y-0.5">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
+                                                        {badge.label}
+                                                    </span>
+                                                    <span className="font-mono text-slate-300">
+                                                        …{inv.token_hint}
+                                                    </span>
+                                                    <span className="text-slate-400 uppercase text-[10px]">
+                                                        {inv.locale}
+                                                    </span>
+                                                    {inv.recipient_name && (
+                                                        <span className="text-white font-medium truncate">
+                                                            {inv.recipient_name}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[11px] text-slate-500">
+                                                    Usi: {inv.uses_count}/{inv.max_uses} · Scade:{" "}
+                                                    {inv.expires_at
+                                                        ? new Date(inv.expires_at).toLocaleDateString("it-IT")
+                                                        : "—"}
+                                                </p>
+                                            </div>
+                                            {canRevoke && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    disabled={revokingId === inv.id}
+                                                    onClick={() => handleRevoke(inv.id)}
+                                                    className="h-7 px-2 text-[11px] text-red-300 hover:text-red-200 hover:bg-red-500/15 gap-1"
+                                                >
+                                                    {revokingId === inv.id ? (
+                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                    ) : (
+                                                        <Ban className="h-3 w-3" />
+                                                    )}
+                                                    Revoca
+                                                </Button>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}

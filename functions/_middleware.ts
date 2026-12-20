@@ -138,7 +138,8 @@ function isPrivateRoute(cleanPath: string): boolean {
     cleanPath.startsWith("/payment") ||
     cleanPath === "/cambia-password" ||
     cleanPath === "/imposta-password" ||
-    cleanPath === "/reset-password"
+    cleanPath === "/reset-password" ||
+    cleanPath.startsWith("/recensione")
   );
 }
 

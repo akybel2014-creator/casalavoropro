@@ -1,405 +1,667 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
-    AlertTriangle,
     ArrowLeft,
     CheckCircle2,
     Loader2,
-    LogIn,
     MapPin,
+    MessageSquareText,
     ShieldCheck,
     Star,
-    UserPlus,
+    Tag,
 } from "lucide-react";
-import { api, formatApiError } from "@/lib/api";
-import { useAuth } from "@/context/AuthContext";
+import { api } from "@/lib/api";
+import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AziendaAvatar } from "@/components/AziendaUi";
 
+const COPY = {
+    it: {
+        backHome: "Torna alla home",
+        backCompany: "Vai alla scheda azienda",
+        loadingTitle: "Caricamento invito in corso…",
+        loadingSub: "Un attimo, stiamo preparando il modulo di valutazione.",
+        invalidEyebrow: "Invito non disponibile",
+        invalidTitle: "Link di recensione non valido o scaduto",
+        invalidGeneric:
+            "Questo link potrebbe essere già stato utilizzato, disattivato oppure scaduto. Puoi tornare alla home di CasaLavoroPRO.",
+        usedTitle: "Valutazione già inviata",
+        usedBody: "Questo link di recensione è già stato utilizzato. Grazie per aver condiviso la tua esperienza.",
+        expiredTitle: "Link di recensione scaduto",
+        expiredBody: "Il periodo di validità di questo link è terminato. Richiedi eventualmente un nuovo invito all'azienda.",
+        revokedTitle: "Link non più attivo",
+        revokedBody: "Questo invito non è più attivo. Puoi tornare alla home di CasaLavoroPRO.",
+        eyebrow: "Valutazione rapida · senza registrazione",
+        subtitle: "Bastano pochi secondi per lasciare la tua valutazione a stelle. Il commento è facoltativo.",
+        ratingLabel: "La tua valutazione (1–5 stelle) *",
+        ratingHint: "Seleziona da 1 a 5 stelle",
+        ratingValue: (n) => `${n} / 5 stelle`,
+        starAria: (n) => `${n} ${n === 1 ? "stella" : "stelle"}`,
+        nameLabel: "Nome o riferimento",
+        optional: "facoltativo",
+        namePlaceholder: "Es. Marco",
+        commentLabel: "Commento sulla tua esperienza",
+        commentPlaceholder: "Se vuoi, scrivi una breve nota sul lavoro svolto o sul servizio…",
+        submit: "Invia valutazione",
+        submitting: "Invio in corso…",
+        needRating: "Seleziona una valutazione da 1 a 5 stelle prima di inviare.",
+        submitError: "Non è stato possibile salvare la valutazione in questo momento. Riprova tra poco.",
+        successEyebrow: "Grazie per il tuo feedback",
+        successTitle: (nome) => `Valutazione inviata per ${nome}`,
+        successBody: (n) =>
+            `La tua valutazione (${n}/5 stelle) è stata registrata correttamente su CasaLavoroPRO.`,
+        verified: "Verificata",
+        noLoginNote: "Nessun account richiesto. I tuoi dati di accesso non vengono mai richiesti.",
+    },
+    es: {
+        backHome: "Volver al inicio",
+        backCompany: "Ver ficha de la empresa",
+        loadingTitle: "Cargando invitación…",
+        loadingSub: "Un momento, estamos preparando el formulario de valoración.",
+        invalidEyebrow: "Invitación no disponible",
+        invalidTitle: "Enlace de reseña no válido o caducado",
+        invalidGeneric:
+            "Es posible que este enlace ya se haya utilizado, se haya desactivado o haya caducado.",
+        usedTitle: "Valoración ya enviada",
+        usedBody: "Este enlace ya se ha utilizado. Gracias por compartir tu experiencia.",
+        expiredTitle: "Enlace de reseña caducado",
+        expiredBody: "Este enlace ha caducado. Puedes solicitar una nueva invitación si lo necesitas.",
+        revokedTitle: "Enlace desactivado",
+        revokedBody: "Esta invitación ya no está activa. Puedes volver al inicio de CasaLavoroPRO.",
+        eyebrow: "Valoración rápida · sin registro",
+        subtitle: "Solo tarda unos segundos dejar tu puntuación. El comentario es opcional.",
+        ratingLabel: "Tu valoración (1–5 estrellas) *",
+        ratingHint: "Selecciona de 1 a 5 estrellas",
+        ratingValue: (n) => `${n} / 5 estrellas`,
+        starAria: (n) => `${n} ${n === 1 ? "estrella" : "estrellas"}`,
+        nameLabel: "Nombre o referencia",
+        optional: "opcional",
+        namePlaceholder: "Ej. Carlos",
+        commentLabel: "Comentario sobre tu experiencia",
+        commentPlaceholder: "Si quieres, añade una breve nota sobre el servicio…",
+        submit: "Enviar valoración",
+        submitting: "Enviando…",
+        needRating: "Selecciona una valoración de 1 a 5 estrellas antes de enviar.",
+        submitError: "No se pudo guardar la valoración ahora mismo. Inténtalo de nuevo en unos instantes.",
+        successEyebrow: "Gracias por tu opinión",
+        successTitle: (nome) => `Valoración enviada para ${nome}`,
+        successBody: (n) =>
+            `Tu valoración (${n}/5 estrellas) se ha registrado correctamente en CasaLavoroPRO.`,
+        verified: "Verificada",
+        noLoginNote: "No necesitas registrarte ni iniciar sesión.",
+    },
+    en: {
+        backHome: "Back to home",
+        backCompany: "View company profile",
+        loadingTitle: "Loading your invite…",
+        loadingSub: "One moment, we are preparing the rating form.",
+        invalidEyebrow: "Invite unavailable",
+        invalidTitle: "Review link invalid or expired",
+        invalidGeneric: "This link may have already been used, deactivated, or expired.",
+        usedTitle: "Rating already submitted",
+        usedBody: "This review link has already been used. Thank you for sharing your feedback.",
+        expiredTitle: "Review link expired",
+        expiredBody: "This link has expired. Feel free to request a fresh invite from the company.",
+        revokedTitle: "Link no longer active",
+        revokedBody: "This review invite is no longer active. You can return to CasaLavoroPRO home.",
+        eyebrow: "Quick rating · no sign-up required",
+        subtitle: "Leave a star rating in seconds. Adding a comment is completely optional.",
+        ratingLabel: "Your rating (1–5 stars) *",
+        ratingHint: "Select 1 to 5 stars",
+        ratingValue: (n) => `${n} / 5 stars`,
+        starAria: (n) => `${n} ${n === 1 ? "star" : "stars"}`,
+        nameLabel: "Name or reference",
+        optional: "optional",
+        namePlaceholder: "e.g. Alex",
+        commentLabel: "Comment about your experience",
+        commentPlaceholder: "Optionally write a short note about the service…",
+        submit: "Submit rating",
+        submitting: "Submitting…",
+        needRating: "Please select a rating from 1 to 5 stars before submitting.",
+        submitError: "We could not save your rating right now. Please try again shortly.",
+        successEyebrow: "Thank you for your feedback",
+        successTitle: (nome) => `Rating submitted for ${nome}`,
+        successBody: (n) =>
+            `Your rating (${n}/5 stars) has been recorded on CasaLavoroPRO.`,
+        verified: "Verified",
+        noLoginNote: "No account or login required.",
+    },
+    pt: {
+        backHome: "Voltar ao início",
+        backCompany: "Ver perfil da empresa",
+        loadingTitle: "A carregar convite…",
+        loadingSub: "Um momento, estamos a preparar o formulário de avaliação.",
+        invalidEyebrow: "Convite indisponível",
+        invalidTitle: "Link de avaliação inválido ou expirado",
+        invalidGeneric: "Este link pode já ter sido utilizado, desativado ou expirado.",
+        usedTitle: "Avaliação já enviada",
+        usedBody: "Este link já foi utilizado. Obrigado por partilhar a sua experiência.",
+        expiredTitle: "Link de avaliação expirado",
+        expiredBody: "Este link expirou. Pode pedir um novo convite à empresa se necessário.",
+        revokedTitle: "Link desativado",
+        revokedBody: "Este convite já não está ativo. Pode voltar ao início do CasaLavoroPRO.",
+        eyebrow: "Avaliação rápida · sem registo",
+        subtitle: "Demora apenas alguns segundos a deixar a sua pontuação. O comentário é opcional.",
+        ratingLabel: "A sua avaliação (1–5 estrelas) *",
+        ratingHint: "Selecione de 1 a 5 estrelas",
+        ratingValue: (n) => `${n} / 5 estrelas`,
+        starAria: (n) => `${n} ${n === 1 ? "estrela" : "estrelas"}`,
+        nameLabel: "Nome ou referência",
+        optional: "opcional",
+        namePlaceholder: "Ex. João",
+        commentLabel: "Comentário sobre a experiência",
+        commentPlaceholder: "Se quiser, escreva uma breve nota sobre o serviço…",
+        submit: "Enviar avaliação",
+        submitting: "A enviar…",
+        needRating: "Selecione uma avaliação de 1 a 5 estrelas antes de enviar.",
+        submitError: "Não foi possível guardar a avaliação agora. Tente novamente em breve.",
+        successEyebrow: "Obrigado pela sua opinião",
+        successTitle: (nome) => `Avaliação enviada para ${nome}`,
+        successBody: (n) =>
+            `A sua avaliação (${n}/5 estrelas) foi registada corretamente no CasaLavoroPRO.`,
+        verified: "Verificada",
+        noLoginNote: "Não é necessário criar conta nem iniciar sessão.",
+    },
+    fr: {
+        backHome: "Retour à l'accueil",
+        backCompany: "Voir la fiche entreprise",
+        loadingTitle: "Chargement de l'invitation…",
+        loadingSub: "Un instant, nous préparons le formulaire d'évaluation.",
+        invalidEyebrow: "Invitation indisponible",
+        invalidTitle: "Lien d'avis invalide ou expiré",
+        invalidGeneric: "Ce lien a peut-être déjà été utilisé, désactivé ou a expiré.",
+        usedTitle: "Avis déjà envoyé",
+        usedBody: "Ce lien a déjà été utilisé. Merci d'avoir partagé votre expérience.",
+        expiredTitle: "Lien d'avis expiré",
+        expiredBody: "Ce lien a expiré. Vous pouvez demander une nouvelle invitation si besoin.",
+        revokedTitle: "Lien désactivé",
+        revokedBody: "Cette invitation n'est plus active. Vous pouvez revenir à l'accueil CasaLavoroPRO.",
+        eyebrow: "Évaluation rapide · sans inscription",
+        subtitle: "Quelques secondes suffisent pour laisser une note. Le commentaire est facultatif.",
+        ratingLabel: "Votre note (1–5 étoiles) *",
+        ratingHint: "Sélectionnez de 1 à 5 étoiles",
+        ratingValue: (n) => `${n} / 5 étoiles`,
+        starAria: (n) => `${n} ${n === 1 ? "étoile" : "étoiles"}`,
+        nameLabel: "Nom ou référence",
+        optional: "facultatif",
+        namePlaceholder: "Ex. Marc",
+        commentLabel: "Commentaire sur votre expérience",
+        commentPlaceholder: "Ajoutez si vous le souhaitez une courte note sur le service…",
+        submit: "Envoyer l'avis",
+        submitting: "Envoi en cours…",
+        needRating: "Sélectionnez une note de 1 à 5 étoiles avant d'envoyer.",
+        submitError: "Impossible d'enregistrer votre avis pour le moment. Réessayez bientôt.",
+        successEyebrow: "Merci pour votre retour",
+        successTitle: (nome) => `Avis envoyé pour ${nome}`,
+        successBody: (n) =>
+            `Votre note (${n}/5 étoiles) a bien été enregistrée sur CasaLavoroPRO.`,
+        verified: "Vérifiée",
+        noLoginNote: "Aucun compte ni connexion requis.",
+    },
+    de: {
+        backHome: "Zur Startseite",
+        backCompany: "Zum Unternehmensprofil",
+        loadingTitle: "Einladung wird geladen…",
+        loadingSub: "Einen Moment, wir bereiten das Bewertungsformular vor.",
+        invalidEyebrow: "Einladung nicht verfügbar",
+        invalidTitle: "Bewertungslink ungültig oder abgelaufen",
+        invalidGeneric:
+            "Dieser Link wurde möglicherweise bereits verwendet, deaktiviert oder ist abgelaufen.",
+        usedTitle: "Bewertung bereits gesendet",
+        usedBody: "Dieser Bewertungslink wurde bereits genutzt. Vielen Dank für Ihr Feedback.",
+        expiredTitle: "Bewertungslink abgelaufen",
+        expiredBody: "Dieser Link ist abgelaufen. Fordern Sie bei Bedarf eine neue Einladung an.",
+        revokedTitle: "Link nicht mehr aktiv",
+        revokedBody: "Diese Einladung ist nicht mehr aktiv. Sie können zur Startseite zurückkehren.",
+        eyebrow: "Schnellbewertung · ohne Registrierung",
+        subtitle: "In wenigen Sekunden Sterne vergeben. Ein Kommentar ist freiwillig.",
+        ratingLabel: "Ihre Bewertung (1–5 Sterne) *",
+        ratingHint: "Bitte 1 bis 5 Sterne wählen",
+        ratingValue: (n) => `${n} / 5 Sterne`,
+        starAria: (n) => `${n} ${n === 1 ? "Stern" : "Sterne"}`,
+        nameLabel: "Name oder Referenz",
+        optional: "optional",
+        namePlaceholder: "z. B. Thomas",
+        commentLabel: "Kommentar zu Ihrer Erfahrung",
+        commentPlaceholder: "Optional eine kurze Notiz zur ausgeführten Leistung…",
+        submit: "Bewertung absenden",
+        submitting: "Wird gesendet…",
+        needRating: "Bitte wählen Sie vor dem Absenden 1 bis 5 Sterne aus.",
+        submitError: "Die Bewertung konnte momentan nicht gespeichert werden. Bitte versuchen Sie es gleich erneut.",
+        successEyebrow: "Vielen Dank für Ihr Feedback",
+        successTitle: (nome) => `Bewertung für ${nome} gesendet`,
+        successBody: (n) =>
+            `Ihre Bewertung (${n}/5 Sterne) wurde erfolgreich auf CasaLavoroPRO gespeichert.`,
+        verified: "Verifiziert",
+        noLoginNote: "Kein Konto und keine Anmeldung erforderlich.",
+    },
+};
+
+function resolveNeutralErrorCopy(copy, reason) {
+    if (reason === "already_used") {
+        return { title: copy.usedTitle, body: copy.usedBody };
+    }
+    if (reason === "expired") {
+        return { title: copy.expiredTitle, body: copy.expiredBody };
+    }
+    if (reason === "revoked") {
+        return { title: copy.revokedTitle, body: copy.revokedBody };
+    }
+    return { title: copy.invalidTitle, body: copy.invalidGeneric };
+}
+
+function sanitizePublicErrorMessage(rawMessage, fallback) {
+    const msg = String(rawMessage || "").trim();
+    if (!msg) return fallback;
+    if (/endpoint\s+api\s+non\s+trovato|404|not\s+found|route/i.test(msg)) {
+        return fallback;
+    }
+    return msg;
+}
+
 export default function RecensioneAzienda() {
+    const { token: tokenParam } = useParams();
     const [searchParams] = useSearchParams();
-    const aziendaIdParam = String(
+    const { lang, localizePath } = useLanguage();
+    const copy = COPY[lang] || COPY.it;
+
+    const cleanToken = String(tokenParam || searchParams.get("token") || "").trim();
+    const legacyAziendaId = String(
         searchParams.get("azienda") || searchParams.get("aziendaId") || searchParams.get("azienda_id") || ""
     ).trim();
-    const { user } = useAuth();
+    const isTokenFlow = Boolean(cleanToken);
 
     const [checking, setChecking] = useState(true);
-    const [verifiedCompany, setVerifiedCompany] = useState(null);
-    const [verifyError, setVerifyError] = useState("");
+    const [company, setCompany] = useState(null);
+    const [errorState, setErrorState] = useState(null); // { title, body }
 
     const [rating, setRating] = useState(null);
+    const [hoverRating, setHoverRating] = useState(0);
     const [authorName, setAuthorName] = useState("");
-    const [serviceCategory, setServiceCategory] = useState("");
-    const [location, setLocation] = useState("");
     const [comment, setComment] = useState("");
+    const [websiteTrap, setWebsiteTrap] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [submittedReview, setSubmittedReview] = useState(null);
 
-    const authorInputRef = useRef(null);
-    const commentInputRef = useRef(null);
-
-    useEffect(() => {
-        if (user?.name && !authorName) {
-            setAuthorName(String(user.name).trim());
-        }
-    }, [user, authorName]);
+    const commentRef = useRef(null);
 
     useEffect(() => {
         let alive = true;
         setChecking(true);
-        setVerifiedCompany(null);
-        setVerifyError("");
+        setCompany(null);
+        setErrorState(null);
         setSubmittedReview(null);
 
-        if (!aziendaIdParam) {
+        if (isTokenFlow) {
+            api.get(`/review-invites/${encodeURIComponent(cleanToken)}`)
+                .then(({ data }) => {
+                    if (!alive) return;
+                    if (data?.valid && data?.azienda?.id) {
+                        setCompany(data.azienda);
+                        if (data?.invite?.recipient_name) {
+                            setAuthorName((prev) => prev || String(data.invite.recipient_name));
+                        }
+                    } else {
+                        setErrorState(resolveNeutralErrorCopy(copy, data?.reason));
+                    }
+                })
+                .catch((err) => {
+                    if (!alive) return;
+                    const reason = err?.response?.data?.reason;
+                    setErrorState(resolveNeutralErrorCopy(copy, reason));
+                })
+                .finally(() => {
+                    if (alive) setChecking(false);
+                });
+        } else if (legacyAziendaId) {
+            api.get(`/recensioni/verifica-azienda?azienda_id=${encodeURIComponent(legacyAziendaId)}`)
+                .then(({ data }) => {
+                    if (!alive) return;
+                    if (data?.registered && data?.azienda?.id) {
+                        setCompany(data.azienda);
+                    } else {
+                        setErrorState({
+                            title: copy.invalidTitle,
+                            body: copy.invalidGeneric,
+                        });
+                    }
+                })
+                .catch(() => {
+                    if (!alive) return;
+                    setErrorState({
+                        title: copy.invalidTitle,
+                        body: copy.invalidGeneric,
+                    });
+                })
+                .finally(() => {
+                    if (alive) setChecking(false);
+                });
+        } else {
             setChecking(false);
-            setVerifyError("Link recensione incompleto: nessuna azienda registrata è stata specificata.");
-            return () => {
-                alive = false;
-            };
-        }
-
-        api.get(`/recensioni/verifica-azienda?azienda_id=${encodeURIComponent(aziendaIdParam)}`)
-            .then(({ data }) => {
-                if (!alive) return;
-                if (data?.registered && data?.azienda?.id) {
-                    setVerifiedCompany(data.azienda);
-                } else {
-                    setVerifyError(
-                        data?.detail ||
-                            "Questa azienda non risulta registrata o attiva su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni."
-                    );
-                }
-            })
-            .catch((err) => {
-                if (!alive) return;
-                setVerifyError(
-                    formatApiError(err) ||
-                        "Impossibile verificare l'iscrizione dell'azienda. Solo le aziende registrate possono ricevere recensioni."
-                );
-            })
-            .finally(() => {
-                if (alive) setChecking(false);
+            setErrorState({
+                title: copy.invalidTitle,
+                body: copy.invalidGeneric,
             });
+        }
 
         return () => {
             alive = false;
         };
-    }, [aziendaIdParam]);
-
-    useEffect(() => {
-        if (!checking && verifiedCompany && !submittedReview) {
-            const timer = setTimeout(() => {
-                if (user?.name && commentInputRef.current) {
-                    commentInputRef.current.focus();
-                } else if (authorInputRef.current) {
-                    authorInputRef.current.focus();
-                }
-            }, 120);
-            return () => clearTimeout(timer);
-        }
-        return undefined;
-    }, [checking, verifiedCompany, submittedReview, user]);
+    }, [cleanToken, legacyAziendaId, isTokenFlow]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!verifiedCompany?.id) return;
+        if (!company?.id) return;
         if (!rating || rating < 1 || rating > 5) {
-            toast.error("Seleziona una valutazione da 1 a 5 stelle prima di inviare.");
-            return;
-        }
-        const cleanAuthor = authorName.trim();
-        if (cleanAuthor.length < 2) {
-            toast.error("Inserisci il tuo nome (minimo 2 caratteri).");
-            authorInputRef.current?.focus();
-            return;
-        }
-        const cleanComment = comment.trim();
-        if (cleanComment.length < 5) {
-            toast.error("Scrivi almeno 5 caratteri per descrivere la tua esperienza.");
-            commentInputRef.current?.focus();
+            toast.error(copy.needRating);
             return;
         }
 
         setSubmitting(true);
         try {
-            const { data } = await api.post(`/aziende/${encodeURIComponent(verifiedCompany.id)}/recensioni`, {
-                author_name: cleanAuthor,
-                rating,
-                comment: cleanComment,
-                service_category: serviceCategory.trim() || undefined,
-                location: location.trim() || undefined,
-            });
-            setSubmittedReview(data?.item || { author_name: cleanAuthor, rating, comment: cleanComment });
-            toast.success("Recensione pubblicata con successo.");
+            if (isTokenFlow) {
+                const { data } = await api.post(`/review-invites/${encodeURIComponent(cleanToken)}`, {
+                    rating,
+                    comment: comment.trim(),
+                    author_name: authorName.trim(),
+                    website: websiteTrap,
+                });
+                setSubmittedReview(
+                    data?.item || {
+                        rating,
+                        comment: comment.trim(),
+                        author_name: authorName.trim(),
+                    }
+                );
+            } else {
+                const fallbackAuthor = authorName.trim() || "Cliente";
+                const fallbackComment = comment.trim() || `Valutazione ${rating}/5 stelle.`;
+                const { data } = await api.post(`/aziende/${encodeURIComponent(company.id)}/recensioni`, {
+                    author_name: fallbackAuthor,
+                    rating,
+                    comment: fallbackComment,
+                });
+                setSubmittedReview(
+                    data?.item || {
+                        rating,
+                        comment: comment.trim(),
+                        author_name: fallbackAuthor,
+                    }
+                );
+            }
         } catch (err) {
-            toast.error(formatApiError(err));
+            const status = err?.response?.status;
+            const reason = err?.response?.data?.reason;
+            if (status === 410 || status === 404 || reason === "already_used" || reason === "expired" || reason === "revoked") {
+                setErrorState(resolveNeutralErrorCopy(copy, reason));
+                setCompany(null);
+            } else {
+                toast.error(sanitizePublicErrorMessage(err?.response?.data?.detail, copy.submitError));
+            }
         } finally {
             setSubmitting(false);
         }
     };
 
+    const categoriesLabel = Array.isArray(company?.categorie)
+        ? company.categorie.filter(Boolean).slice(0, 2).join(" · ")
+        : "";
+    const zonesLabel = Array.isArray(company?.zone)
+        ? company.zone.filter(Boolean).slice(0, 3).join(", ")
+        : "";
+
+    const activeStarValue = hoverRating || rating || 0;
+
     return (
         <div className="bg-navy min-h-screen pt-28 sm:pt-32 pb-20" data-testid="recensione-azienda-page">
-            <div className="max-w-2xl mx-auto px-4 sm:px-6">
-                <Link
-                    to={verifiedCompany?.id ? `/aziende/${encodeURIComponent(verifiedCompany.id)}` : "/"}
-                    className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-brand transition-colors"
-                >
-                    <ArrowLeft className="h-4 w-4" />
-                    {verifiedCompany?.id ? "Torna alla scheda azienda" : "Torna alla home"}
-                </Link>
-
+            <div className="max-w-xl mx-auto px-4 sm:px-6">
                 {checking ? (
                     <div
-                        className="mt-6 rounded-3xl border border-white/10 bg-navy-700/70 p-8 text-center"
+                        className="rounded-3xl border border-white/10 bg-navy-700/70 p-8 sm:p-10 text-center"
                         data-testid="recensione-verifica-loading"
                     >
                         <Loader2 className="h-8 w-8 text-brand animate-spin mx-auto" />
                         <p className="mt-4 font-display font-bold text-lg text-white">
-                            Verifica azienda su CasaLavoroPRO…
+                            {copy.loadingTitle}
                         </p>
-                        <p className="mt-1 text-sm text-slate-400">
-                            Controlliamo che il profilo sia regolarmente registrato e attivo.
+                        <p className="mt-1.5 text-sm text-slate-400">
+                            {copy.loadingSub}
                         </p>
                     </div>
-                ) : !verifiedCompany ? (
+                ) : !company ? (
                     <div
-                        className="mt-6 rounded-3xl border border-brand/35 bg-navy-700/80 p-6 sm:p-8"
-                        data-testid="recensione-azienda-non-registrata"
+                        className="rounded-3xl border border-white/10 bg-navy-700/80 p-6 sm:p-8 text-center"
+                        data-testid="recensione-invite-unavailable"
                     >
-                        <div className="flex items-start gap-4">
-                            <div className="h-11 w-11 shrink-0 rounded-2xl bg-brand/15 border border-brand/30 flex items-center justify-center">
-                                <AlertTriangle className="h-5 w-5 text-brand" />
-                            </div>
-                            <div className="min-w-0">
-                                <p className="text-xs uppercase tracking-[0.2em] font-semibold text-brand">
-                                    Verifica richiesta
-                                </p>
-                                <h1 className="mt-1 font-display font-black text-xl sm:text-2xl text-white">
-                                    Azienda non registrata o non attiva
-                                </h1>
-                                <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                                    {verifyError ||
-                                        "Solo le aziende e gli artigiani registrati su CasaLavoroPRO possono ricevere recensioni tramite link diretto."}
-                                </p>
-                            </div>
+                        <div className="mx-auto h-12 w-12 rounded-2xl bg-brand/15 border border-brand/30 flex items-center justify-center">
+                            <MessageSquareText className="h-5 w-5 text-brand" />
                         </div>
-
-                        <div className="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center gap-3">
-                            <Link to="/registrati?type=company">
-                                <Button className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold gap-2">
-                                    <UserPlus className="h-4 w-4" />
-                                    Registra la tua azienda
-                                </Button>
-                            </Link>
-                            <Link to="/login">
+                        <p className="mt-4 text-xs uppercase tracking-[0.2em] font-semibold text-brand">
+                            {copy.invalidEyebrow}
+                        </p>
+                        <h1 className="mt-2 font-display font-black text-xl sm:text-2xl text-white">
+                            {errorState?.title || copy.invalidTitle}
+                        </h1>
+                        <p className="mt-2.5 text-sm text-slate-300 leading-relaxed max-w-md mx-auto">
+                            {errorState?.body || copy.invalidGeneric}
+                        </p>
+                        <div className="mt-7">
+                            <Link to={localizePath("/")}>
                                 <Button
-                                    variant="outline"
-                                    className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand gap-2"
+                                    data-testid="recensione-back-home-button"
+                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6 gap-2"
                                 >
-                                    <LogIn className="h-4 w-4" />
-                                    Accedi
+                                    <ArrowLeft className="h-4 w-4" />
+                                    {copy.backHome}
                                 </Button>
-                            </Link>
-                            <Link to="/" className="text-sm text-slate-400 hover:text-white ml-auto">
-                                Torna alla home
                             </Link>
                         </div>
                     </div>
                 ) : submittedReview ? (
                     <div
-                        className="mt-6 rounded-3xl border border-brand/35 bg-navy-700/80 p-6 sm:p-8"
+                        className="rounded-3xl border border-brand/35 bg-navy-700/80 p-6 sm:p-8 text-center"
                         data-testid="recensione-azienda-success"
                     >
-                        <div className="flex items-start gap-4">
-                            <div className="h-11 w-11 shrink-0 rounded-2xl bg-brand/15 border border-brand/30 flex items-center justify-center">
-                                <CheckCircle2 className="h-6 w-6 text-brand" />
-                            </div>
-                            <div>
-                                <p className="text-xs uppercase tracking-[0.2em] font-semibold text-brand">
-                                    Grazie per il tuo feedback
-                                </p>
-                                <h1 className="mt-1 font-display font-black text-2xl text-white">
-                                    Recensione pubblicata per {verifiedCompany.nome}
-                                </h1>
-                                <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                                    La tua valutazione ({submittedReview.rating}/5 stelle) è ora visibile sulla scheda pubblica dell'azienda.
-                                </p>
-                            </div>
+                        <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center">
+                            <CheckCircle2 className="h-7 w-7 text-emerald-400" />
                         </div>
-                        <div className="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center gap-3">
-                            <Link to={`/aziende/${encodeURIComponent(verifiedCompany.id)}`}>
+                        <p className="mt-4 text-xs uppercase tracking-[0.2em] font-semibold text-emerald-300">
+                            {copy.successEyebrow}
+                        </p>
+                        <h1 className="mt-2 font-display font-black text-2xl text-white">
+                            {copy.successTitle(company.nome)}
+                        </h1>
+                        <div className="mt-4 inline-flex items-center gap-1 rounded-2xl border border-brand/30 bg-brand/10 px-4 py-2">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                                <Star
+                                    key={n}
+                                    className={`h-5 w-5 ${
+                                        n <= Number(submittedReview.rating || 0)
+                                            ? "text-brand fill-current"
+                                            : "text-slate-600"
+                                    }`}
+                                />
+                            ))}
+                        </div>
+                        <p className="mt-3 text-sm text-slate-300 leading-relaxed max-w-md mx-auto">
+                            {copy.successBody(submittedReview.rating)}
+                        </p>
+                        {submittedReview.comment && (
+                            <p className="mt-3 rounded-2xl border border-white/10 bg-navy/60 px-4 py-3 text-sm text-slate-200 italic max-w-md mx-auto">
+                                "{submittedReview.comment}"
+                            </p>
+                        )}
+                        <div className="mt-7 pt-5 border-t border-white/10 flex flex-wrap items-center justify-center gap-3">
+                            <Link to={localizePath(`/aziende/${encodeURIComponent(company.id)}`)}>
                                 <Button className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold">
-                                    Vai alla scheda azienda
+                                    {copy.backCompany}
                                 </Button>
                             </Link>
-                            <Link to="/">
+                            <Link to={localizePath("/")}>
                                 <Button
                                     variant="outline"
                                     className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand"
                                 >
-                                    Torna alla home
+                                    {copy.backHome}
                                 </Button>
                             </Link>
                         </div>
                     </div>
                 ) : (
                     <div
-                        className="mt-6 rounded-3xl border border-white/10 bg-navy-700/75 p-6 sm:p-8"
+                        className="rounded-3xl border border-white/10 bg-navy-700/80 p-6 sm:p-8 shadow-2xl"
                         data-testid="recensione-azienda-form-card"
                     >
+                        {/* Intestazione essenziale azienda */}
                         <div className="flex items-center gap-4 pb-5 border-b border-white/10">
-                            <AziendaAvatar a={verifiedCompany} size="md" />
+                            <AziendaAvatar a={company} size="md" />
                             <div className="min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                    <h1 className="font-display font-black text-xl sm:text-2xl text-white truncate">
-                                        {verifiedCompany.nome}
+                                    <h1 className="font-display font-black text-xl sm:text-2xl text-white break-words">
+                                        {company.nome}
                                     </h1>
-                                    {verifiedCompany.is_verified && (
+                                    {company.is_verified && (
                                         <span className="inline-flex items-center gap-1 rounded-md border border-brand/35 bg-brand/15 px-2 py-0.5 text-[11px] font-semibold text-brand">
-                                            <ShieldCheck className="h-3.5 w-3.5" /> Verificata
+                                            <ShieldCheck className="h-3.5 w-3.5" /> {copy.verified}
                                         </span>
                                     )}
                                 </div>
-                                {Array.isArray(verifiedCompany.zone) && verifiedCompany.zone.length > 0 && (
-                                    <p className="mt-1 text-xs text-slate-400 flex items-center gap-1">
-                                        <MapPin className="h-3.5 w-3.5 text-brand shrink-0" />
-                                        {verifiedCompany.zone.slice(0, 3).join(", ")}
-                                    </p>
-                                )}
+                                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                                    {categoriesLabel && (
+                                        <span className="inline-flex items-center gap-1">
+                                            <Tag className="h-3.5 w-3.5 text-brand shrink-0" />
+                                            {categoriesLabel}
+                                        </span>
+                                    )}
+                                    {zonesLabel && (
+                                        <span className="inline-flex items-center gap-1">
+                                            <MapPin className="h-3.5 w-3.5 text-brand shrink-0" />
+                                            {zonesLabel}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
                         <form onSubmit={handleSubmit} className="mt-6 space-y-5" data-testid="recensione-azienda-form">
                             <div>
-                                <p className="text-xs uppercase tracking-[0.18em] font-semibold text-brand">
-                                    Lascia una recensione
+                                <p className="text-[11px] uppercase tracking-[0.18em] font-semibold text-brand">
+                                    {copy.eyebrow}
                                 </p>
                                 <p className="mt-1 text-sm text-slate-300">
-                                    Racconta la tua esperienza con questa azienda su CasaLavoroPRO.
+                                    {copy.subtitle}
                                 </p>
                             </div>
 
+                            {/* Honeypot invisibile anti-bot */}
+                            <input
+                                type="text"
+                                name="website"
+                                value={websiteTrap}
+                                onChange={(e) => setWebsiteTrap(e.target.value)}
+                                tabIndex={-1}
+                                autoComplete="off"
+                                aria-hidden="true"
+                                className="hidden"
+                            />
+
+                            {/* Selettore stelle (1-5 obbligatorio) */}
                             <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-2">
-                                    Valutazione da 1 a 5 stelle *
+                                <label className="block text-xs font-semibold text-slate-200 mb-2.5">
+                                    {copy.ratingLabel}
                                 </label>
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div
+                                    className="flex flex-wrap items-center gap-2"
+                                    onMouseLeave={() => setHoverRating(0)}
+                                >
                                     {[1, 2, 3, 4, 5].map((starVal) => {
-                                        const active = rating !== null && starVal <= rating;
+                                        const active = starVal <= activeStarValue;
                                         return (
                                             <button
                                                 key={starVal}
                                                 type="button"
                                                 onClick={() => setRating(starVal)}
-                                                aria-label={`${starVal} ${starVal === 1 ? "stella" : "stelle"}`}
+                                                onMouseEnter={() => setHoverRating(starVal)}
+                                                aria-label={copy.starAria(starVal)}
+                                                aria-pressed={rating === starVal}
                                                 data-testid={`recensione-star-${starVal}`}
-                                                className={`inline-flex items-center justify-center h-10 w-10 rounded-xl border transition-colors ${
+                                                className={`inline-flex items-center justify-center h-12 w-12 rounded-2xl border transition-all active:scale-95 ${
                                                     active
-                                                        ? "border-brand bg-brand/20 text-brand"
+                                                        ? "border-brand bg-brand/20 text-brand shadow-lg shadow-orange-500/15"
                                                         : "border-white/15 bg-navy/70 text-slate-500 hover:border-brand/50 hover:text-brand"
                                                 }`}
                                             >
-                                                <Star className={`h-5 w-5 ${active ? "fill-current" : ""}`} />
+                                                <Star className={`h-6 w-6 ${active ? "fill-current" : ""}`} />
                                             </button>
                                         );
                                     })}
-                                    <span className="ml-2 text-xs font-semibold text-slate-300" data-testid="recensione-star-label">
-                                        {rating ? `${rating} / 5 stelle` : "Seleziona il punteggio"}
+                                    <span
+                                        className="ml-1 text-xs font-semibold text-slate-300"
+                                        data-testid="recensione-star-label"
+                                    >
+                                        {rating ? copy.ratingValue(rating) : copy.ratingHint}
                                     </span>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <label htmlFor="rev-author" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                        Il tuo nome *
-                                    </label>
-                                    <Input
-                                        id="rev-author"
-                                        ref={authorInputRef}
-                                        value={authorName}
-                                        onChange={(e) => setAuthorName(e.target.value)}
-                                        placeholder="Es. Marco Bianchi"
-                                        data-testid="recensione-author-input"
-                                        className="bg-navy border-white/15 text-white placeholder:text-slate-500"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="rev-location" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                        Città o zona <span className="text-slate-500 font-normal">(facoltativo)</span>
-                                    </label>
-                                    <Input
-                                        id="rev-location"
-                                        value={location}
-                                        onChange={(e) => setLocation(e.target.value)}
-                                        placeholder="Es. Vicenza"
-                                        data-testid="recensione-location-input"
-                                        className="bg-navy border-white/15 text-white placeholder:text-slate-500"
-                                    />
-                                </div>
-                            </div>
-
+                            {/* Commento opzionale */}
                             <div>
-                                <label htmlFor="rev-service" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                    Lavoro o servizio svolto <span className="text-slate-500 font-normal">(facoltativo)</span>
-                                </label>
-                                <Input
-                                    id="rev-service"
-                                    value={serviceCategory}
-                                    onChange={(e) => setServiceCategory(e.target.value)}
-                                    placeholder="Es. Ristrutturazione bagno, noleggio miniescavatore"
-                                    data-testid="recensione-service-input"
-                                    className="bg-navy border-white/15 text-white placeholder:text-slate-500"
-                                />
-                            </div>
-
-                            <div>
-                                <label htmlFor="rev-comment" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                    La tua recensione *
+                                <label htmlFor="rev-comment" className="block text-xs font-semibold text-slate-200 mb-1.5">
+                                    {copy.commentLabel}{" "}
+                                    <span className="text-slate-500 font-normal">({copy.optional})</span>
                                 </label>
                                 <Textarea
                                     id="rev-comment"
-                                    ref={commentInputRef}
-                                    rows={4}
+                                    ref={commentRef}
+                                    rows={3}
+                                    maxLength={1800}
                                     value={comment}
                                     onChange={(e) => setComment(e.target.value)}
-                                    placeholder="Descrivi puntualità, qualità del lavoro, trasparenza del preventivo o noleggio..."
+                                    placeholder={copy.commentPlaceholder}
                                     data-testid="recensione-comment-input"
                                     className="bg-navy border-white/15 text-white placeholder:text-slate-500"
                                 />
                             </div>
 
-                            <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
-                                <Link to={`/aziende/${encodeURIComponent(verifiedCompany.id)}`}>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        className="rounded-xl text-slate-300 hover:text-white"
-                                    >
-                                        Annulla
-                                    </Button>
-                                </Link>
-                                <Button
-                                    type="submit"
-                                    disabled={submitting}
-                                    data-testid="recensione-submit-button"
-                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6"
-                                >
-                                    {submitting ? (
-                                        <>
-                                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                            Invio in corso…
-                                        </>
-                                    ) : (
-                                        "Pubblica recensione"
-                                    )}
-                                </Button>
+                            {/* Nome / riferimento opzionale */}
+                            <div>
+                                <label htmlFor="rev-author" className="block text-xs font-semibold text-slate-200 mb-1.5">
+                                    {copy.nameLabel}{" "}
+                                    <span className="text-slate-500 font-normal">({copy.optional})</span>
+                                </label>
+                                <Input
+                                    id="rev-author"
+                                    maxLength={80}
+                                    value={authorName}
+                                    onChange={(e) => setAuthorName(e.target.value)}
+                                    placeholder={copy.namePlaceholder}
+                                    data-testid="recensione-author-input"
+                                    className="bg-navy border-white/15 text-white placeholder:text-slate-500"
+                                />
                             </div>
+
+                            <Button
+                                type="submit"
+                                disabled={submitting || !rating}
+                                data-testid="recensione-submit-button"
+                                className="w-full h-11 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold shadow-lg shadow-orange-500/20"
+                            >
+                                {submitting ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                        {copy.submitting}
+                                    </>
+                                ) : (
+                                    copy.submit
+                                )}
+                            </Button>
+
+                            <p className="text-center text-[11px] text-slate-500">
+                                {copy.noLoginNote}
+                            </p>
                         </form>
                     </div>
                 )}

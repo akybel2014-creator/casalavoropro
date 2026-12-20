@@ -12,6 +12,7 @@ import {
     EyeOff,
     ImagePlus,
     KeyRound,
+    Link2,
     Loader2,
     Mail,
     MapPin,
@@ -52,6 +53,7 @@ import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import LocationPicker from "@/components/LocationPicker";
 import AziendaNoleggioSection, { revokeNoleggioDraftPreviews } from "@/components/admin/AziendaNoleggioSection";
 import AziendaProdottiSection, { revokeProdottoDraftPreviews } from "@/components/admin/AziendaProdottiSection";
+import AdminReviewInviteModal from "@/components/admin/AdminReviewInviteModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -300,6 +302,7 @@ export default function AdminAziendePanel({
     const [savedCredentials, setSavedCredentials] = useState(null);
     const [sendingWelcomeBusy, setSendingWelcomeBusy] = useState(false);
     const [sendingReviewEmailId, setSendingReviewEmailId] = useState(null);
+    const [reviewInviteCompany, setReviewInviteCompany] = useState(null);
 
     const [annunciMeta, setAnnunciMeta] = useState(DEFAULT_ANNUNCI_META);
     const [noleggioExpanded, setNoleggioExpanded] = useState(false);
@@ -2904,6 +2907,19 @@ export default function AdminAziendePanel({
                                                                     type="button"
                                                                     size="sm"
                                                                     variant="outline"
+                                                                    onClick={() => setReviewInviteCompany(az)}
+                                                                    data-testid={`admin-azienda-review-invite-${az.id}`}
+                                                                    title={`Genera link diretto recensione WhatsApp (no login) per ${az.nome}`}
+                                                                    className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs h-8 px-2.5 gap-1 font-semibold"
+                                                                >
+                                                                    <Link2 className="h-3.5 w-3.5" />
+                                                                    Link recensione
+                                                                </Button>
+
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
                                                                     disabled={!hasEmail || isEmailBusy}
                                                                     onClick={() => handleSendReviewRequestEmail(az)}
                                                                     data-testid={`admin-azienda-email-review-${az.id}`}
@@ -4369,6 +4385,17 @@ export default function AdminAziendePanel({
                                                         type="button"
                                                         size="sm"
                                                         variant="outline"
+                                                        onClick={() => setReviewInviteCompany(modalCompany)}
+                                                        data-testid="admin-modal-review-invite"
+                                                        className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs h-9 px-3 gap-1.5 font-semibold"
+                                                    >
+                                                        <Link2 className="h-3.5 w-3.5" />
+                                                        Genera link recensione
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
                                                         disabled={!hasEmail || isEmailBusy}
                                                         onClick={() => handleSendReviewRequestEmail(modalCompany)}
                                                         data-testid="admin-modal-email-review"
@@ -4414,6 +4441,15 @@ export default function AdminAziendePanel({
                         </form>
                     </div>
                 </div>
+            )}
+
+            {reviewInviteCompany && (
+                <AdminReviewInviteModal
+                    company={reviewInviteCompany}
+                    adminHeaders={adminHeaders}
+                    onUnauthorized={onUnauthorized}
+                    onClose={() => setReviewInviteCompany(null)}
+                />
             )}
         </div>
     );

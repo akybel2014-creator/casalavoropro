@@ -2506,6 +2506,41 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_categorie_servizi_attiva_ordine ON categorie_servizi (attiva, ordine, nome)`,
   `CREATE INDEX IF NOT EXISTS idx_sottocategorie_servizi_cat_ordine ON sottocategorie_servizi (categoria_slug, attiva, ordine, nome)`,
   `CREATE INDEX IF NOT EXISTS idx_categorie_prodotti_attiva_sort ON categorie_prodotti (attiva, depth, sort_order, id)`,
+  `CREATE TABLE IF NOT EXISTS review_invites (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash TEXT NOT NULL UNIQUE,
+    token_hint TEXT NOT NULL DEFAULT '',
+    azienda_id TEXT NOT NULL,
+    azienda_nome TEXT,
+    recipient_name TEXT,
+    label TEXT,
+    locale TEXT NOT NULL DEFAULT 'it',
+    consent_verified BOOLEAN NOT NULL DEFAULT TRUE,
+    max_uses INTEGER NOT NULL DEFAULT 1 CHECK (max_uses >= 1 AND max_uses <= 100),
+    uses_count INTEGER NOT NULL DEFAULT 0 CHECK (uses_count >= 0),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'used', 'revoked', 'expired')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_invites_azienda_status ON review_invites (azienda_id, status, expires_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash ON review_invites (token_hash)`,
+  `CREATE TABLE IF NOT EXISTS review_invite_submissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
+    review_id TEXT,
+    ip_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_invite ON review_invite_submissions (invite_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_ip ON review_invite_submissions (ip_hash, created_at DESC)`,
+  `ALTER TABLE company_reviews
+    ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'direct',
+    ADD COLUMN IF NOT EXISTS invite_id UUID,
+    ADD COLUMN IF NOT EXISTS consent_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+  `CREATE INDEX IF NOT EXISTS idx_company_reviews_invite_id ON company_reviews (invite_id) WHERE invite_id IS NOT NULL`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 

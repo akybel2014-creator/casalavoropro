@@ -4232,6 +4232,7 @@ const normCatName = (s: string) =>
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
     .trim();
 
 export const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
@@ -4296,32 +4297,86 @@ export const HOME_CATEGORY_SYNONYM_MAP: Record<string, string> = {
   "investigatore privato": "Altri Servizi",
 };
 
-export function aggregateCategoryCounts(rows: Array<{ categorie?: unknown; categoria?: unknown }>) {
-  const counts: Record<string, number> = {};
+export function aggregateCategoryCounts(
+  rows: Array<{ categorie?: unknown; categoria?: unknown }>,
+  activeServiceCategories?: ReadonlyArray<string | { nome?: unknown; name?: unknown }>
+) {
+  const countsByNorm = new Map<string, { label: string; count: number }>();
   const cardCounts: Record<string, number> = {};
+  const activeByNorm = new Map<string, string>();
+
   for (const c of HOME_CATEGORY_CARD_LIST) {
     cardCounts[c] = 0;
+  }
+
+  for (const entry of activeServiceCategories || []) {
+    const rawName = typeof entry === "string" ? entry : entry?.nome ?? entry?.name ?? "";
+    const cleanName = String(rawName).replace(/\s+/g, " ").trim();
+    if (!cleanName) continue;
+    const key = normCatName(cleanName);
+    if (!key) continue;
+    if (!activeByNorm.has(key)) {
+      activeByNorm.set(key, cleanName);
+    }
+    if (!Object.prototype.hasOwnProperty.call(cardCounts, cleanName)) {
+      cardCounts[cleanName] = 0;
+    }
   }
 
   for (const row of rows || []) {
     const cats = normalizeTextArray(row?.categorie ?? row?.categoria);
     const effectiveCats = cats.length > 0 ? cats : ["Altri Servizi"];
-    const seenRaw = new Set<string>();
+    const seenRawNorm = new Set<string>();
     const seenCards = new Set<string>();
 
     for (const rawCat of effectiveCats) {
-      const trimmed = rawCat.trim();
+      const trimmed = String(rawCat || "").replace(/\s+/g, " ").trim();
       if (!trimmed) continue;
-      if (!seenRaw.has(trimmed)) {
-        seenRaw.add(trimmed);
-        counts[trimmed] = (counts[trimmed] || 0) + 1;
+      const normKey = normCatName(trimmed);
+      if (!normKey) continue;
+
+      const canonicalActive = activeByNorm.get(normKey);
+      if (!seenRawNorm.has(normKey)) {
+        seenRawNorm.add(normKey);
+        const existing = countsByNorm.get(normKey);
+        if (existing) {
+          existing.count += 1;
+          if (canonicalActive) existing.label = canonicalActive;
+        } else {
+          countsByNorm.set(normKey, {
+            label: canonicalActive || trimmed,
+            count: 1,
+          });
+        }
       }
-      const mappedCard = HOME_CATEGORY_SYNONYM_MAP[normCatName(trimmed)] || "Altri Servizi";
+
+      const mappedCard = canonicalActive || HOME_CATEGORY_SYNONYM_MAP[normKey] || "Altri Servizi";
       if (!seenCards.has(mappedCard)) {
         seenCards.add(mappedCard);
         cardCounts[mappedCard] = (cardCounts[mappedCard] || 0) + 1;
       }
     }
+  }
+
+  // Garanzia di sicurezza: nessuna categoria attiva in public.categorie_servizi o card nota
+  // resta bloccata a 0 se compare nei conteggi raw (confronto trim/case-insensitive).
+  for (const [normKey, activeName] of activeByNorm.entries()) {
+    const rawEntry = countsByNorm.get(normKey);
+    if (rawEntry && rawEntry.count > 0 && (cardCounts[activeName] || 0) === 0) {
+      cardCounts[activeName] = rawEntry.count;
+    }
+  }
+  for (const c of HOME_CATEGORY_CARD_LIST) {
+    const normKey = normCatName(c);
+    const rawEntry = countsByNorm.get(normKey);
+    if (rawEntry && rawEntry.count > 0 && (cardCounts[c] || 0) === 0) {
+      cardCounts[c] = rawEntry.count;
+    }
+  }
+
+  const counts: Record<string, number> = {};
+  for (const entry of countsByNorm.values()) {
+    counts[entry.label] = (counts[entry.label] || 0) + entry.count;
   }
 
   return {

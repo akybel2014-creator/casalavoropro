@@ -21,7 +21,7 @@ import {
     SERVICE_CATEGORIES,
     resolveCanonicalCategory,
 } from "@/lib/serviceCategories";
-import { useServiceCategories } from "@/lib/useCategories";
+import { CATEGORIES_UPDATED_EVENT, useServiceCategories } from "@/lib/useCategories";
 import { useLanguage } from "@/context/LanguageContext";
 
 export { SERVICE_CATEGORIES };
@@ -47,13 +47,20 @@ export const CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => ({
     subcategories: c.subcategories,
 }));
 
-// Normalizza i nomi categoria (minuscolo, senza accenti) per allineare card e dati reali.
-const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+// Normalizza i nomi categoria (minuscolo, senza accenti, spazi compatti) per allineare card e dati reali.
+const norm = (s) =>
+    String(s || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
 
 export default function CategoryGrid() {
     const { t, localizePath } = useLanguage();
     const { categories: liveCategories } = useServiceCategories();
     const [counts, setCounts] = useState({});
+    const [rawCounts, setRawCounts] = useState({});
     const [altriCount, setAltriCount] = useState(0);
     const [totalCount, setTotalCount] = useState(0);
 
@@ -77,30 +84,69 @@ export default function CategoryGrid() {
         return list;
     })();
 
-    const loadCounts = useCallback(async () => {
-        const lookup = {};
+    const loadCounts = useCallback(async ({ force = false } = {}) => {
+        const cardLookup = {};
+        const rawLookup = {};
+        const staticKeys = new Set();
+        const displayedKeys = new Set();
+
         for (const cat of CATEGORIES) {
-            lookup[norm(cat.name)] = 0;
+            const key = norm(cat.name);
+            cardLookup[key] = 0;
+            staticKeys.add(key);
+            displayedKeys.add(key);
         }
+        for (const rawName of liveCategories || []) {
+            const key = norm(rawName);
+            if (key) displayedKeys.add(key);
+        }
+
         try {
-            const { data } = await api.get("/aziende/categorie-count");
-            const sourceMap =
-                data?.card_counts && typeof data.card_counts === "object" && Object.keys(data.card_counts).length > 0
-                    ? data.card_counts
-                    : data?.counts || {};
+            const url = force ? `/aziende/categorie-count?_t=${Date.now()}` : "/aziende/categorie-count";
+            const reqCfg = force ? { headers: { "Cache-Control": "no-cache" } } : undefined;
+            const { data } = await api.get(url, reqCfg);
+
+            const hasCardCounts =
+                data?.card_counts && typeof data.card_counts === "object" && Object.keys(data.card_counts).length > 0;
+            const rawSource = data?.counts && typeof data.counts === "object" ? data.counts : {};
+            const cardSource = hasCardCounts ? data.card_counts : rawSource;
+
+            Object.entries(rawSource).forEach(([k, v]) => {
+                const key = norm(k);
+                if (!key) return;
+                rawLookup[key] = (rawLookup[key] || 0) + Number(v || 0);
+            });
+
             let otherCount = 0;
-            Object.entries(sourceMap).forEach(([k, v]) => {
+            Object.entries(cardSource).forEach(([k, v]) => {
                 const nVal = Number(v || 0);
-                const canonical = resolveCanonicalCategory(k) || k;
-                const key = norm(canonical);
-                if (Object.prototype.hasOwnProperty.call(lookup, key)) {
-                    lookup[key] = (lookup[key] || 0) + nVal;
+                const directKey = norm(k);
+                if (!directKey) return;
+
+                if (displayedKeys.has(directKey)) {
+                    cardLookup[directKey] = (cardLookup[directKey] || 0) + nVal;
+                    return;
+                }
+
+                const canonical = resolveCanonicalCategory(k);
+                const canonicalKey = norm(canonical);
+                if (canonicalKey && staticKeys.has(canonicalKey)) {
+                    cardLookup[canonicalKey] = (cardLookup[canonicalKey] || 0) + nVal;
                 } else {
-                    lookup[key] = (lookup[key] || 0) + nVal;
+                    cardLookup[directKey] = (cardLookup[directKey] || 0) + nVal;
                     otherCount += nVal;
                 }
             });
-            setCounts(lookup);
+
+            // Fallback per eventuali categorie attive con conteggio presente solo in `counts` (case/trim-insensitive)
+            for (const key of displayedKeys) {
+                if ((cardLookup[key] || 0) === 0 && (rawLookup[key] || 0) > 0) {
+                    cardLookup[key] = rawLookup[key];
+                }
+            }
+
+            setCounts(cardLookup);
+            setRawCounts(rawLookup);
             setAltriCount(otherCount);
             setTotalCount(Number(data?.totale || 0));
             return;
@@ -114,41 +160,62 @@ export default function CategoryGrid() {
             let otherCount = 0;
             for (const row of rows) {
                 const cats = Array.isArray(row?.categorie) && row.categorie.length > 0 ? row.categorie : ["Altri Servizi"];
-                const seen = new Set();
+                const seenRaw = new Set();
+                const seenCard = new Set();
                 for (const rawCat of cats) {
-                    const canonical = resolveCanonicalCategory(rawCat);
-                    const key = norm(canonical);
-                    if (key && Object.prototype.hasOwnProperty.call(lookup, key)) {
-                        if (!seen.has(key)) {
-                            seen.add(key);
-                            lookup[key] = (lookup[key] || 0) + 1;
+                    const directKey = norm(rawCat);
+                    if (directKey && !seenRaw.has(directKey)) {
+                        seenRaw.add(directKey);
+                        rawLookup[directKey] = (rawLookup[directKey] || 0) + 1;
+                    }
+                    if (directKey && displayedKeys.has(directKey)) {
+                        if (!seenCard.has(directKey)) {
+                            seenCard.add(directKey);
+                            cardLookup[directKey] = (cardLookup[directKey] || 0) + 1;
                         }
-                    } else if (!seen.has("__altri__")) {
-                        seen.add("__altri__");
+                        continue;
+                    }
+                    const canonical = resolveCanonicalCategory(rawCat);
+                    const canonicalKey = norm(canonical);
+                    if (canonicalKey && staticKeys.has(canonicalKey)) {
+                        if (!seenCard.has(canonicalKey)) {
+                            seenCard.add(canonicalKey);
+                            cardLookup[canonicalKey] = (cardLookup[canonicalKey] || 0) + 1;
+                        }
+                    } else if (!seenCard.has("__altri__")) {
+                        seenCard.add("__altri__");
                         otherCount += 1;
                     }
                 }
             }
-            setCounts(lookup);
+            setCounts(cardLookup);
+            setRawCounts(rawLookup);
             setAltriCount(otherCount);
             setTotalCount(rows.length);
         } catch {
             /* silenzioso */
         }
-    }, []);
+    }, [liveCategories]);
 
     useEffect(() => {
         loadCounts();
 
-        // Eventi locali finestra (stesso tab al submit registrazione azienda con reattività ottimistica immediata)
+        // Eventi locali finestra (stesso tab al submit registrazione/salvataggio azienda)
         const handleNewAziendaEvent = (e) => {
             const az = e?.detail;
-            if (az) {
+            const shouldOptimistic = e?.type === "azienda-registered";
+            if (shouldOptimistic && az) {
                 const cats = Array.isArray(az.categorie) && az.categorie.length > 0 ? az.categorie : [];
+                const liveKeySet = new Set((liveCategories || []).map((name) => norm(name)).filter(Boolean));
                 setCounts((prev) => {
                     const next = { ...prev };
                     const matched = new Set();
                     for (const rawCat of cats) {
+                        const directKey = norm(rawCat);
+                        if (directKey && liveKeySet.has(directKey)) {
+                            matched.add(directKey);
+                            continue;
+                        }
                         const canonical = resolveCanonicalCategory(rawCat);
                         if (canonical) matched.add(norm(canonical));
                     }
@@ -157,12 +224,29 @@ export default function CategoryGrid() {
                     }
                     return next;
                 });
+                setRawCounts((prev) => {
+                    const next = { ...prev };
+                    const seen = new Set();
+                    for (const rawCat of cats) {
+                        const k = norm(rawCat);
+                        if (k && !seen.has(k)) {
+                            seen.add(k);
+                            next[k] = (next[k] || 0) + 1;
+                        }
+                    }
+                    return next;
+                });
             }
-            loadCounts();
+            loadCounts({ force: true });
+        };
+
+        const handleCategoriesUpdated = () => {
+            loadCounts({ force: true });
         };
 
         window.addEventListener("azienda-registered", handleNewAziendaEvent);
         window.addEventListener("aziende-updated", handleNewAziendaEvent);
+        window.addEventListener(CATEGORIES_UPDATED_EVENT, handleCategoriesUpdated);
 
         // Canale broadcast cross-tab
         let bc = null;
@@ -170,9 +254,9 @@ export default function CategoryGrid() {
             bc = new BroadcastChannel("casalavoropro_realtime");
             bc.onmessage = (msg) => {
                 if (msg.data?.type === "AZIENDA_REGISTERED" && msg.data?.payload) {
-                    handleNewAziendaEvent({ detail: msg.data.payload });
-                } else if (msg.data?.type === "AZIENDE_UPDATED") {
-                    loadCounts();
+                    handleNewAziendaEvent({ type: "azienda-registered", detail: msg.data.payload });
+                } else if (msg.data?.type === "AZIENDE_UPDATED" || msg.data?.type === "CATEGORIES_UPDATED") {
+                    loadCounts({ force: true });
                 }
             };
         } catch { /* ignora */ }
@@ -180,9 +264,10 @@ export default function CategoryGrid() {
         return () => {
             window.removeEventListener("azienda-registered", handleNewAziendaEvent);
             window.removeEventListener("aziende-updated", handleNewAziendaEvent);
+            window.removeEventListener(CATEGORIES_UPDATED_EVENT, handleCategoriesUpdated);
             if (bc) bc.close();
         };
-    }, [loadCounts]);
+    }, [loadCounts, liveCategories]);
 
     return (
         <section id="categorie" className="relative bg-navy py-16 sm:py-24 lg:py-32">
@@ -206,7 +291,10 @@ export default function CategoryGrid() {
 
                 <div className="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
                     {displayedCategories.map((c, i) => {
-                        const n = counts[norm(c.name)] || 0;
+                        const key = norm(c.name);
+                        const cardCount = Number(counts[key] || 0);
+                        const fallbackCount = Number(rawCounts[key] || 0);
+                        const n = cardCount > 0 ? cardCount : fallbackCount;
                         const label = `${n} ${n === 1 ? t.categoryGrid.companySingular : t.categoryGrid.companyPlural}`;
                         const displayName = t.categories.service[c.name] || c.name;
                         return (

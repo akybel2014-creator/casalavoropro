@@ -142,6 +142,7 @@ import {
   resolveSafeCompanyLogo,
 } from "./review-invites.ts";
 import {
+  fetchActiveServiceCategoryNames,
   handleGetCategorie,
   handlePostCategorie,
   invalidateCategorieCache,
@@ -655,6 +656,9 @@ function matchesAziendaCategory(azCats: string[], reqCategoria: string): boolean
 
 const HERO_STATS_CACHE_TTL_MS = 45_000;
 let heroStatsCacheExpress: { payload: any; expiresAt: number } | null = null;
+function invalidateHeroStatsCacheExpress() {
+  heroStatsCacheExpress = null;
+}
 
 async function fetchActiveAziendeAndProfiliExpress(dropOwner = true, heroSummaryOnly = false) {
   const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
@@ -740,10 +744,13 @@ apiRouter.get("/locations/search", async (req, res) => {
   res.json(result);
 });
 
-apiRouter.get("/stats/hero", async (_req, res) => {
+apiRouter.get("/stats/hero", async (req, res) => {
   if (isNeonConfigured()) {
+    const bypassCache =
+      Boolean(req.query?._t || req.query?.refresh) ||
+      String(req.headers["cache-control"] || "").toLowerCase().includes("no-cache");
     const now = Date.now();
-    if (heroStatsCacheExpress && heroStatsCacheExpress.expiresAt > now) {
+    if (!bypassCache && heroStatsCacheExpress && heroStatsCacheExpress.expiresAt > now) {
       res.setHeader("Cache-Control", "public, max-age=45, stale-while-revalidate=60");
       res.json(heroStatsCacheExpress.payload);
       return;
@@ -2107,11 +2114,18 @@ apiRouter.post("/imposta-password", async (req, res) => {
 
 // ---------- AZIENDE & GALLERY ----------
 
-apiRouter.get("/aziende/categorie-count", async (_req, res) => {
+apiRouter.get("/aziende/categorie-count", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (isNeonConfigured()) {
     try {
-      const allItems = await fetchActiveAziendeAndProfiliExpress(true);
-      res.json(aggregateCategoryCounts(allItems));
+      const bypassCache =
+        Boolean(req.query?._t || req.query?.refresh) ||
+        String(req.headers["cache-control"] || "").toLowerCase().includes("no-cache");
+      const [allItems, activeCategoryNames] = await Promise.all([
+        fetchActiveAziendeAndProfiliExpress(true),
+        fetchActiveServiceCategoryNames(neonQuery, { bypassCache }),
+      ]);
+      res.json(aggregateCategoryCounts(allItems, activeCategoryNames));
       return;
     } catch (err: any) {
       res
@@ -8461,6 +8475,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         : inserted;
       const mapped = mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false);
       db.aziende.unshift(mapped);
+      invalidateHeroStatsCacheExpress();
 
       const insertedProdotti: any[] = [];
       for (const prod of parsedProdotti) {
@@ -8993,6 +9008,7 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
       }
       const idx = db.aziende.findIndex((a) => a.id === aziendaId);
       if (idx >= 0) db.aziende[idx] = mapped;
+      invalidateHeroStatsCacheExpress();
 
       const insertedProdotti: any[] = [];
       const seenEditProdKeys = new Set<string>();
@@ -9603,6 +9619,7 @@ apiRouter.delete("/admin/aziende/:azienda_id", requireAdminAccess, async (req, r
       const idx = db.aziende.findIndex((a) => a.id === aziendaId);
       if (idx >= 0) db.aziende.splice(idx, 1);
       db.company_reviews = db.company_reviews.filter((r) => r.azienda_id !== aziendaId);
+      invalidateHeroStatsCacheExpress();
       res.json({ ok: true, id: aziendaId });
       return;
     } catch (err: any) {
@@ -11786,6 +11803,9 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         for (const azId of affectedAziendaIds) {
           await recomputeAziendaRatingNeon(azId).catch(() => {});
         }
+      }
+      if (table === "aziende") {
+        invalidateHeroStatsCacheExpress();
       }
       res.json({
         ok: true,

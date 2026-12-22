@@ -75,6 +75,31 @@ function notifyNoleggioUpdated() {
     }
 }
 
+function notifyAziendeUpdated(payload = null, { created = false } = {}) {
+    if (typeof window === "undefined") return;
+    try {
+        window.dispatchEvent(new CustomEvent("aziende-updated", { detail: payload }));
+        if (created) {
+            window.dispatchEvent(new CustomEvent("azienda-registered", { detail: payload }));
+        }
+    } catch {
+        // fallback silenzioso
+    }
+    try {
+        if (typeof window.BroadcastChannel === "function") {
+            const ch = new window.BroadcastChannel("casalavoropro_realtime");
+            ch.postMessage({
+                type: created ? "AZIENDA_REGISTERED" : "AZIENDE_UPDATED",
+                payload,
+                at: Date.now(),
+            });
+            ch.close();
+        }
+    } catch {
+        // fallback silenzioso
+    }
+}
+
 function reviewInitials(name) {
     const parts = String(name || "")
         .trim()
@@ -462,7 +487,9 @@ export default function AdminAziendePanel({
             .catch(() => {
                 if (!cancelled) setLiveServiceCategories(null);
             });
-        api.get("/aziende/categorie-count")
+        api.get(`/aziende/categorie-count?_t=${Date.now()}`, {
+            headers: { "Cache-Control": "no-cache" },
+        })
             .then(({ data }) => {
                 if (cancelled) return;
                 const keys = data?.counts && typeof data.counts === "object" ? Object.keys(data.counts) : [];
@@ -1866,6 +1893,7 @@ export default function AdminAziendePanel({
                           }
                         : prev
                 );
+                notifyAziendeUpdated(responseData?.item || { ...payload, id: savedAziendaId }, { created: wasCreate });
                 await Promise.all([
                     loadNoleggioForCompany(savedAziendaId),
                     loadProdottiForCompany(savedAziendaId),
@@ -1910,6 +1938,7 @@ export default function AdminAziendePanel({
             setWorkPhotoUrlInput("");
             setModalTestEmailResult(null);
             resetPasteBox();
+            notifyAziendeUpdated(responseData?.item || { ...payload, id: savedAziendaId }, { created: wasCreate });
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
         } catch (err) {
             toast.error(formatApiError(err));
@@ -2054,6 +2083,7 @@ export default function AdminAziendePanel({
             await api.put(`/admin/aziende/${encodeURIComponent(company.id)}`, patch, {
                 headers: adminHeaders(),
             });
+            notifyAziendeUpdated({ id: company.id, ...patch });
             toast.success(successMsg);
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);
         } catch (err) {
@@ -2133,6 +2163,7 @@ export default function AdminAziendePanel({
             await api.delete(`/admin/aziende/${encodeURIComponent(id)}`, {
                 headers: adminHeaders(),
             });
+            notifyAziendeUpdated({ id });
             toast.success("Profilo azienda eliminato.");
             setConfirmDeleteId(null);
             await Promise.all([loadAziende(search, scope, statusFilter), onCountsChanged?.()]);

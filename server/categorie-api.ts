@@ -24,7 +24,7 @@ export interface CategorieApiResponse {
   cacheControl: string;
 }
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 5_000;
 
 let cachedPayload: {
   expiresAt: number;
@@ -150,6 +150,39 @@ export function invalidateCategorieCache(): void {
   cachedPayload = null;
 }
 
+export async function fetchActiveServiceCategoryNames(
+  queryFn: CategorieQueryFn,
+  options?: { bypassCache?: boolean }
+): Promise<string[]> {
+  if (!options?.bypassCache && cachedPayload && cachedPayload.source === "neon" && Date.now() < cachedPayload.expiresAt) {
+    return [...cachedPayload.categorie];
+  }
+  try {
+    const res = await queryFn(
+      `SELECT nome
+       FROM public.categorie_servizi
+       WHERE attiva = TRUE
+       ORDER BY ordine ASC, LOWER(nome) ASC, nome ASC`
+    );
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const row of res?.rows || []) {
+      const clean = normalizeCategoryNameInput(row?.nome);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
+  } catch (err) {
+    if (!isUndefinedTableError(err)) {
+      console.error("Errore lettura nomi attivi public.categorie_servizi:", err);
+    }
+    return [];
+  }
+}
+
 export async function handleGetCategorie(
   queryFn: CategorieQueryFn,
   options?: { neonConfigured?: boolean; bypassCache?: boolean }
@@ -166,7 +199,7 @@ export async function handleGetCategorie(
         items,
         categorie: items.map((i) => i.nome),
       },
-      cacheControl: "public, max-age=60, stale-while-revalidate=120",
+      cacheControl: "no-store",
     };
   }
 
@@ -178,7 +211,7 @@ export async function handleGetCategorie(
         items: cachedPayload.items,
         categorie: cachedPayload.categorie,
       },
-      cacheControl: "public, max-age=30, stale-while-revalidate=60",
+      cacheControl: "no-store",
     };
   }
 
@@ -245,11 +278,7 @@ export async function handleGetCategorie(
       items,
       categorie,
     },
-    cacheControl: bypassCache
-      ? "no-store"
-      : source === "neon"
-      ? "public, max-age=30, stale-while-revalidate=60"
-      : "no-store",
+    cacheControl: "no-store",
   };
 }
 

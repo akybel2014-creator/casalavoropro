@@ -124,6 +124,7 @@ import {
   resolveCanonicalPublicOrigin,
 } from "../../server/review-invites.ts";
 import {
+  fetchActiveServiceCategoryNames,
   handleGetCategorie,
   handlePostCategorie,
   invalidateCategorieCache,
@@ -695,6 +696,9 @@ function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boo
 
 const HERO_STATS_EDGE_TTL_MS = 45_000;
 let heroStatsCacheEdge: { payload: any; expiresAt: number } | null = null;
+function invalidateHeroStatsCacheEdge() {
+  heroStatsCacheEdge = null;
+}
 
 async function fetchActiveAziendeAndProfiliEdge(dropOwner = true, heroSummaryOnly = false) {
   const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
@@ -2174,6 +2178,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           };
         }
 
+        invalidateHeroStatsCacheEdge();
         return jsonRes(
           {
             ok: true,
@@ -2642,6 +2647,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           };
         }
 
+        invalidateHeroStatsCacheEdge();
         return jsonRes({
           ok: true,
           item: mapAziendaRow(updated.rows[0], false),
@@ -2669,6 +2675,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Profilo azienda non trovato." }, 404);
         }
         await edgeQuery(`DELETE FROM company_reviews WHERE azienda_id::text = $1`, [aziendaId]).catch(() => {});
+        invalidateHeroStatsCacheEdge();
         return jsonRes({ ok: true, id: aziendaId });
       }
 
@@ -4145,6 +4152,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               }
             }
 
+            if (table === "aziende") {
+              invalidateHeroStatsCacheEdge();
+            }
+
             return jsonRes({
               ok: true,
               table,
@@ -4519,9 +4530,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) {
         return jsonRes({ avatars: [], verified_count: 0, total_count: 0, avg_rating: 4.8, total_recensioni: 0 });
       }
+      const bypassCache =
+        Boolean(url.searchParams.get("_t") || url.searchParams.get("refresh")) ||
+        String(req.headers.get("cache-control") || "").toLowerCase().includes("no-cache");
       const now = Date.now();
-      const cacheHeaders = new Headers({ "Cache-Control": "public, max-age=45, stale-while-revalidate=60" });
-      if (heroStatsCacheEdge && heroStatsCacheEdge.expiresAt > now) {
+      const cacheHeaders = new Headers({
+        "Cache-Control": bypassCache ? "no-store" : "public, max-age=45, stale-while-revalidate=60",
+      });
+      if (!bypassCache && heroStatsCacheEdge && heroStatsCacheEdge.expiresAt > now) {
         return jsonRes(heroStatsCacheEdge.payload, 200, cacheHeaders);
       }
       const [allItems, revRes] = await Promise.all([
@@ -5211,11 +5227,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
     // 5. Aziende
     if (method === "GET" && path === "/aziende/categorie-count") {
+      const noStoreHeaders = new Headers({ "Cache-Control": "no-store" });
       if (!isNeonConfiguredCore()) {
-        return jsonRes(aggregateCategoryCounts([]));
+        return jsonRes(aggregateCategoryCounts([]), 200, noStoreHeaders);
       }
-      const allItems = await fetchActiveAziendeAndProfiliEdge(true);
-      return jsonRes(aggregateCategoryCounts(allItems));
+      const bypassCache =
+        Boolean(url.searchParams.get("_t") || url.searchParams.get("refresh")) ||
+        String(req.headers.get("cache-control") || "").toLowerCase().includes("no-cache");
+      const [allItems, activeCategoryNames] = await Promise.all([
+        fetchActiveAziendeAndProfiliEdge(true),
+        fetchActiveServiceCategoryNames(edgeQuery, { bypassCache }),
+      ]);
+      return jsonRes(aggregateCategoryCounts(allItems, activeCategoryNames), 200, noStoreHeaders);
     }
 
     if (path === "/aziende/mine") {

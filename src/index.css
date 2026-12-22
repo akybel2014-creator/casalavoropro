@@ -155,9 +155,56 @@
     box-shadow: 0 0 0 2px #fff;
 }
 
+.cl-map-container {
+    position: relative;
+    z-index: 0;
+    isolation: isolate;
+}
+
+.cl-map-container .leaflet-container,
 .leaflet-container {
+    position: relative;
+    z-index: 0;
+    isolation: isolate;
     background: #0B132B;
     font-family: "Plus Jakarta Sans", sans-serif;
+}
+
+.leaflet-container .leaflet-pane {
+    z-index: 10;
+}
+
+.leaflet-container .leaflet-tile-pane {
+    z-index: 2;
+}
+
+.leaflet-container .leaflet-overlay-pane {
+    z-index: 4;
+}
+
+.leaflet-container .leaflet-shadow-pane {
+    z-index: 5;
+}
+
+.leaflet-container .leaflet-marker-pane {
+    z-index: 6;
+}
+
+.leaflet-container .leaflet-tooltip-pane {
+    z-index: 7;
+}
+
+.leaflet-container .leaflet-popup-pane {
+    z-index: 8;
+}
+
+.leaflet-container .leaflet-control {
+    z-index: 15;
+}
+
+.leaflet-container .leaflet-top,
+.leaflet-container .leaflet-bottom {
+    z-index: 20;
 }
 
 .leaflet-popup-content-wrapper {

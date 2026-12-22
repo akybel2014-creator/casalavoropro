@@ -332,7 +332,7 @@ export default function Header() {
             </div>
 
             {open && (
-                <div className="xl:hidden border-t border-white/10 bg-navy/95 backdrop-blur-xl px-4 pb-6 pt-3">
+                <div className="xl:hidden relative z-50 border-t border-white/10 bg-navy/95 backdrop-blur-xl px-4 pb-6 pt-3">
                     <nav className="flex flex-col">
                         {navItems.map((item) => (
                             <a

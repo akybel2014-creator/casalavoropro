@@ -127,7 +127,7 @@ export default function LocationPicker({
                             className="bg-navy/80 border-white/10 text-white placeholder:text-slate-500"
                         />
                         {suggestions.length > 0 && (
-                            <ul className="absolute z-20 mt-1 w-full rounded-xl border border-white/10 bg-navy-700 shadow-2xl overflow-hidden" data-testid={`${testPrefix}-suggestions`}>
+                            <ul className="absolute z-40 mt-1 w-full rounded-xl border border-white/10 bg-navy-700 shadow-2xl overflow-hidden" data-testid={`${testPrefix}-suggestions`}>
                                 {suggestions.map((s, i) => {
                                     const label = s.display_name || s.label || text;
                                     return (

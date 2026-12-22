@@ -113,8 +113,11 @@ export default function MapView({ items, geo, radius }) {
     const zoom = geo ? (radius <= 10 ? 11 : radius <= 25 ? 10 : radius <= 50 ? 9 : 8) : withCoords.length === 1 ? 11 : 5;
 
     return (
-        <div className="rounded-3xl overflow-hidden border border-white/10 h-[520px]" data-testid="directory-map">
-            <MapContainer center={center} zoom={zoom} scrollWheelZoom className="h-full w-full">
+        <div
+            className="cl-map-container relative z-0 isolate rounded-3xl overflow-hidden border border-white/10 h-[520px]"
+            data-testid="directory-map"
+        >
+            <MapContainer center={center} zoom={zoom} scrollWheelZoom className="relative z-0 h-full w-full">
                 <TileLayer
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'

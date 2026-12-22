@@ -89,7 +89,7 @@ export default function Aziende() {
 
     return (
         <div className="bg-navy min-h-screen">
-            <section className="relative border-b border-white/10 bg-navy-600/30 pt-28 sm:pt-32 pb-10 overflow-hidden">
+            <section className="relative z-20 border-b border-white/10 bg-navy-600/30 pt-28 sm:pt-32 pb-10">
                 <div className="absolute inset-0 grid-pattern opacity-50" aria-hidden="true" />
                 <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">{t.directory.eyebrow}</p>
@@ -202,7 +202,7 @@ export default function Aziende() {
                 </div>
             </section>
 
-            <section className="py-10 sm:py-14">
+            <section className="relative z-0 py-10 sm:py-14">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {error && <p className="text-red-400" data-testid="directory-error">{error}</p>}
                     {!items && !error && <p className="text-slate-400" data-testid="directory-loading">{t.directory.loading}</p>}

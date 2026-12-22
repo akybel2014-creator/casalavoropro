@@ -21,6 +21,7 @@ import {
     SERVICE_CATEGORIES,
     resolveCanonicalCategory,
 } from "@/lib/serviceCategories";
+import { useServiceCategories } from "@/lib/useCategories";
 import { useLanguage } from "@/context/LanguageContext";
 
 export { SERVICE_CATEGORIES };
@@ -51,9 +52,30 @@ const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u
 
 export default function CategoryGrid() {
     const { t, localizePath } = useLanguage();
+    const { categories: liveCategories } = useServiceCategories();
     const [counts, setCounts] = useState({});
     const [altriCount, setAltriCount] = useState(0);
     const [totalCount, setTotalCount] = useState(0);
+
+    const displayedCategories = (() => {
+        const list = [...CATEGORIES];
+        const seen = new Set(CATEGORIES.map((c) => norm(c.name)));
+        for (const rawName of liveCategories || []) {
+            const clean = String(rawName || "").trim();
+            if (!clean) continue;
+            const key = norm(clean);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+            list.push({
+                name: clean,
+                icon: Wrench,
+                id: `category-card-${slug || key}`,
+                subcategories: [],
+            });
+        }
+        return list;
+    })();
 
     const loadCounts = useCallback(async () => {
         const lookup = {};
@@ -74,6 +96,7 @@ export default function CategoryGrid() {
                 if (Object.prototype.hasOwnProperty.call(lookup, key)) {
                     lookup[key] = (lookup[key] || 0) + nVal;
                 } else {
+                    lookup[key] = (lookup[key] || 0) + nVal;
                     otherCount += nVal;
                 }
             });
@@ -182,7 +205,7 @@ export default function CategoryGrid() {
                 </div>
 
                 <div className="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
-                    {CATEGORIES.map((c, i) => {
+                    {displayedCategories.map((c, i) => {
                         const n = counts[norm(c.name)] || 0;
                         const label = `${n} ${n === 1 ? t.categoryGrid.companySingular : t.categoryGrid.companyPlural}`;
                         const displayName = t.categories.service[c.name] || c.name;
@@ -203,7 +226,9 @@ export default function CategoryGrid() {
                                     <c.icon className="h-5 w-5" />
                                 </span>
                                 <h3 className="mt-4 font-display font-bold text-white text-sm sm:text-base leading-snug">{displayName}</h3>
-                                <p className="mt-1 text-[11px] text-slate-400/90 line-clamp-1">{c.subcategories.slice(0, 2).join(", ")}</p>
+                                {c.subcategories.length > 0 && (
+                                    <p className="mt-1 text-[11px] text-slate-400/90 line-clamp-1">{c.subcategories.slice(0, 2).join(", ")}</p>
+                                )}
                                 <p className="mt-auto pt-2 text-xs text-slate-400 font-medium" data-testid={`${c.id}-count`}>{label}</p>
                             </Link>
                         </motion.div>

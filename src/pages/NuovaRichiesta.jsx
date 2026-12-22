@@ -11,10 +11,10 @@ import { useAuth } from "@/context/AuthContext";
 import { api, formatApiError } from "@/lib/api";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import {
-    SERVICE_CATEGORIES,
     getSubcategoriesFor,
     resolveCanonicalCategory,
 } from "@/lib/serviceCategories";
+import { useServiceCategories } from "@/lib/useCategories";
 
 const MAX_WORK_PHOTOS = 6;
 
@@ -42,6 +42,7 @@ export default function NuovaRichiesta() {
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
+    const { categories: serviceCategories } = useServiceCategories();
     const subcategories = useMemo(
         () => getSubcategoriesFor(form.categoria),
         [form.categoria]
@@ -216,7 +217,7 @@ export default function NuovaRichiesta() {
                                     <SelectValue placeholder="Scegli categoria" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-navy-700 border-white/10 text-white max-h-64">
-                                    {SERVICE_CATEGORIES.map((c) => (
+                                    {serviceCategories.map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
                                 </SelectContent>

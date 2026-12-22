@@ -13,12 +13,12 @@ import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { formatApiError } from "@/lib/api";
 import {
-    SERVICE_CATEGORIES,
     filterSubcategoriesOnCategoryToggle,
     getSubcategoriesForList,
     hasCorsiCategorySelected,
     isCorsiCategory,
 } from "@/lib/serviceCategories";
+import { useServiceCategories } from "@/lib/useCategories";
 import {
     REGISTRATION_TERMS_VERSION,
     validateTaxIdByLanguage,
@@ -65,6 +65,7 @@ export default function Registrati() {
         setPivaWarning(check.warning || "");
     }, [lang]);
 
+    const { categories: serviceCategories } = useServiceCategories();
     const hasCorsi = hasCorsiCategorySelected(categorie);
     const availableSubcategories = getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
     const set = (k) => (e) => {
@@ -256,7 +257,7 @@ export default function Registrati() {
                                 <div className="space-y-2">
                                     <Label className="text-slate-300">{t.register.categoriesLabel}</Label>
                                     <div className="flex flex-wrap gap-1.5" data-testid="register-categories">
-                                        {SERVICE_CATEGORIES.map((c) => (
+                                        {serviceCategories.map((c) => (
                                             <button key={c} type="button" onClick={() => toggleCat(c)}
                                                 className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
                                                     categorie.includes(c)

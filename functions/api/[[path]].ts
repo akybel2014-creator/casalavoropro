@@ -123,6 +123,11 @@ import {
   handlePublicVerifyCompanyForReview,
   resolveCanonicalPublicOrigin,
 } from "../../server/review-invites.ts";
+import {
+  handleGetCategorie,
+  handlePostCategorie,
+  invalidateCategorieCache,
+} from "../../server/categorie-api.ts";
 
 interface CloudflarePagesContext {
   request: Request;
@@ -1353,6 +1358,39 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       );
     }
 
+    // 1a-bis. Tabella canonica public.categorie_servizi: GET pubblico (attiva=true, ordine/nome) con cache leggera e POST admin con gestione conflitti slug/nome e invalidazione
+    if (path === "/categorie") {
+      if (method === "GET") {
+        const bypassCache =
+          Boolean(url.searchParams.get("_t") || url.searchParams.get("refresh")) ||
+          String(req.headers.get("cache-control") || "").toLowerCase().includes("no-cache");
+        const resCat = await handleGetCategorie(edgeQuery, {
+          neonConfigured: isNeonConfiguredCore(),
+          bypassCache,
+        });
+        return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": resCat.cacheControl }));
+      }
+      if (method === "POST") {
+        const user = await getAuthedUser(req, url).catch(() => null);
+        if (!isAdminAuthorizedEdge(req, user)) {
+          return jsonRes(
+            {
+              detail: user
+                ? "Accesso negato: area riservata esclusivamente all'amministratore."
+                : "Accesso amministratore richiesto.",
+            },
+            user ? 403 : 401
+          );
+        }
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." }, 503);
+        }
+        const body = await readJsonBody(req);
+        const resCat = await handlePostCategorie(edgeQuery, body);
+        return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": resCat.cacheControl }));
+      }
+    }
+
     // 1b. Gestione completa categorie e sottocategorie (protetta per admin, prima dei fallback)
     if (path === "/admin/categories" || path.startsWith("/admin/categories/")) {
       const user = await getAuthedUser(req, url).catch(() => null);
@@ -1377,6 +1415,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (method === "POST" && path === "/admin/categories") {
         const body = await readJsonBody(req);
         const resCat = await handleAdminCreateCategory(edgeQuery, body);
+        if (resCat.status >= 200 && resCat.status < 300) {
+          invalidateCategorieCache();
+        }
         return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
       }
       const catItemMatch = path.match(/^\/admin\/categories\/([^/]+)\/([^/]+)\/(.+)$/);
@@ -1385,6 +1426,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (method === "PATCH" || method === "PUT") {
           const body = await readJsonBody(req);
           const resCat = await handleAdminUpdateCategory(edgeQuery, domainParam, kindParam, idParam, body);
+          if (resCat.status >= 200 && resCat.status < 300) {
+            invalidateCategorieCache();
+          }
           return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
         }
         if (method === "DELETE") {
@@ -1398,6 +1442,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             action: url.searchParams.get("action") || body?.action || "block",
             reassign_to: url.searchParams.get("reassign_to") || body?.reassign_to || "",
           });
+          if (resCat.status >= 200 && resCat.status < 300) {
+            invalidateCategorieCache();
+          }
           return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
         }
       }

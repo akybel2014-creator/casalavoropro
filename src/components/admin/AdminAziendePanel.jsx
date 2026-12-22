@@ -48,6 +48,7 @@ import {
     mergeAnnunciMeta,
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
+import { createServiceCategory, useServiceCategories } from "@/lib/useCategories";
 import { buildWhatsAppConfirmationLink, buildWhatsAppConfirmationMessage } from "@/lib/whatsappConfirmation";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import LocationPicker from "@/components/LocationPicker";
@@ -290,6 +291,14 @@ export default function AdminAziendePanel({
     const [itemAvatarTargetId, setItemAvatarTargetId] = useState(null);
     const [dbCategories, setDbCategories] = useState([]);
     const [liveServiceCategories, setLiveServiceCategories] = useState(null);
+    const {
+        categories: apiCategories,
+        source: apiCategoriesSource,
+        refreshCategories: refreshApiCategories,
+    } = useServiceCategories({ version: categoriesVersion, enabled: authorized });
+    const [newCatOpen, setNewCatOpen] = useState(false);
+    const [newCatName, setNewCatName] = useState("");
+    const [newCatBusy, setNewCatBusy] = useState(false);
 
     const [panelTestEmailTo, setPanelTestEmailTo] = useState("");
     const [panelTestEmailBusy, setPanelTestEmailBusy] = useState(false);
@@ -326,6 +335,7 @@ export default function AdminAziendePanel({
             ? liveServiceCategories
             : SERVICE_CATEGORIES;
         const sources = [
+            ...apiCategories,
             ...baseServiceCategories,
             ...(Array.isArray(liveServiceCategories) ? [] : EXTRA_ADMIN_CATEGORIES),
             ...dbCategories,
@@ -340,16 +350,9 @@ export default function AdminAziendePanel({
                 items.push(clean);
             }
         }
-        items.sort((a, b) => {
-            const aCanonical = baseServiceCategories.indexOf(a);
-            const bCanonical = baseServiceCategories.indexOf(b);
-            if (aCanonical !== -1 && bCanonical !== -1) return aCanonical - bCanonical;
-            if (aCanonical !== -1) return -1;
-            if (bCanonical !== -1) return 1;
-            return a.localeCompare(b, "it", { sensitivity: "base" });
-        });
+        items.sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
         return items;
-    }, [dbCategories, liveServiceCategories, aziendeList]);
+    }, [apiCategories, dbCategories, liveServiceCategories, aziendeList]);
 
     const selectedModalCategories = useMemo(
         () =>
@@ -885,6 +888,53 @@ export default function AdminAziendePanel({
             ? current.filter((c) => c.toLowerCase() !== cleanCat.toLowerCase())
             : [...current, cleanCat];
         setFormModal((prev) => (prev ? { ...prev, categorieText: next.join(", ") } : prev));
+    };
+
+    const handleCreateInlineCategory = async () => {
+        const clean = normalizeCategoryLabel(newCatName);
+        if (!clean || clean.length < 2) {
+            toast.error("Inserisci un nome di categoria valido (almeno 2 caratteri).");
+            return;
+        }
+        setNewCatBusy(true);
+        try {
+            const res = await createServiceCategory(clean, adminHeaders());
+            const savedName = normalizeCategoryLabel(res?.item?.nome || res?.nome || clean);
+            setLiveServiceCategories((prev) => {
+                const list = Array.isArray(prev) ? [...prev] : [...apiCategories];
+                if (!list.some((c) => normalizeCategoryLabel(c).toLowerCase() === savedName.toLowerCase())) {
+                    list.push(savedName);
+                }
+                return list.sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
+            });
+            setFormModal((prev) => {
+                if (!prev) return prev;
+                const current = String(prev.categorieText || "")
+                    .split(",")
+                    .map((s) => normalizeCategoryLabel(s))
+                    .filter(Boolean);
+                if (!current.some((c) => c.toLowerCase() === savedName.toLowerCase())) {
+                    current.push(savedName);
+                }
+                return { ...prev, categorieText: current.join(", ") };
+            });
+            setNewCatName("");
+            setNewCatOpen(false);
+            await refreshApiCategories({ force: true });
+            toast.success(
+                res?.created === false
+                    ? `Categoria "${savedName}" già presente e selezionata.`
+                    : `Categoria "${savedName}" salvata su Neon e selezionata.`
+            );
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            } else {
+                toast.error(formatApiError(err));
+            }
+        } finally {
+            setNewCatBusy(false);
+        }
     };
 
     const toggleSubcategoryChip = (sub) => {
@@ -3095,7 +3145,77 @@ export default function AdminAziendePanel({
                                     />
                                 </div>
                                 <div className="space-y-1.5 sm:col-span-2">
-                                    <Label className="text-slate-300">Categorie (separate da virgola)</Label>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <Label className="text-slate-300">
+                                            Categorie (separate da virgola)
+                                            {apiCategoriesSource === "neon" && (
+                                                <span className="ml-2 text-[10px] font-medium text-emerald-400">
+                                                    Live Neon ({apiCategories.length})
+                                                </span>
+                                            )}
+                                        </Label>
+                                        <button
+                                            type="button"
+                                            onClick={() => setNewCatOpen((v) => !v)}
+                                            data-testid="admin-azienda-toggle-new-category"
+                                            className="inline-flex items-center gap-1 rounded-lg border border-brand/40 bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-brand/20 transition-colors"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            Nuova categoria
+                                        </button>
+                                    </div>
+                                    {newCatOpen && (
+                                        <div
+                                            className="flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-2.5"
+                                            data-testid="admin-azienda-new-category-box"
+                                        >
+                                            <Input
+                                                value={newCatName}
+                                                onChange={(e) => setNewCatName(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                        e.preventDefault();
+                                                        handleCreateInlineCategory();
+                                                    } else if (e.key === "Escape") {
+                                                        setNewCatOpen(false);
+                                                    }
+                                                }}
+                                                placeholder="Es. Domotica Avanzata, Piscine…"
+                                                data-testid="admin-azienda-new-category-input"
+                                                disabled={newCatBusy}
+                                                className="flex-1 min-w-[180px] h-8 bg-navy/90 border-white/15 text-white text-xs"
+                                            />
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={newCatBusy || !newCatName.trim()}
+                                                onClick={handleCreateInlineCategory}
+                                                data-testid="admin-azienda-new-category-save"
+                                                className="h-8 rounded-lg bg-brand hover:bg-brand-dark text-white text-xs font-semibold px-3"
+                                            >
+                                                {newCatBusy ? (
+                                                    <>
+                                                        <Loader2 className="h-3 w-3 mr-1 animate-spin" /> Salvataggio…
+                                                    </>
+                                                ) : (
+                                                    "Salva e seleziona"
+                                                )}
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                disabled={newCatBusy}
+                                                onClick={() => {
+                                                    setNewCatOpen(false);
+                                                    setNewCatName("");
+                                                }}
+                                                className="h-8 rounded-lg text-slate-400 hover:text-white text-xs px-2"
+                                            >
+                                                Annulla
+                                            </Button>
+                                        </div>
+                                    )}
                                     <Input
                                         value={formModal.categorieText}
                                         onChange={(e) => setFormModal((p) => ({ ...p, categorieText: e.target.value }))}

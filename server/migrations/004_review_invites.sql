@@ -1,12 +1,14 @@
 -- Migrazione SQL additiva e idempotente per inviti di recensione diretta tramite link WhatsApp
--- Compatibile con Neon PostgreSQL (nessuna cancellazione o modifica distruttiva di dati esistenti)
+-- Allineata allo schema reale verificato su Neon DB (nessun DROP/DELETE né colonne extra su review_invites):
+-- - review_invites e review_invite_submissions usano company_id (bigint)
+-- - idx_review_invites_company_status su (company_id, status, created_at DESC)
+-- - company_reviews.invite_id -> review_invites.id (company_reviews.azienda_id resta text)
 
 CREATE TABLE IF NOT EXISTS review_invites (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash TEXT NOT NULL UNIQUE,
     token_hint TEXT NOT NULL DEFAULT '',
-    azienda_id TEXT NOT NULL,
-    azienda_nome TEXT,
+    company_id BIGINT NOT NULL,
     recipient_name TEXT,
     label TEXT,
     locale TEXT NOT NULL DEFAULT 'it',
@@ -21,8 +23,8 @@ CREATE TABLE IF NOT EXISTS review_invites (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_review_invites_azienda_status
-    ON review_invites (azienda_id, status, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_review_invites_company_status
+    ON review_invites (company_id, status, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash
     ON review_invites (token_hash);
@@ -30,6 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash
 CREATE TABLE IF NOT EXISTS review_invite_submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
+    company_id BIGINT,
     review_id TEXT,
     ip_hash TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -52,4 +55,4 @@ CREATE INDEX IF NOT EXISTS idx_company_reviews_invite_id
     WHERE invite_id IS NOT NULL;
 
 -- Verifica post-migrazione (sola lettura):
--- SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('review_invites', 'review_invite_submissions');
+-- SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('review_invites', 'review_invite_submissions') AND column_name = 'company_id';

@@ -5,7 +5,8 @@ import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SERVICE_CATEGORIES, getSubcategoriesFor } from "@/lib/serviceCategories";
+import { getSubcategoriesFor } from "@/lib/serviceCategories";
+import { useServiceCategories } from "@/lib/useCategories";
 import LocationPicker from "@/components/LocationPicker";
 import MapView from "@/components/MapView";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
@@ -33,6 +34,7 @@ export default function Aziende() {
     const [items, setItems] = useState(null);
     const [error, setError] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
+    const { categories: serviceCategories } = useServiceCategories();
     const availableSubcategories = useMemo(() => getSubcategoriesFor(categoria), [categoria]);
 
     useEffect(() => {
@@ -125,7 +127,7 @@ export default function Aziende() {
                             </SelectTrigger>
                             <SelectContent className="bg-navy-700 border-white/10 text-white">
                                 <SelectItem value="all">{t.directory.allCategories}</SelectItem>
-                                {SERVICE_CATEGORIES.map((c) => (
+                                {serviceCategories.map((c) => (
                                     <SelectItem key={c} value={c}>{t.categories.service[c] || c}</SelectItem>
                                 ))}
                             </SelectContent>

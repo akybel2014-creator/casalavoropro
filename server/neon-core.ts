@@ -1727,7 +1727,7 @@ const CATEGORIE_SERVIZI_SEED_SQL = (() => {
   });
   return `INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
 VALUES ${rows.join(", ")}
-ON CONFLICT (slug) DO NOTHING`;
+ON CONFLICT DO NOTHING`;
 })();
 
 const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
@@ -2510,8 +2510,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash TEXT NOT NULL UNIQUE,
     token_hint TEXT NOT NULL DEFAULT '',
-    azienda_id TEXT NOT NULL,
-    azienda_nome TEXT,
+    company_id BIGINT NOT NULL,
     recipient_name TEXT,
     label TEXT,
     locale TEXT NOT NULL DEFAULT 'it',
@@ -2525,11 +2524,12 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_review_invites_azienda_status ON review_invites (azienda_id, status, expires_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_review_invites_company_status ON review_invites (company_id, status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash ON review_invites (token_hash)`,
   `CREATE TABLE IF NOT EXISTS review_invite_submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
+    company_id BIGINT,
     review_id TEXT,
     ip_hash TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2547,7 +2547,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
 export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   ...NEON_CORE_DDL_STATEMENTS,
   ...NEON_FEATURE_DDL_STATEMENTS,
-  `DO $$ BEGIN ${CATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
+  `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM public.categorie_servizi LIMIT 1) THEN ${CATEGORIE_SERVIZI_SEED_SQL}; END IF; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ BEGIN ${SOTTOCATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ BEGIN ${CATEGORIE_PRODOTTI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ ${LEGACY_CLEANUP_BLOCK_BODY} $$`,
@@ -2569,7 +2569,7 @@ END $${tag}$;`;
 export const NEON_EDGE_DDL_BLOCKS: readonly string[] = [
   wrapStatementsInSafeEdgeBlock("clpro_edge_core", NEON_CORE_DDL_STATEMENTS),
   wrapStatementsInSafeEdgeBlock("clpro_edge_feat", NEON_FEATURE_DDL_STATEMENTS, [
-    `  BEGIN\n    ${CATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
+    `  BEGIN\n    IF NOT EXISTS (SELECT 1 FROM public.categorie_servizi LIMIT 1) THEN\n      ${CATEGORIE_SERVIZI_SEED_SQL};\n    END IF;\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  BEGIN\n    ${SOTTOCATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  BEGIN\n    ${CATEGORIE_PRODOTTI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  ${LEGACY_CLEANUP_BLOCK_BODY}`,

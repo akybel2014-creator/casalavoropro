@@ -31,6 +31,11 @@ import {
 import { api, formatApiError } from "@/lib/api";
 import { extractRatingFromLine, parseBulkReviewsText } from "@/lib/reviewParser";
 import { resolveProductCategoryNode } from "@/lib/serviceCategories";
+import {
+    createServiceCategory,
+    notifyCategoriesUpdated,
+    useServiceCategories,
+} from "@/lib/useCategories";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -488,6 +493,14 @@ export default function AdminImport() {
     const [categoriesVersion, setCategoriesVersion] = useState(0);
     const [liveServiceMeta, setLiveServiceMeta] = useState(null);
     const [liveProductMeta, setLiveProductMeta] = useState(null);
+    const {
+        categories: apiCategories,
+        source: apiCategoriesSource,
+        refreshCategories: refreshApiCategories,
+    } = useServiceCategories({ version: categoriesVersion, enabled: Boolean(status?.authorized) });
+    const [artisanNewCatOpen, setArtisanNewCatOpen] = useState(false);
+    const [artisanNewCatName, setArtisanNewCatName] = useState("");
+    const [artisanNewCatBusy, setArtisanNewCatBusy] = useState(false);
 
     const [table, setTable] = useState("aziende");
     const [format, setFormat] = useState("auto");
@@ -975,10 +988,41 @@ export default function AdminImport() {
     const aziendeTotalBadge = status?.counts?.aziende;
     const privatiTotalBadge = status?.counts?.privati;
     const mercatinoTotalBadge = status?.counts?.mercatino;
+    const handleArtisanCreateCategory = async () => {
+        const clean = String(artisanNewCatName || "").replace(/\s+/g, " ").trim();
+        if (!clean || clean.length < 2) {
+            toast.error("Inserisci un nome di categoria valido (almeno 2 caratteri).");
+            return;
+        }
+        setArtisanNewCatBusy(true);
+        try {
+            const res = await createServiceCategory(clean, adminHeaders());
+            const savedName = String(res?.item?.nome || res?.nome || clean).trim();
+            setArtisanForm((prev) => ({ ...prev, categoria: savedName }));
+            setArtisanNewCatName("");
+            setArtisanNewCatOpen(false);
+            setCategoriesVersion((v) => v + 1);
+            await refreshApiCategories({ force: true });
+            toast.success(
+                res?.created === false
+                    ? `Categoria "${savedName}" già presente e selezionata.`
+                    : `Categoria "${savedName}" salvata su Neon e selezionata.`
+            );
+        } catch (err) {
+            toast.error(formatApiError(err));
+            await handleUnauthorizedIfNeeded(err);
+        } finally {
+            setArtisanNewCatBusy(false);
+        }
+    };
+
     const artisanCategorySuggestions = (() => {
         const seen = new Set();
         const out = [];
-        const cats = Array.isArray(liveServiceMeta?.categorie) ? liveServiceMeta.categorie : [];
+        const cats = [
+            ...(Array.isArray(apiCategories) ? apiCategories : []),
+            ...(Array.isArray(liveServiceMeta?.categorie) ? liveServiceMeta.categorie : []),
+        ];
         const subMap = liveServiceMeta?.sottocategorie && typeof liveServiceMeta.sottocategorie === "object"
             ? liveServiceMeta.sottocategorie
             : {};
@@ -1245,7 +1289,10 @@ export default function AdminImport() {
                                 authorized={status.authorized}
                                 adminHeaders={adminHeaders}
                                 onUnauthorized={handleUnauthorizedIfNeeded}
-                                onCategoriesChanged={() => setCategoriesVersion((v) => v + 1)}
+                                onCategoriesChanged={() => {
+                                    setCategoriesVersion((v) => v + 1);
+                                    notifyCategoriesUpdated();
+                                }}
                             />
                         )}
 
@@ -1312,14 +1359,61 @@ export default function AdminImport() {
                                             />
                                         </div>
                                         <div className="space-y-1.5">
-                                            <Label htmlFor="art-categoria" className="text-slate-300 flex items-center justify-between gap-2">
-                                                <span>Categoria</span>
-                                                {artisanCategorySuggestions.length > 0 && (
-                                                    <span className="text-[10px] font-medium text-emerald-400">
-                                                        {liveServiceMeta?.source === "neon" ? "Live Neon" : "Catalogo"} ({artisanCategorySuggestions.length})
-                                                    </span>
-                                                )}
-                                            </Label>
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <Label htmlFor="art-categoria" className="text-slate-300 flex items-center gap-2">
+                                                    <span>Categoria</span>
+                                                    {artisanCategorySuggestions.length > 0 && (
+                                                        <span className="text-[10px] font-medium text-emerald-400">
+                                                            {apiCategoriesSource === "neon" || liveServiceMeta?.source === "neon"
+                                                                ? "Live Neon"
+                                                                : "Catalogo"}{" "}
+                                                            ({artisanCategorySuggestions.length})
+                                                        </span>
+                                                    )}
+                                                </Label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setArtisanNewCatOpen((v) => !v)}
+                                                    data-testid="artisan-toggle-new-category"
+                                                    className="inline-flex items-center gap-1 rounded-lg border border-brand/40 bg-brand/10 px-2 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand/20 transition-colors"
+                                                >
+                                                    <Plus className="h-3 w-3" />
+                                                    Nuova categoria
+                                                </button>
+                                            </div>
+                                            {artisanNewCatOpen && (
+                                                <div
+                                                    className="flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-2"
+                                                    data-testid="artisan-new-category-box"
+                                                >
+                                                    <Input
+                                                        value={artisanNewCatName}
+                                                        onChange={(e) => setArtisanNewCatName(e.target.value)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === "Enter") {
+                                                                e.preventDefault();
+                                                                handleArtisanCreateCategory();
+                                                            } else if (e.key === "Escape") {
+                                                                setArtisanNewCatOpen(false);
+                                                            }
+                                                        }}
+                                                        placeholder="Es. Domotica Avanzata…"
+                                                        data-testid="artisan-new-category-input"
+                                                        disabled={artisanNewCatBusy}
+                                                        className="flex-1 min-w-[140px] h-8 bg-navy/90 border-white/15 text-white text-xs"
+                                                    />
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        disabled={artisanNewCatBusy || !artisanNewCatName.trim()}
+                                                        onClick={handleArtisanCreateCategory}
+                                                        data-testid="artisan-new-category-save"
+                                                        className="h-8 rounded-lg bg-brand hover:bg-brand-dark text-white text-xs font-semibold px-3"
+                                                    >
+                                                        {artisanNewCatBusy ? "Salvo…" : "Salva"}
+                                                    </Button>
+                                                </div>
+                                            )}
                                             <Input
                                                 id="art-categoria"
                                                 list="artisan-categories-datalist"

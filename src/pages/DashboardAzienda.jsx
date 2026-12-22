@@ -11,12 +11,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import {
-    SERVICE_CATEGORIES,
     filterSubcategoriesOnCategoryToggle,
     getSubcategoriesForList,
     hasCorsiCategorySelected,
     isCorsiCategory,
 } from "@/lib/serviceCategories";
+import { useServiceCategories } from "@/lib/useCategories";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import { compressLogoToWebpFile } from "@/lib/media";
@@ -119,6 +119,7 @@ function RispondiDialog({ richiesta, onDone }) {
 
 export default function DashboardAzienda() {
     const { user, azienda, refreshMe } = useAuth();
+    const { categories: serviceCategories } = useServiceCategories();
     const [mine, setMine] = useState(azienda);
     const [feed, setFeed] = useState(null);
     const [preferiti, setPreferiti] = useState(null);
@@ -537,7 +538,7 @@ export default function DashboardAzienda() {
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">Categorie</Label>
                                         <div className="flex flex-wrap gap-1.5" data-testid="profile-categories">
-                                            {SERVICE_CATEGORIES.map((c) => (
+                                            {serviceCategories.map((c) => (
                                                 <button key={c} type="button" onClick={() => toggleCat(c)}
                                                     className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
                                                         mine.categorie?.includes(c)

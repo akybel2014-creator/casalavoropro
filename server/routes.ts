@@ -141,6 +141,11 @@ import {
   resolveCanonicalPublicOrigin,
   resolveSafeCompanyLogo,
 } from "./review-invites.ts";
+import {
+  handleGetCategorie,
+  handlePostCategorie,
+  invalidateCategorieCache,
+} from "./categorie-api.ts";
 
 export const apiRouter = express.Router();
 
@@ -867,6 +872,29 @@ apiRouter.post("/stats/visits", async (_req, res) => {
 
 apiRouter.get("/founder-offer", (_req, res) => {
   res.json({ total: 0, taken: 0, remaining: 0, active: false });
+});
+
+// Tabella canonica public.categorie_servizi: GET pubblico (attiva=true, ordine/nome) e POST admin con gestione conflitti slug/nome
+apiRouter.get("/categorie", async (req, res) => {
+  const bypassCache =
+    Boolean(req.query?._t || req.query?.refresh) ||
+    String(req.headers["cache-control"] || "").toLowerCase().includes("no-cache");
+  const result = await handleGetCategorie(neonQuery, {
+    neonConfigured: isNeonConfigured(),
+    bypassCache,
+  });
+  res.setHeader("Cache-Control", result.cacheControl);
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.post("/categorie", requireAdminAccess, async (req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handlePostCategorie(neonQuery, req.body || {});
+  res.setHeader("Cache-Control", result.cacheControl);
+  res.status(result.status).json(result.body);
 });
 
 apiRouter.get("/categorie/meta", async (_req, res) => {
@@ -11592,6 +11620,9 @@ apiRouter.post("/admin/categories", requireAdminAccess, async (req, res) => {
     return;
   }
   const result = await handleAdminCreateCategory(neonQuery, req.body || {});
+  if (result.status >= 200 && result.status < 300) {
+    invalidateCategorieCache();
+  }
   res.status(result.status).json(result.body);
 });
 
@@ -11607,6 +11638,9 @@ apiRouter.patch("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, as
     String(req.params.id || ""),
     req.body || {}
   );
+  if (result.status >= 200 && result.status < 300) {
+    invalidateCategorieCache();
+  }
   res.status(result.status).json(result.body);
 });
 
@@ -11622,6 +11656,9 @@ apiRouter.put("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, asyn
     String(req.params.id || ""),
     req.body || {}
   );
+  if (result.status >= 200 && result.status < 300) {
+    invalidateCategorieCache();
+  }
   res.status(result.status).json(result.body);
 });
 
@@ -11640,6 +11677,9 @@ apiRouter.delete("/admin/categories/:domain/:kind/:id(*)", requireAdminAccess, a
       reassign_to: String(req.query?.reassign_to || req.body?.reassign_to || ""),
     }
   );
+  if (result.status >= 200 && result.status < 300) {
+    invalidateCategorieCache();
+  }
   res.status(result.status).json(result.body);
 });
 

@@ -55,9 +55,11 @@ export default function FeaturedAziende() {
     const [companies, setCompanies] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    const loadCompanies = useCallback(async () => {
+    const loadCompanies = useCallback(async ({ force = false } = {}) => {
+        const reqCfg = force ? { headers: { "Cache-Control": "no-cache" } } : undefined;
         try {
-            const { data } = await api.get("/aziende?limit=6");
+            const azUrl = force ? `/aziende?limit=6&_t=${Date.now()}` : "/aziende?limit=6";
+            const { data } = await api.get(azUrl, reqCfg);
             const list = extractApiList(data).map(normalizeHomeCompany).filter(Boolean);
             if (list.length > 0) {
                 setCompanies(list.slice(0, 6));
@@ -69,7 +71,8 @@ export default function FeaturedAziende() {
         }
 
         try {
-            const { data: heroData } = await api.get("/stats/hero");
+            const heroUrl = force ? `/stats/hero?_t=${Date.now()}` : "/stats/hero";
+            const { data: heroData } = await api.get(heroUrl, reqCfg);
             const fallbackList = extractApiList(heroData).map(normalizeHomeCompany).filter(Boolean);
             setCompanies(fallbackList.slice(0, 6));
         } catch {
@@ -82,7 +85,7 @@ export default function FeaturedAziende() {
     useEffect(() => {
         loadCompanies();
 
-        const refresh = () => loadCompanies();
+        const refresh = () => loadCompanies({ force: true });
         window.addEventListener("azienda-registered", refresh);
         window.addEventListener("aziende-updated", refresh);
 
@@ -91,7 +94,7 @@ export default function FeaturedAziende() {
             bc = new BroadcastChannel("casalavoropro_realtime");
             bc.onmessage = (msg) => {
                 if (msg.data?.type === "AZIENDA_REGISTERED" || msg.data?.type === "AZIENDE_UPDATED") {
-                    loadCompanies();
+                    loadCompanies({ force: true });
                 }
             };
         } catch {

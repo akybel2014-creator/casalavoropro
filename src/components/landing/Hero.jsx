@@ -123,10 +123,12 @@ export default function Hero() {
         };
     }, []);
 
-    const loadAziende = useCallback(async () => {
+    const loadAziende = useCallback(async ({ force = false } = {}) => {
         let gotStats = false;
+        const reqCfg = force ? { headers: { "Cache-Control": "no-cache" } } : undefined;
         try {
-            const { data: heroData } = await api.get("/stats/hero");
+            const heroUrl = force ? `/stats/hero?_t=${Date.now()}` : "/stats/hero";
+            const { data: heroData } = await api.get(heroUrl, reqCfg);
             if (heroData && typeof heroData === "object") {
                 gotStats = true;
                 const avatarRows = Array.isArray(heroData.avatars) ? heroData.avatars.map(normalizeAzienda) : [];
@@ -145,7 +147,8 @@ export default function Hero() {
         }
 
         try {
-            const { data } = await api.get("/aziende?limit=5");
+            const azUrl = force ? `/aziende?limit=5&_t=${Date.now()}` : "/aziende?limit=5";
+            const { data } = await api.get(azUrl, reqCfg);
             const list = extractApiList(data);
             if (list.length > 0) {
                 if (!gotStats) setHeroStats(null);
@@ -159,10 +162,11 @@ export default function Hero() {
     useEffect(() => {
         loadAziende();
 
-        // Eventi locali finestra (stesso tab al submit registrazione azienda con reattività ottimistica immediata)
+        // Eventi locali finestra (stesso tab al submit registrazione/modifica/eliminazione azienda)
         const handleNewAziendaEvent = (e) => {
             const az = e?.detail;
-            if (az && az.nome) {
+            const shouldOptimistic = e?.type === "azienda-registered";
+            if (shouldOptimistic && az && az.nome) {
                 const normalized = normalizeAzienda(az);
                 setAziende((prev) => {
                     if (prev.some((a) => a.id && a.id === normalized.id)) return prev;
@@ -174,7 +178,7 @@ export default function Hero() {
                         : prev
                 );
             }
-            loadAziende();
+            loadAziende({ force: true });
         };
 
         window.addEventListener("azienda-registered", handleNewAziendaEvent);
@@ -186,9 +190,9 @@ export default function Hero() {
             bc = new BroadcastChannel("casalavoropro_realtime");
             bc.onmessage = (msg) => {
                 if (msg.data?.type === "AZIENDA_REGISTERED" && msg.data?.payload) {
-                    handleNewAziendaEvent({ detail: msg.data.payload });
+                    handleNewAziendaEvent({ type: "azienda-registered", detail: msg.data.payload });
                 } else if (msg.data?.type === "AZIENDE_UPDATED") {
-                    loadAziende();
+                    loadAziende({ force: true });
                 }
             };
         } catch { /* ignora */ }

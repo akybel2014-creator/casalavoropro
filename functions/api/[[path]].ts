@@ -694,7 +694,7 @@ function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boo
   return false;
 }
 
-const HERO_STATS_EDGE_TTL_MS = 45_000;
+const HERO_STATS_EDGE_TTL_MS = 5_000;
 let heroStatsCacheEdge: { payload: any; expiresAt: number } | null = null;
 function invalidateHeroStatsCacheEdge() {
   heroStatsCacheEdge = null;
@@ -702,37 +702,27 @@ function invalidateHeroStatsCacheEdge() {
 
 async function fetchActiveAziendeAndProfiliEdge(dropOwner = true, heroSummaryOnly = false) {
   const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
-  const [aziendeRows, profiliRows] = await Promise.all([
-    edgeQuery(
-      `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
-    )
-      .then((r) => r.rows || [])
-      .catch((err) => {
-        if (isNeonQuotaErrorCore(err)) throw err;
-        return edgeQuery(`SELECT ${aziendaCols} FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
-          .catch((innerErr) => {
-            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
-            return [] as any[];
-          });
-      }),
-    edgeQuery(
-      `SELECT ${PROFILO_PUBLIC_SAFE_COLUMNS} FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
-    )
-      .then((r) => r.rows || [])
-      .catch((err) => {
-        if (isNeonQuotaErrorCore(err)) throw err;
-        return edgeQuery(
-          `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`
-        )
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
-          .catch((innerErr) => {
-            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
-            return [] as any[];
-          });
-      }),
-  ]);
-  return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
+  const aziendeRows = await edgeQuery(
+    `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
+  )
+    .then((r) => r.rows || [])
+    .catch((err) => {
+      if (isNeonQuotaErrorCore(err)) throw err;
+      return edgeQuery(`SELECT ${aziendaCols} FROM aziende`)
+        .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
+        .catch((innerErr) => {
+          if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+          return [] as any[];
+        });
+    });
+
+  // Fonte canonica pubblica: solo righe attive realmente presenti in public.aziende.
+  // Non effettuiamo più il merge con public.profili per evitare di riportare online
+  // aziende già eliminate da public.aziende (es. profili orfani con role='azienda').
+  return (aziendeRows || [])
+    .filter((r: any) => r && !Boolean(r.suspended) && r.attivo !== false)
+    .map((r: any) => mapAziendaRow(r, dropOwner))
+    .filter(Boolean);
 }
 
 async function resolveAziendaForUserEdge(
@@ -4534,9 +4524,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         Boolean(url.searchParams.get("_t") || url.searchParams.get("refresh")) ||
         String(req.headers.get("cache-control") || "").toLowerCase().includes("no-cache");
       const now = Date.now();
-      const cacheHeaders = new Headers({
-        "Cache-Control": bypassCache ? "no-store" : "public, max-age=45, stale-while-revalidate=60",
-      });
+      const cacheHeaders = new Headers({ "Cache-Control": "no-store" });
       if (!bypassCache && heroStatsCacheEdge && heroStatsCacheEdge.expiresAt > now) {
         return jsonRes(heroStatsCacheEdge.payload, 200, cacheHeaders);
       }
@@ -5663,12 +5651,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
         return jsonRes(mapAziendaRow(rows[0], !adminAccess));
       }
-      const pRes = await edgeQuery(
-        `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
-        [profiloId]
-      ).catch(() => ({ rows: [] as any[] }));
-      if (pRes.rows[0] && (isCompanyProfiloRow(pRes.rows[0]) || (adminAccess && String(pRes.rows[0].role || "").toLowerCase() === "azienda"))) {
-        return jsonRes(mapProfiloToAziendaFallback(pRes.rows[0], !adminAccess));
+      if (adminAccess) {
+        const pRes = await edgeQuery(
+          `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
+          [profiloId]
+        ).catch(() => ({ rows: [] as any[] }));
+        if (pRes.rows[0] && String(pRes.rows[0].role || "").toLowerCase() === "azienda") {
+          return jsonRes(mapProfiloToAziendaFallback(pRes.rows[0], false));
+        }
       }
       return jsonRes({ detail: "Azienda non trovata" }, 404);
     }

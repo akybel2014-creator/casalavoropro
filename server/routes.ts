@@ -654,7 +654,7 @@ function matchesAziendaCategory(azCats: string[], reqCategoria: string): boolean
   return false;
 }
 
-const HERO_STATS_CACHE_TTL_MS = 45_000;
+const HERO_STATS_CACHE_TTL_MS = 5_000;
 let heroStatsCacheExpress: { payload: any; expiresAt: number } | null = null;
 function invalidateHeroStatsCacheExpress() {
   heroStatsCacheExpress = null;
@@ -662,37 +662,27 @@ function invalidateHeroStatsCacheExpress() {
 
 async function fetchActiveAziendeAndProfiliExpress(dropOwner = true, heroSummaryOnly = false) {
   const aziendaCols = heroSummaryOnly ? AZIENDA_HERO_SUMMARY_COLUMNS : "*";
-  const [aziendeRows, profiliRows] = await Promise.all([
-    neonQuery(
-      `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
-    )
-      .then((r) => r.rows || [])
-      .catch((err) => {
-        if (isNeonQuotaErrorCore(err)) throw err;
-        return neonQuery(`SELECT ${aziendaCols} FROM aziende`)
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
-          .catch((innerErr) => {
-            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
-            return [] as any[];
-          });
-      }),
-    neonQuery(
-      `SELECT ${PROFILO_PUBLIC_SAFE_COLUMNS} FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company') AND COALESCE(suspended, FALSE) = FALSE`
-    )
-      .then((r) => r.rows || [])
-      .catch((err) => {
-        if (isNeonQuotaErrorCore(err)) throw err;
-        return neonQuery(
-          `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at FROM profili WHERE LOWER(COALESCE(role, '')) IN ('azienda', 'company')`
-        )
-          .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended)))
-          .catch((innerErr) => {
-            if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
-            return [] as any[];
-          });
-      }),
-  ]);
-  return mergeAziendeWithProfiliFallback(aziendeRows, profiliRows, dropOwner);
+  const aziendeRows = await neonQuery(
+    `SELECT ${aziendaCols} FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND COALESCE(attivo, TRUE) = TRUE`
+  )
+    .then((r) => r.rows || [])
+    .catch((err) => {
+      if (isNeonQuotaErrorCore(err)) throw err;
+      return neonQuery(`SELECT ${aziendaCols} FROM aziende`)
+        .then((r) => (r.rows || []).filter((x: any) => !Boolean(x.suspended) && x.attivo !== false))
+        .catch((innerErr) => {
+          if (isNeonQuotaErrorCore(innerErr)) throw innerErr;
+          return [] as any[];
+        });
+    });
+
+  // Fonte canonica pubblica: solo righe attive realmente presenti in public.aziende.
+  // Non effettuiamo più il merge con public.profili per evitare di riportare online
+  // aziende già eliminate da public.aziende (es. profili orfani con role='azienda').
+  return (aziendeRows || [])
+    .filter((r: any) => r && !Boolean(r.suspended) && r.attivo !== false)
+    .map((r: any) => mapAziendaRow(r, dropOwner))
+    .filter(Boolean);
 }
 
 // ---------- HEALTH, STATS & PUBLIC META ----------
@@ -750,8 +740,8 @@ apiRouter.get("/stats/hero", async (req, res) => {
       Boolean(req.query?._t || req.query?.refresh) ||
       String(req.headers["cache-control"] || "").toLowerCase().includes("no-cache");
     const now = Date.now();
+    res.setHeader("Cache-Control", "no-store");
     if (!bypassCache && heroStatsCacheExpress && heroStatsCacheExpress.expiresAt > now) {
-      res.setHeader("Cache-Control", "public, max-age=45, stale-while-revalidate=60");
       res.json(heroStatsCacheExpress.payload);
       return;
     }
@@ -804,7 +794,7 @@ apiRouter.get("/stats/hero", async (req, res) => {
         total_recensioni: totalRecensioni,
       };
       heroStatsCacheExpress = { payload, expiresAt: now + HERO_STATS_CACHE_TTL_MS };
-      res.setHeader("Cache-Control", "public, max-age=45, stale-while-revalidate=60");
+      res.setHeader("Cache-Control", "no-store");
       res.json(payload);
       return;
     } catch (err: any) {
@@ -2747,6 +2737,7 @@ apiRouter.get("/files/*", async (req, res) => {
 });
 
 apiRouter.get("/aziende", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const categoria = String(req.query.categoria || "").trim();
   const sottocategoria = String(req.query.sottocategoria || "").trim();
   const zona = String(req.query.zona || "").trim();
@@ -2808,6 +2799,7 @@ apiRouter.get("/aziende", async (req, res) => {
 });
 
 apiRouter.get("/aziende/:azienda_id", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const adminAccess = isAdminAuthorized(req);
   const reqId = String(req.params.azienda_id || "").trim();
   const profiloId = reqId.startsWith("profilo-") ? reqId.slice("profilo-".length) : reqId;
@@ -2822,13 +2814,15 @@ apiRouter.get("/aziende/:azienda_id", async (req, res) => {
         res.json(mapAziendaRow(rows[0], !adminAccess));
         return;
       }
-      const pRes = await neonQuery(
-        `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
-        [profiloId]
-      ).catch(() => ({ rows: [] as any[] }));
-      if (pRes.rows[0] && (isCompanyProfiloRow(pRes.rows[0]) || (adminAccess && String(pRes.rows[0].role || "").toLowerCase() === "azienda"))) {
-        res.json(mapProfiloToAziendaFallback(pRes.rows[0], !adminAccess));
-        return;
+      if (adminAccess) {
+        const pRes = await neonQuery(
+          `SELECT * FROM profili WHERE id::text = $1 LIMIT 1`,
+          [profiloId]
+        ).catch(() => ({ rows: [] as any[] }));
+        if (pRes.rows[0] && String(pRes.rows[0].role || "").toLowerCase() === "azienda") {
+          res.json(mapProfiloToAziendaFallback(pRes.rows[0], false));
+          return;
+        }
       }
       res.status(404).json({ detail: "Azienda non trovata" });
       return;

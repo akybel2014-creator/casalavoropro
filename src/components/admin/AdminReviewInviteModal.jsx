@@ -4,6 +4,7 @@ import {
     Ban,
     CheckCircle2,
     Copy,
+    ExternalLink,
     Link2,
     Loader2,
     MessageCircle,
@@ -29,6 +30,20 @@ const CANONICAL_SITE_ORIGIN = "https://casalavoropro.com";
 
 function stripPreviewOrigin(raw) {
     return String(raw || "").replace(/https?:\/\/[a-z0-9.-]*pages\.dev/gi, CANONICAL_SITE_ORIGIN);
+}
+
+function getSafeExternalUrl(raw) {
+    const cleaned = String(raw || "").trim();
+    if (!cleaned) return "";
+    try {
+        const parsed = new URL(cleaned);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            return parsed.toString();
+        }
+        return "";
+    } catch {
+        return "";
+    }
 }
 
 function normalizeInviteShareResult(data) {
@@ -72,6 +87,7 @@ export default function AdminReviewInviteModal({
 
     const [invites, setInvites] = useState([]);
     const [loadingList, setLoadingList] = useState(false);
+    const [listError, setListError] = useState("");
     const [revokingId, setRevokingId] = useState(null);
 
     const companyId = String(company?.id || "").trim();
@@ -79,6 +95,7 @@ export default function AdminReviewInviteModal({
     const loadInvites = useCallback(async () => {
         if (!companyId) return;
         setLoadingList(true);
+        setListError("");
         try {
             const { data } = await api.get(
                 `/admin/aziende/${encodeURIComponent(companyId)}/review-invites`,
@@ -88,6 +105,8 @@ export default function AdminReviewInviteModal({
         } catch (err) {
             if (err?.response?.status === 401 || err?.response?.status === 403) {
                 await onUnauthorized?.(err);
+            } else {
+                setListError(formatApiError(err));
             }
         } finally {
             setLoadingList(false);
@@ -162,6 +181,10 @@ export default function AdminReviewInviteModal({
             setRevokingId(null);
         }
     };
+
+    const safeReviewUrl = getSafeExternalUrl(createdResult?.review_url);
+    const safeWhatsappUrl = getSafeExternalUrl(createdResult?.whatsapp_url);
+    const safeWhatsappShareAnyUrl = getSafeExternalUrl(createdResult?.whatsapp_share_any_url);
 
     return (
         <div
@@ -311,25 +334,12 @@ export default function AdminReviewInviteModal({
                                 <Label className="text-[11px] uppercase tracking-wider text-slate-300">
                                     Link diretto (no login)
                                 </Label>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <Input
-                                        readOnly
-                                        value={createdResult.review_url || ""}
-                                        data-testid="admin-review-invite-url"
-                                        className="flex-1 min-w-[200px] bg-navy border-white/15 text-brand font-mono text-xs"
-                                    />
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => handleCopy(createdResult.review_url, "Link")}
-                                        data-testid="admin-review-invite-copy-link"
-                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand gap-1.5"
-                                    >
-                                        <Copy className="h-3.5 w-3.5" />
-                                        Copia link
-                                    </Button>
-                                </div>
+                                <Input
+                                    readOnly
+                                    value={createdResult.review_url || ""}
+                                    data-testid="admin-review-invite-url"
+                                    className="w-full bg-navy border-white/15 text-brand font-mono text-xs"
+                                />
                             </div>
 
                             <div className="space-y-1.5">
@@ -348,6 +358,29 @@ export default function AdminReviewInviteModal({
                                         type="button"
                                         size="sm"
                                         variant="outline"
+                                        onClick={() => handleCopy(createdResult.review_url, "Link")}
+                                        data-testid="admin-review-invite-copy-link"
+                                        className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-brand/50 hover:text-brand gap-1.5"
+                                    >
+                                        <Copy className="h-3.5 w-3.5" />
+                                        Copia link
+                                    </Button>
+                                    {safeReviewUrl && (
+                                        <a
+                                            href={safeReviewUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="admin-review-invite-open-test"
+                                            className="inline-flex items-center justify-center rounded-xl border border-brand/40 bg-brand/15 hover:bg-brand/25 text-brand text-xs font-semibold px-3 h-8 gap-1.5 transition-colors"
+                                        >
+                                            <ExternalLink className="h-3.5 w-3.5" />
+                                            Apri in nuova scheda (test)
+                                        </a>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
                                         onClick={() => handleCopy(createdResult.whatsapp_message, "Testo WhatsApp")}
                                         data-testid="admin-review-invite-copy-message"
                                         className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 gap-1.5"
@@ -355,19 +388,21 @@ export default function AdminReviewInviteModal({
                                         <Copy className="h-3.5 w-3.5 text-emerald-300" />
                                         Copia testo WhatsApp
                                     </Button>
-                                    <a
-                                        href={createdResult.whatsapp_url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 h-8 gap-1.5 transition-colors"
-                                    >
-                                        <MessageCircle className="h-3.5 w-3.5" />
-                                        Apri su WhatsApp
-                                    </a>
-                                    {createdResult.whatsapp_share_any_url &&
-                                        createdResult.whatsapp_share_any_url !== createdResult.whatsapp_url && (
+                                    {safeWhatsappUrl && (
+                                        <a
+                                            href={safeWhatsappUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 h-8 gap-1.5 transition-colors"
+                                        >
+                                            <MessageCircle className="h-3.5 w-3.5" />
+                                            Apri su WhatsApp
+                                        </a>
+                                    )}
+                                    {safeWhatsappShareAnyUrl &&
+                                        safeWhatsappShareAnyUrl !== safeWhatsappUrl && (
                                             <a
-                                                href={createdResult.whatsapp_share_any_url}
+                                                href={safeWhatsappShareAnyUrl}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 className="inline-flex items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold px-3 h-8 gap-1.5 transition-colors"
@@ -377,6 +412,9 @@ export default function AdminReviewInviteModal({
                                             </a>
                                         )}
                                 </div>
+                                <p className="text-[11px] text-slate-400 pt-0.5">
+                                    Per un test sicuro, apri il link senza inviare il modulo e poi clicca <span className="text-slate-200 font-medium">Revoca</span> in &ldquo;Inviti generati&rdquo; per invalidarlo subito.
+                                </p>
                             </div>
                         </div>
                     )}
@@ -399,20 +437,31 @@ export default function AdminReviewInviteModal({
                             </Button>
                         </div>
 
+                        {listError && (
+                            <div
+                                className="rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                                role="alert"
+                                data-testid="admin-review-invite-list-error"
+                            >
+                                {listError}
+                            </div>
+                        )}
+
                         {loadingList && invites.length === 0 ? (
                             <p className="text-xs text-slate-500">Caricamento inviti…</p>
-                        ) : invites.length === 0 ? (
+                        ) : invites.length === 0 && !listError ? (
                             <p className="text-xs text-slate-500">
                                 Nessun link diretto ancora generato per questa azienda.
                             </p>
-                        ) : (
+                        ) : invites.length > 0 ? (
                             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                                 {invites.map((inv) => {
                                     const badge = STATUS_LABELS[inv.status] || STATUS_LABELS.expired;
-                                    const canRevoke = inv.status === "active";
+                                    const isRevoked = inv.status === "revoked";
                                     return (
                                         <div
                                             key={inv.id}
+                                            data-testid="admin-review-invite-row"
                                             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-navy/60 px-3 py-2 text-xs"
                                         >
                                             <div className="min-w-0 space-y-0.5">
@@ -439,28 +488,32 @@ export default function AdminReviewInviteModal({
                                                         : "—"}
                                                 </p>
                                             </div>
-                                            {canRevoke && (
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    disabled={revokingId === inv.id}
-                                                    onClick={() => handleRevoke(inv.id)}
-                                                    className="h-7 px-2 text-[11px] text-red-300 hover:text-red-200 hover:bg-red-500/15 gap-1"
-                                                >
-                                                    {revokingId === inv.id ? (
-                                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                                    ) : (
-                                                        <Ban className="h-3 w-3" />
-                                                    )}
-                                                    Revoca
-                                                </Button>
-                                            )}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                disabled={isRevoked || revokingId === inv.id}
+                                                onClick={() => handleRevoke(inv.id)}
+                                                data-testid="admin-review-invite-revoke"
+                                                title={isRevoked ? "Invito già revocato" : "Invalida subito questo link"}
+                                                className={
+                                                    isRevoked
+                                                        ? "h-7 px-2 text-[11px] text-slate-500 gap-1 cursor-not-allowed"
+                                                        : "h-7 px-2 text-[11px] text-red-300 hover:text-red-200 hover:bg-red-500/15 gap-1"
+                                                }
+                                            >
+                                                {revokingId === inv.id ? (
+                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                ) : (
+                                                    <Ban className="h-3 w-3" />
+                                                )}
+                                                {isRevoked ? "Revocato" : "Revoca"}
+                                            </Button>
                                         </div>
                                     );
                                 })}
                             </div>
-                        )}
+                        ) : null}
                     </div>
                 </div>
             </div>

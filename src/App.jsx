@@ -14,6 +14,7 @@ import "@/App.css";
 
 // Route in code-splitting: caricate on-demand per alleggerire il bundle iniziale (JS inutilizzato in home).
 const Aziende = lazy(() => import("@/pages/Aziende"));
+const Categorie = lazy(() => import("@/pages/Categorie"));
 const AziendaDettaglio = lazy(() => import("@/pages/AziendaDettaglio"));
 const Annunci = lazy(() => import("@/pages/Annunci"));
 const Prezzi = lazy(() => import("@/pages/Prezzi"));
@@ -195,6 +196,7 @@ function AppRoutes() {
                 <Route index element={<Home />} />
                 <Route path="" element={<Home />} />
                 <Route path="aziende" element={<Aziende />} />
+                <Route path="categorie" element={<Categorie />} />
                 <Route path="aziende/:id" element={<AziendaDettaglio />} />
                 <Route path="noleggio" element={<Annunci tipo="noleggio" />} />
                 <Route path="marketplace" element={<Annunci tipo="usato" />} />

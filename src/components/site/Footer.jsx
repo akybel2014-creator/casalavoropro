@@ -1,13 +1,33 @@
 import { Link } from "react-router-dom";
-import { Facebook, Instagram, Linkedin, Mail } from "lucide-react";
+import { Facebook, Instagram, Mail, Users } from "lucide-react";
 import Logo from "@/components/Logo";
 import { useLanguage } from "@/context/LanguageContext";
 
 const SOCIALS = [
-    { id: "facebook", label: "Facebook", href: "https://www.facebook.com/casalavoropro", Icon: Facebook },
-    { id: "instagram", label: "Instagram", href: "https://www.instagram.com/casalavoropro", Icon: Instagram },
-    { id: "linkedin", label: "LinkedIn", href: "https://www.linkedin.com/company/casalavoropro", Icon: Linkedin },
-    { id: "tiktok", label: "TikTok", href: "https://www.tiktok.com/@www.casalavoropro.com", Icon: TikTokIcon },
+    {
+        id: "facebook-page",
+        label: "Pagina Facebook",
+        href: "https://www.facebook.com/share/1FJHmFrYxj/",
+        Icon: Facebook,
+    },
+    {
+        id: "facebook-group",
+        label: "Gruppo Facebook",
+        href: "https://www.facebook.com/share/g/1AL3hQKWZr/",
+        Icon: Users,
+    },
+    {
+        id: "instagram",
+        label: "Instagram",
+        href: "https://www.instagram.com/casalavoropro/",
+        Icon: Instagram,
+    },
+    {
+        id: "tiktok",
+        label: "TikTok",
+        href: "https://www.tiktok.com/@casalavoropro",
+        Icon: TikTokIcon,
+    },
 ];
 
 function TikTokIcon({ className = "" }) {
@@ -32,7 +52,7 @@ export default function Footer() {
                         <p className="mt-4 text-sm leading-relaxed text-slate-400 max-w-sm">
                             {t.footer.tagline}
                         </p>
-                        <div className="mt-6 flex items-center gap-3">
+                        <div className="mt-6 flex flex-wrap items-center gap-2.5">
                             {SOCIALS.map(({ id, label, href, Icon }) => (
                                 <a
                                     key={id}
@@ -41,9 +61,11 @@ export default function Footer() {
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     aria-label={label}
-                                    className="p-2.5 rounded-full border border-white/10 text-slate-300 hover:border-brand hover:text-brand transition-colors"
+                                    title={label}
+                                    className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-white/10 text-xs font-medium text-slate-300 hover:border-brand hover:text-brand transition-colors"
                                 >
-                                    <Icon className="h-4 w-4" />
+                                    <Icon className="h-4 w-4 shrink-0" />
+                                    <span>{label}</span>
                                 </a>
                             ))}
                         </div>

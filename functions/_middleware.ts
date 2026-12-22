@@ -241,9 +241,9 @@ export function buildEdgeSeoContext(pathname: string): EdgeSeoContext {
         description: schemaCfg.orgDescription,
         areaServed: schemaCfg.areaServed,
         sameAs: [
-          "https://www.facebook.com/casalavoropro",
-          "https://www.facebook.com/groups/casalavoropro",
-          "https://www.instagram.com/casalavoropro",
+          "https://www.facebook.com/share/1FJHmFrYxj/",
+          "https://www.facebook.com/share/g/1AL3hQKWZr/",
+          "https://www.instagram.com/casalavoropro/",
           "https://www.tiktok.com/@casalavoropro",
         ],
         contactPoint: {

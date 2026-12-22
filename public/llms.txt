@@ -61,7 +61,7 @@ La piattaforma è servita su un unico dominio (`https://casalavoropro.com`) con 
 - Catalogo AI: https://casalavoropro.com/.well-known/ai-catalog.json
 - Robots: https://casalavoropro.com/robots.txt
 - Email supporto: info@casalavoropro.com
-- Pagina Facebook: https://www.facebook.com/casalavoropro
-- Gruppo Facebook: https://www.facebook.com/groups/casalavoropro
-- Instagram: https://www.instagram.com/casalavoropro
+- Pagina Facebook: https://www.facebook.com/share/1FJHmFrYxj/
+- Gruppo Facebook: https://www.facebook.com/share/g/1AL3hQKWZr/
+- Instagram: https://www.instagram.com/casalavoropro/
 - TikTok: https://www.tiktok.com/@casalavoropro

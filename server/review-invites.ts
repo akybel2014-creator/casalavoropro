@@ -191,12 +191,17 @@ export function buildReviewInviteWhatsAppUrl(message: string, phone?: unknown): 
 
 interface ReviewInvitesSchemaInfo {
   exists: boolean;
+  schemaLoaded: boolean;
   columns: Set<string>;
+  idIsBigint: boolean;
+  idIsUuid: boolean;
   companyIdCol: "company_id" | "azienda_id";
   companyIdIsBigint: boolean;
   companyIdIsUuid: boolean;
   submissionsExists: boolean;
   submissionsColumns: Set<string>;
+  submissionsInviteIdIsBigint: boolean;
+  submissionsInviteIdIsUuid: boolean;
   submissionsCompanyIdCol: "company_id" | "azienda_id" | null;
   submissionsCompanyIdIsBigint: boolean;
   submissionsCompanyIdIsUuid: boolean;
@@ -220,6 +225,20 @@ function isPgIntegerType(dtype: string): boolean {
 function getPgCastForColumn(isBigint: boolean, isUuid: boolean): string {
   if (isBigint) return "::bigint";
   if (isUuid) return "::uuid";
+  return "";
+}
+
+function resolveIdParamCast(
+  rawVal: string,
+  isBigint: boolean,
+  isUuid: boolean,
+  schemaLoaded: boolean
+): string {
+  if (schemaLoaded) {
+    return getPgCastForColumn(isBigint, isUuid);
+  }
+  if (/^\d+$/.test(rawVal)) return "::bigint";
+  if (UUID_FORMAT_RE.test(rawVal)) return "::uuid";
   return "";
 }
 
@@ -250,6 +269,10 @@ async function inspectReviewInviteTables(
     }
 
     const exists = invCols.size > 0;
+    const invIdType = invCols.get("id") || "";
+    const idIsBigint = isPgIntegerType(invIdType);
+    const idIsUuid = invIdType === "uuid";
+
     const hasCompanyId = invCols.has("company_id");
     const hasAziendaId = invCols.has("azienda_id");
     const companyIdCol: "company_id" | "azienda_id" = hasCompanyId || !hasAziendaId ? "company_id" : "azienda_id";
@@ -258,6 +281,10 @@ async function inspectReviewInviteTables(
     const companyIdIsUuid = companyIdType === "uuid";
 
     const subExists = subCols.size > 0;
+    const subInviteIdType = subCols.get("invite_id") || invIdType;
+    const subInviteIdIsBigint = isPgIntegerType(subInviteIdType);
+    const subInviteIdIsUuid = subInviteIdType === "uuid";
+
     const subCompanyIdCol: "company_id" | "azienda_id" | null = subCols.has("company_id")
       ? "company_id"
       : subCols.has("azienda_id")
@@ -269,12 +296,17 @@ async function inspectReviewInviteTables(
 
     return {
       exists,
+      schemaLoaded: exists,
       columns: new Set(invCols.keys()),
+      idIsBigint,
+      idIsUuid,
       companyIdCol,
       companyIdIsBigint,
       companyIdIsUuid,
       submissionsExists: subExists,
       submissionsColumns: new Set(subCols.keys()),
+      submissionsInviteIdIsBigint: subInviteIdIsBigint,
+      submissionsInviteIdIsUuid: subInviteIdIsUuid,
       submissionsCompanyIdCol: subCompanyIdCol,
       submissionsCompanyIdIsBigint: subCompanyIdIsBigint,
       submissionsCompanyIdIsUuid: subCompanyIdIsUuid,
@@ -282,6 +314,7 @@ async function inspectReviewInviteTables(
   } catch {
     return {
       exists: true,
+      schemaLoaded: false,
       columns: new Set([
         "id",
         "token_hash",
@@ -300,11 +333,15 @@ async function inspectReviewInviteTables(
         "created_at",
         "updated_at",
       ]),
+      idIsBigint: false,
+      idIsUuid: false,
       companyIdCol: "company_id",
       companyIdIsBigint: false,
       companyIdIsUuid: true,
       submissionsExists: true,
       submissionsColumns: new Set(["id", "invite_id", "company_id", "review_id", "ip_hash", "created_at"]),
+      submissionsInviteIdIsBigint: false,
+      submissionsInviteIdIsUuid: false,
       submissionsCompanyIdCol: "company_id",
       submissionsCompanyIdIsBigint: false,
       submissionsCompanyIdIsUuid: true,
@@ -421,27 +458,46 @@ async function getCompanyReviewExtraFlags(queryFn: ReviewInviteQueryFn): Promise
   hasInviteId: boolean;
   hasConsentVerified: boolean;
   isIntegerId: boolean;
+  aziendaIdIsUuid: boolean;
+  aziendaIdIsBigint: boolean;
+  inviteIdIsUuid: boolean;
+  inviteIdIsBigint: boolean;
 }> {
   try {
     const res = await queryFn(
       `SELECT column_name, data_type
        FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'company_reviews'
-         AND column_name IN ('id', 'source', 'invite_id', 'consent_verified')`
+         AND column_name IN ('id', 'azienda_id', 'source', 'invite_id', 'consent_verified')`
     );
     const map = new Map<string, string>();
     for (const r of res.rows || []) {
       map.set(String(r.column_name).toLowerCase(), String(r.data_type).toLowerCase());
     }
     const idType = map.get("id") || "";
+    const aziendaIdType = map.get("azienda_id") || "";
+    const inviteIdType = map.get("invite_id") || "";
     return {
       hasSource: map.has("source"),
       hasInviteId: map.has("invite_id"),
       hasConsentVerified: map.has("consent_verified"),
-      isIntegerId: idType === "integer" || idType === "bigint" || idType === "smallint",
+      isIntegerId: isPgIntegerType(idType),
+      aziendaIdIsUuid: aziendaIdType === "uuid",
+      aziendaIdIsBigint: isPgIntegerType(aziendaIdType),
+      inviteIdIsUuid: inviteIdType === "uuid",
+      inviteIdIsBigint: isPgIntegerType(inviteIdType),
     };
   } catch {
-    return { hasSource: false, hasInviteId: false, hasConsentVerified: false, isIntegerId: false };
+    return {
+      hasSource: false,
+      hasInviteId: false,
+      hasConsentVerified: false,
+      isIntegerId: false,
+      aziendaIdIsUuid: false,
+      aziendaIdIsBigint: false,
+      inviteIdIsUuid: false,
+      inviteIdIsBigint: false,
+    };
   }
 }
 
@@ -1156,15 +1212,29 @@ export async function handlePublicSubmitReviewInvite(
       };
     }
 
+    const inviteIdStr = String(inviteRow.id ?? "").trim();
+    const invIdCast = resolveIdParamCast(
+      inviteIdStr,
+      schema.idIsBigint,
+      schema.idIsUuid,
+      schema.schemaLoaded
+    );
+    const subInviteCast = resolveIdParamCast(
+      inviteIdStr,
+      schema.submissionsInviteIdIsBigint,
+      schema.submissionsInviteIdIsUuid,
+      schema.schemaLoaded
+    );
+
     // DB-backed rate limit per IP (max 10 recensioni/ora, max 1 per invito multi-uso nelle ultime 24h)
     if (ipHash) {
       const ipRecentRes = await queryFn(
         `SELECT
            COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour')::int AS hour_count,
-           COUNT(*) FILTER (WHERE invite_id = $2::uuid AND created_at > NOW() - INTERVAL '24 hours')::int AS same_invite_count
+           COUNT(*) FILTER (WHERE invite_id = $2${subInviteCast} AND created_at > NOW() - INTERVAL '24 hours')::int AS same_invite_count
          FROM review_invite_submissions
          WHERE ip_hash = $1`,
-        [ipHash, inviteRow.id]
+        [ipHash, inviteIdStr]
       ).catch(() => ({ rows: [{ hour_count: 0, same_invite_count: 0 }] }));
 
       const hourCount = Number(ipRecentRes.rows?.[0]?.hour_count || 0);
@@ -1218,12 +1288,12 @@ export async function handlePublicSubmitReviewInvite(
     const consumedRes = await queryFn(
       `UPDATE review_invites
        SET ${consumeSetClauses.join(", ")}
-       WHERE id = $1::uuid
+       WHERE id = $1${invIdCast}
          AND status = 'active'
          AND expires_at > NOW()
          AND uses_count < max_uses
        RETURNING id, uses_count, max_uses, status`,
-      [inviteRow.id]
+      [inviteIdStr]
     );
     if (!consumedRes.rows?.[0]) {
       return {
@@ -1254,7 +1324,13 @@ export async function handlePublicSubmitReviewInvite(
       if (!flags.isIntegerId) {
         push("id", newUuidOrHex());
       }
-      push("azienda_id", resolved.company.id);
+      if (flags.aziendaIdIsUuid && UUID_FORMAT_RE.test(resolved.company.id)) {
+        push("azienda_id", resolved.company.id, "::uuid");
+      } else if (flags.aziendaIdIsBigint && parseNumericCompanyId(resolved.company.id)) {
+        push("azienda_id", parseNumericCompanyId(resolved.company.id), "::bigint");
+      } else {
+        push("azienda_id", resolved.company.id);
+      }
       push("azienda_nome", resolved.company.nome || null);
       push("author_name", authorName);
       push("author_meta", authorMeta);
@@ -1267,7 +1343,19 @@ export async function handlePublicSubmitReviewInvite(
       push("period_label", periodLabel);
       push("is_active", true);
       if (flags.hasSource) push("source", "whatsapp_invite");
-      if (flags.hasInviteId) push("invite_id", inviteRow.id, "::uuid");
+      if (flags.hasInviteId) {
+        if (flags.inviteIdIsUuid) {
+          if (UUID_FORMAT_RE.test(inviteIdStr)) {
+            push("invite_id", inviteIdStr, "::uuid");
+          }
+        } else if (flags.inviteIdIsBigint) {
+          if (/^\d+$/.test(inviteIdStr)) {
+            push("invite_id", inviteIdStr, "::bigint");
+          }
+        } else {
+          push("invite_id", inviteIdStr);
+        }
+      }
       if (flags.hasConsentVerified) push("consent_verified", Boolean(inviteRow.consent_verified));
       push("created_at", createdAt, "::timestamptz");
 
@@ -1286,7 +1374,7 @@ export async function handlePublicSubmitReviewInvite(
         subCols.push(col);
         subVals.push(`$${subParams.length}${cast}`);
       };
-      pushSub("invite_id", inviteRow.id, "::uuid");
+      pushSub("invite_id", inviteIdStr, subInviteCast);
       if (schema.submissionsCompanyIdCol) {
         if (schema.submissionsCompanyIdIsBigint) {
           const numId = parseNumericCompanyId(inviteCompanyId) || parseNumericCompanyId(resolved.company.id);
@@ -1306,7 +1394,9 @@ export async function handlePublicSubmitReviewInvite(
         `INSERT INTO review_invite_submissions (${subCols.join(", ")})
          VALUES (${subVals.join(", ")})`,
         subParams
-      ).catch(() => {});
+      ).catch((subErr) => {
+        console.error("[review-invites] insert review_invite_submissions failed:", subErr);
+      });
 
       await recomputeAziendaRatingSafe(queryFn, resolved.company.id);
 
@@ -1338,8 +1428,8 @@ export async function handlePublicSubmitReviewInvite(
       await queryFn(
         `UPDATE review_invites
          SET ${rollbackSet.join(", ")}
-         WHERE id = $1::uuid`,
-        [inviteRow.id]
+         WHERE id = $1${invIdCast}`,
+        [inviteIdStr]
       ).catch(() => {});
       throw insertErr;
     }

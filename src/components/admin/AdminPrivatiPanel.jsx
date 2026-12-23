@@ -3,14 +3,18 @@ import { toast } from "sonner";
 import {
     AlertTriangle,
     CheckCircle2,
+    Copy,
     Download,
+    ExternalLink,
     Eye,
     FileJson,
     FileSpreadsheet,
     FileUp,
+    Link2,
     Loader2,
     Mail,
     MapPin,
+    MessageCircle,
     PauseCircle,
     Pencil,
     Phone,
@@ -240,6 +244,10 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
     const [actionBusyId, setActionBusyId] = useState(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
+    const [reviewLinkModal, setReviewLinkModal] = useState(null);
+    const [reviewLinkLoading, setReviewLinkLoading] = useState(false);
+    const [reviewLinkError, setReviewLinkError] = useState("");
+    const [reviewLinkData, setReviewLinkData] = useState(null);
 
     // Bulk import inline panel
     const [importOpen, setImportOpen] = useState(false);
@@ -256,6 +264,56 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
         () => parsePrivatiBulkPreview(importRawData, importFormat),
         [importRawData, importFormat]
     );
+
+    const handleOpenReviewLink = async (privato) => {
+        setReviewLinkModal(privato);
+        setReviewLinkData(null);
+        setReviewLinkError("");
+        setReviewLinkLoading(true);
+        try {
+            const { data } = await api.post(
+                `/admin/privati/${encodeURIComponent(privato.id)}/platform-review-invite`,
+                { expires_in_days: 30 },
+                { headers: adminHeaders() }
+            );
+            setReviewLinkData(data);
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+            const msg = formatApiError(err);
+            setReviewLinkError(msg);
+            toast.error(msg);
+        } finally {
+            setReviewLinkLoading(false);
+        }
+    };
+
+    const handleCopyReviewText = async (value, label) => {
+        try {
+            await navigator.clipboard.writeText(String(value || ""));
+            toast.success(`${label} copiato negli appunti.`);
+        } catch {
+            toast.error("Impossibile copiare automaticamente: seleziona il testo e copialo.");
+        }
+    };
+
+    const getSafeShareHref = (raw, allowedProtocols) => {
+        const cleaned = String(raw || "").trim();
+        if (!cleaned) return "";
+        try {
+            if (cleaned.startsWith("mailto:") && allowedProtocols.includes("mailto:")) {
+                return cleaned;
+            }
+            const parsed = new URL(cleaned);
+            if (allowedProtocols.includes(parsed.protocol)) {
+                return parsed.toString();
+            }
+            return "";
+        } catch {
+            return "";
+        }
+    };
 
     const loadPrivati = useCallback(
         async (searchVal = search, statusVal = statusFilter) => {
@@ -1039,6 +1097,23 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                             type="button"
                                             size="sm"
                                             variant="outline"
+                                            disabled={isSuspended}
+                                            onClick={() => handleOpenReviewLink(privato)}
+                                            data-testid={`privato-review-link-${privato.id}`}
+                                            title={
+                                                isSuspended
+                                                    ? "Riattiva l'utente prima di generare un link recensione"
+                                                    : "Genera link diretto per recensire CasaLavoroPRO"
+                                            }
+                                            className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 text-xs gap-1.5"
+                                        >
+                                            <Link2 className="h-3.5 w-3.5" /> Link recensione
+                                        </Button>
+
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
                                             onClick={() => openEditModal(privato)}
                                             data-testid={`privato-edit-${privato.id}`}
                                             className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 text-xs gap-1.5"
@@ -1315,6 +1390,175 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                 </Button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {reviewLinkModal && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    data-testid="privato-review-link-modal"
+                >
+                    <div className="w-full max-w-lg rounded-3xl border border-white/15 bg-navy-700 p-6 shadow-2xl space-y-5">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">
+                                    <Link2 className="h-3.5 w-3.5" /> Link recensione piattaforma
+                                </div>
+                                <h3 className="mt-1 font-display font-bold text-lg text-white">
+                                    {reviewLinkModal.full_name ||
+                                        [reviewLinkModal.nome, reviewLinkModal.cognome].filter(Boolean).join(" ") ||
+                                        reviewLinkModal.name ||
+                                        reviewLinkModal.email}
+                                </h3>
+                                <p className="mt-1 text-xs text-slate-400">
+                                    Link diretto senza login per scrivere una recensione su CasaLavoroPRO (visibile in home page).
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setReviewLinkModal(null);
+                                    setReviewLinkData(null);
+                                    setReviewLinkError("");
+                                }}
+                                aria-label="Chiudi modale"
+                                className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-white/10"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        {reviewLinkLoading ? (
+                            <div className="py-10 text-center">
+                                <Loader2 className="h-7 w-7 animate-spin text-brand mx-auto" />
+                                <p className="mt-3 text-xs text-slate-300">Generazione link in corso…</p>
+                            </div>
+                        ) : reviewLinkError ? (
+                            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-200 space-y-3">
+                                <p>{reviewLinkError}</p>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleOpenReviewLink(reviewLinkModal)}
+                                    className="rounded-xl border-red-400/40 text-red-200 hover:bg-red-500/20 text-xs gap-1.5"
+                                >
+                                    <RefreshCw className="h-3.5 w-3.5" /> Riprova
+                                </Button>
+                            </div>
+                        ) : reviewLinkData ? (
+                            <div className="space-y-4">
+                                <div>
+                                    <Label className="text-xs text-slate-300 mb-1.5 block">Link diretto</Label>
+                                    <div className="flex gap-2">
+                                        <Input
+                                            readOnly
+                                            value={reviewLinkData.review_url || ""}
+                                            data-testid="privato-review-link-url"
+                                            className="rounded-xl bg-navy border-white/15 text-xs text-slate-200 font-mono"
+                                        />
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() => handleCopyReviewText(reviewLinkData.review_url, "Link")}
+                                            data-testid="privato-review-link-copy"
+                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs gap-1.5 shrink-0"
+                                        >
+                                            <Copy className="h-3.5 w-3.5" /> Copia link
+                                        </Button>
+                                    </div>
+                                    <p className="mt-1.5 text-[11px] text-slate-400">
+                                        Valido per {reviewLinkData.expires_in_days || 30} giorni (utilizzo singolo).
+                                    </p>
+                                </div>
+
+                                <div>
+                                    <div className="flex items-center justify-between mb-1.5">
+                                        <Label className="text-xs text-slate-300">Messaggio WhatsApp</Label>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                handleCopyReviewText(reviewLinkData.whatsapp_message, "Messaggio")
+                                            }
+                                            className="text-[11px] font-medium text-brand hover:underline inline-flex items-center gap-1"
+                                        >
+                                            <Copy className="h-3 w-3" /> Copia testo
+                                        </button>
+                                    </div>
+                                    <Textarea
+                                        readOnly
+                                        rows={3}
+                                        value={reviewLinkData.whatsapp_message || ""}
+                                        className="rounded-xl bg-navy border-white/15 text-xs text-slate-200 resize-none"
+                                    />
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                                    {getSafeShareHref(reviewLinkData.whatsapp_url, ["https:", "http:"]) && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5"
+                                        >
+                                            <a
+                                                href={getSafeShareHref(reviewLinkData.whatsapp_url, ["https:", "http:"])}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                data-testid="privato-review-link-whatsapp"
+                                            >
+                                                <MessageCircle className="h-3.5 w-3.5" /> Apri WhatsApp
+                                            </a>
+                                        </Button>
+                                    )}
+
+                                    {getSafeShareHref(reviewLinkData.mailto_url, ["mailto:"]) && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            variant="outline"
+                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 text-xs gap-1.5"
+                                        >
+                                            <a
+                                                href={getSafeShareHref(reviewLinkData.mailto_url, ["mailto:"])}
+                                                data-testid="privato-review-link-mailto"
+                                            >
+                                                <Mail className="h-3.5 w-3.5" /> Invia email
+                                            </a>
+                                        </Button>
+                                    )}
+
+                                    {getSafeShareHref(reviewLinkData.review_url, ["https:", "http:"]) && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            variant="ghost"
+                                            className="rounded-xl text-slate-300 hover:text-white text-xs gap-1.5"
+                                        >
+                                            <a
+                                                href={getSafeShareHref(reviewLinkData.review_url, ["https:", "http:"])}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                <ExternalLink className="h-3.5 w-3.5" /> Apri link
+                                            </a>
+                                        </Button>
+                                    )}
+
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => handleOpenReviewLink(reviewLinkModal)}
+                                        className="rounded-xl text-slate-400 hover:text-white text-xs gap-1 ml-auto"
+                                    >
+                                        <RefreshCw className="h-3.5 w-3.5" /> Rigenera
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : null}
                     </div>
                 </div>
             )}

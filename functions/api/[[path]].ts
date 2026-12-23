@@ -126,6 +126,11 @@ import {
   resolveCanonicalPublicOrigin,
 } from "../../server/review-invites.ts";
 import {
+  handleAdminCreatePlatformReviewInvite,
+  handlePublicGetPlatformReviewInvite,
+  handlePublicSubmitPlatformReviewInvite,
+} from "../../server/platform-review-invites.ts";
+import {
   fetchActiveServiceCategoryNames,
   handleGetCategorie,
   handlePostCategorie,
@@ -1585,6 +1590,31 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           noStore
         );
       }
+    }
+
+    // 1b-quater. Inviti recensione piattaforma per utenti privati (token firmato HMAC, no login)
+    const platformReviewInviteMatch = path.match(/^\/platform-review-invites\/([^/]+)$/);
+    if (platformReviewInviteMatch && (method === "GET" || method === "POST")) {
+      const noStore = new Headers({ "Cache-Control": "no-store" });
+      if (!isNeonConfiguredCore()) {
+        return jsonRes(
+          { valid: false, reason: "unavailable", detail: "Servizio momentaneamente non disponibile." },
+          503,
+          noStore
+        );
+      }
+      const rawToken = decodeURIComponent(platformReviewInviteMatch[1] || "");
+      if (method === "GET") {
+        const result = await handlePublicGetPlatformReviewInvite(edgeQuery, rawToken);
+        return jsonRes(result.body, result.status, noStore);
+      }
+      const body = await readJsonBody(req);
+      const clientIp =
+        String(req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "")
+          .split(",")[0]
+          ?.trim() || "";
+      const result = await handlePublicSubmitPlatformReviewInvite(edgeQuery, rawToken, body, clientIp);
+      return jsonRes(result.body, result.status, noStore);
     }
 
     // 1c. Inviti recensione diretta tramite link WhatsApp (pubblici protetti da token, no login)
@@ -3181,6 +3211,22 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         await edgeQuery(`DELETE FROM preferiti_annunci WHERE user_id::text = $1`, [privatoId]).catch(() => {});
         await edgeQuery(`DELETE FROM profili WHERE id::text = $1 AND LOWER(COALESCE(role, 'privato')) = 'privato'`, [privatoId]);
         return jsonRes({ ok: true, id: privatoId });
+      }
+
+      const adminPrivatoInviteMatch = path.match(/^\/admin\/privati\/([^/]+)\/platform-review-invite$/);
+      if (adminPrivatoInviteMatch && method === "POST") {
+        const noStore = new Headers({ "Cache-Control": "no-store" });
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 503, noStore);
+        }
+        const privatoId = decodeURIComponent(adminPrivatoInviteMatch[1] || "").trim();
+        const body: Record<string, any> = await readJsonBody(req).catch(() => ({}));
+        const origin = resolveCanonicalPublicOrigin(url.origin);
+        const result = await handleAdminCreatePlatformReviewInvite(edgeQuery, privatoId, {
+          expiresInDays: body?.expires_in_days,
+          origin,
+        });
+        return jsonRes(result.body, result.status, noStore);
       }
 
       if (method === "GET" && path === "/admin/mercatino") {

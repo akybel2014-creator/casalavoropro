@@ -142,6 +142,16 @@ import {
   resolveSafeCompanyLogo,
 } from "./review-invites.ts";
 import {
+  buildPlatformReviewInviteSharePayload,
+  derivePrivatoDisplayName,
+  handleAdminCreatePlatformReviewInvite,
+  handlePublicGetPlatformReviewInvite,
+  handlePublicSubmitPlatformReviewInvite,
+  normalizeInviteExpiryDays,
+  signPlatformReviewInviteToken,
+  verifyPlatformReviewInviteToken,
+} from "./platform-review-invites.ts";
+import {
   fetchActiveServiceCategoryNames,
   handleGetCategorie,
   handlePostCategorie,
@@ -1141,6 +1151,93 @@ apiRouter.post("/platform-reviews", requireAuth, async (req: AuthedRequest, res)
     author_label: userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto",
     rating,
     comment,
+    is_active: true,
+    created_at: nowIso(),
+  };
+  db.platform_reviews.unshift(doc);
+  res.status(201).json({ ok: true, item: doc });
+});
+
+// ---------- INVITI RECENSIONE PIATTAFORMA PER UTENTI PRIVATI (LINK DIRETTO HMAC, NO LOGIN) ----------
+
+apiRouter.get("/platform-review-invites/:token", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const rawToken = String(req.params.token || "");
+  if (isNeonConfigured()) {
+    const result = await handlePublicGetPlatformReviewInvite(neonQuery, rawToken);
+    res.status(result.status).json(result.body);
+    return;
+  }
+  const verified = verifyPlatformReviewInviteToken(rawToken);
+  if (!verified.valid || !verified.payload) {
+    const reason = verified.reason || "invalid";
+    res.status(reason === "expired" ? 410 : 404).json({
+      valid: false,
+      reason,
+      detail: reason === "expired" ? "Questo link di recensione è scaduto." : "Link di recensione non valido.",
+    });
+    return;
+  }
+  const user = db.users.find((u) => u.id === verified.payload!.sub && String(u.role || "privato").toLowerCase() === "privato");
+  if (!user || user.suspended || user.attivo === false || user.active === false) {
+    res.status(403).json({ valid: false, reason: "unavailable", detail: "Questo account non risulta attivo." });
+    return;
+  }
+  const fullName = derivePrivatoDisplayName(user);
+  const parts = fullName.split(/\s+/).filter(Boolean);
+  const shortName = parts.length > 1 ? `${parts[0]} ${parts[1][0].toUpperCase()}.` : parts[0] || "Cliente privato";
+  res.json({
+    valid: true,
+    display_name: shortName,
+    author_label: "Privato iscritto",
+    expires_at: new Date(verified.payload.exp * 1000).toISOString(),
+  });
+});
+
+apiRouter.post("/platform-review-invites/:token", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const rawToken = String(req.params.token || "");
+  const fwd = String(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.ip || "");
+  const clientIp = fwd.split(",")[0]?.trim() || "";
+  if (isNeonConfigured()) {
+    const result = await handlePublicSubmitPlatformReviewInvite(neonQuery, rawToken, req.body || {}, clientIp);
+    res.status(result.status).json(result.body);
+    return;
+  }
+  const verified = verifyPlatformReviewInviteToken(rawToken);
+  if (!verified.valid || !verified.payload) {
+    const reason = verified.reason || "invalid";
+    res.status(reason === "expired" ? 410 : 404).json({
+      detail: reason === "expired" ? "Questo link di recensione è scaduto." : "Link di recensione non valido.",
+    });
+    return;
+  }
+  const parsed = parsePlatformReviewInputCore(req.body || {});
+  if ("error" in parsed && parsed.error) {
+    res.status(400).json({ detail: parsed.error });
+    return;
+  }
+  const user = db.users.find((u) => u.id === verified.payload.sub && String(u.role || "privato").toLowerCase() === "privato");
+  if (!user || user.suspended || user.attivo === false || user.active === false) {
+    res.status(403).json({ detail: "Questo account non risulta attivo per inviare una recensione." });
+    return;
+  }
+  const already = db.platform_reviews.some(
+    (r) => r.user_id === user.id && Date.parse(r.created_at) >= (verified.payload.iat - 2) * 1000
+  );
+  if (already) {
+    res.status(409).json({ detail: "Hai già inviato la tua recensione tramite questo link." });
+    return;
+  }
+  const doc = {
+    id: newUuidOrHex(),
+    user_id: user.id,
+    user_role: "privato" as const,
+    azienda_id: null,
+    author_name: derivePrivatoDisplayName(user),
+    author_label: "Privato iscritto",
+    rating: parsed.data!.rating,
+    comment: parsed.data!.comment,
     is_active: true,
     created_at: nowIso(),
   };
@@ -10380,6 +10477,40 @@ apiRouter.delete("/admin/privati/:privato_id", requireAdminAccess, async (req, r
   }
   db.users.splice(idx, 1);
   res.json({ ok: true, id: privatoId });
+});
+
+apiRouter.post("/admin/privati/:privato_id/platform-review-invite", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const privatoId = String(req.params.privato_id || "").trim();
+  const origin = resolveCanonicalPublicOrigin(getRequestOriginForEmail(req));
+  const expiresInDays = req.body?.expires_in_days;
+  if (isNeonConfigured()) {
+    const result = await handleAdminCreatePlatformReviewInvite(neonQuery, privatoId, {
+      expiresInDays,
+      origin,
+    });
+    res.status(result.status).json(result.body);
+    return;
+  }
+  const user = db.users.find((u) => u.id === privatoId && String(u.role || "privato").toLowerCase() === "privato");
+  if (!user) {
+    res.status(404).json({ detail: "Utente privato non trovato." });
+    return;
+  }
+  if (user.suspended || user.attivo === false || user.active === false) {
+    res.status(400).json({ detail: "L'utente privato risulta sospeso o non attivo." });
+    return;
+  }
+  const signed = signPlatformReviewInviteToken(user.id, normalizeInviteExpiryDays(expiresInDays));
+  res.status(201).json(
+    buildPlatformReviewInviteSharePayload({
+      prof: user,
+      token: signed.token,
+      expiresAt: signed.expires_at,
+      expiresInDays: signed.expires_in_days,
+      origin,
+    })
+  );
 });
 
 // ---------- ADMIN MERCATINO / PRODOTTI MARKETPLACE ----------

@@ -28,12 +28,14 @@ import {
     ShieldAlert,
     ShieldCheck,
     Siren,
+    Sparkles,
     Star,
     Trash2,
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { compressImageWithMeta } from "@/lib/img";
+import { parseCompanyText } from "@/lib/companyParser";
 import { parseBulkReviewsText } from "@/lib/reviewParser";
 import { normalizeCatalogDuplicateKey } from "@/lib/smartCatalogParser";
 import { AziendaAvatar } from "@/components/AziendaUi";
@@ -352,6 +354,9 @@ export default function AdminAziendePanel({
     const [geocodingBatchBusy, setGeocodingBatchBusy] = useState(false);
     const [geocodingModalBusy, setGeocodingModalBusy] = useState(false);
     const [geocodeBusyId, setGeocodeBusyId] = useState(null);
+    const [quickFillText, setQuickFillText] = useState("");
+    const [quickFillSummary, setQuickFillSummary] = useState([]);
+    const [quickFillEmpty, setQuickFillEmpty] = useState(false);
 
     const allCategories = useMemo(() => {
         const seen = new Set();
@@ -542,6 +547,9 @@ export default function AdminAziendePanel({
         setProdottiDrafts([]);
         setExistingProdotti([]);
         setProdottiExpanded(false);
+        setQuickFillText("");
+        setQuickFillSummary([]);
+        setQuickFillEmpty(false);
         setFormModal(null);
     };
 
@@ -696,8 +704,138 @@ export default function AdminAziendePanel({
         setWorkPhotoUrlInput("");
         setModalTestEmailTo("");
         setModalTestEmailResult(null);
+        setQuickFillText("");
+        setQuickFillSummary([]);
+        setQuickFillEmpty(false);
         resetPasteBox();
         setReviewsLoading(false);
+    };
+
+    const handleExtractCompanyFromText = () => {
+        const raw = String(quickFillText || "").trim();
+        if (!raw) {
+            setQuickFillSummary([]);
+            setQuickFillEmpty(false);
+            toast.error("Incolla prima il testo con i dati dell'azienda.");
+            return;
+        }
+        const parsed = parseCompanyText(raw, { availableCategories: allCategories });
+        const filledLabels = [];
+
+        setFormModal((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev };
+
+            if (parsed.nome) {
+                next.nome = parsed.nome;
+                filledLabels.push("Nome");
+            }
+            if (parsed.piva) {
+                next.piva = parsed.piva;
+                filledLabels.push("P.IVA");
+            }
+            if (parsed.telefono) {
+                next.telefono = parsed.telefono;
+                filledLabels.push("Telefono");
+            }
+            if (parsed.whatsapp) {
+                next.whatsapp = parsed.whatsapp;
+                filledLabels.push("WhatsApp");
+            }
+            if (parsed.email) {
+                next.email = parsed.email;
+                filledLabels.push("Email");
+            }
+            if (parsed.pec) {
+                next.pec = parsed.pec;
+                filledLabels.push("PEC");
+            }
+            if (parsed.sito) {
+                next.sito = parsed.sito;
+                filledLabels.push("Sito web");
+            }
+            if (parsed.indirizzo) {
+                next.indirizzo = parsed.indirizzo;
+                filledLabels.push("Indirizzo");
+            }
+            if (parsed.zone) {
+                const existingZones = String(prev.zoneText || "")
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                const existsLower = new Set(existingZones.map((s) => s.toLowerCase()));
+                if (!existsLower.has(parsed.zone.toLowerCase())) {
+                    next.zoneText = [...existingZones, parsed.zone].join(", ");
+                }
+                filledLabels.push("Città");
+            }
+            if (parsed.cap) {
+                filledLabels.push("CAP");
+            }
+            if (parsed.provincia) {
+                filledLabels.push("Provincia");
+            }
+            if (Array.isArray(parsed.categorie) && parsed.categorie.length > 0) {
+                const existingCats = String(prev.categorieText || "")
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                const seenCats = new Set(existingCats.map((s) => s.toLowerCase()));
+                const mergedCats = [...existingCats];
+                for (const c of parsed.categorie) {
+                    if (!seenCats.has(c.toLowerCase())) {
+                        seenCats.add(c.toLowerCase());
+                        mergedCats.push(c);
+                    }
+                }
+                next.categorieText = mergedCats.join(", ");
+                filledLabels.push("Categoria");
+            }
+            if (parsed.descrizione) {
+                const curDesc = String(prev.descrizione || "").trim();
+                if (!curDesc) {
+                    next.descrizione = parsed.descrizione;
+                } else {
+                    const missingLines = parsed.descrizione
+                        .split("\n")
+                        .map((l) => l.trim())
+                        .filter((l) => l && !curDesc.includes(l));
+                    if (missingLines.length > 0) {
+                        next.descrizione = `${curDesc}\n${missingLines.join("\n")}`;
+                    }
+                }
+                if (parsed.orari) filledLabels.push("Orari");
+                if (parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) {
+                    filledLabels.push("C.F.");
+                }
+                if (parsed.maps_url || (parsed.social_urls && parsed.social_urls.length > 0)) {
+                    filledLabels.push("Link/Social");
+                }
+                if (
+                    !parsed.orari &&
+                    !(parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) &&
+                    !parsed.maps_url &&
+                    (!parsed.social_urls || parsed.social_urls.length === 0)
+                ) {
+                    filledLabels.push("Descrizione");
+                }
+            }
+
+            return next;
+        });
+
+        if (parsed.email || parsed.pec) {
+            setModalTestEmailTo((cur) => cur || parsed.email || parsed.pec || "");
+        }
+
+        const uniqueLabels = [...new Set(filledLabels)];
+        setQuickFillSummary(uniqueLabels);
+        setQuickFillEmpty(uniqueLabels.length === 0);
+        if (uniqueLabels.length > 0) {
+            toast.success(`Compilati ${uniqueLabels.length} campi dal testo.`);
+        } else {
+            toast.info("Nessun campo riconosciuto automaticamente nel testo incollato.");
+        }
     };
 
     const loadReviewsForCompany = useCallback(
@@ -3098,6 +3236,74 @@ export default function AdminAziendePanel({
                         </div>
 
                         <form onSubmit={handleSaveModal} className="space-y-4">
+                            {formModal.mode === "create" && (
+                                <div
+                                    className="rounded-2xl border border-brand/30 bg-brand/5 p-4 space-y-3"
+                                    data-testid="admin-azienda-autofill-section"
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <Sparkles className="h-4 w-4 text-brand shrink-0" />
+                                            <h3 className="font-display font-bold text-sm text-white">
+                                                Compilazione automatica da testo
+                                            </h3>
+                                        </div>
+                                        <span className="text-[11px] text-slate-400">
+                                            Scheda Google Maps, firma email, WhatsApp o sito web
+                                        </span>
+                                    </div>
+                                    <Textarea
+                                        rows={4}
+                                        value={quickFillText}
+                                        onChange={(e) => setQuickFillText(e.target.value)}
+                                        placeholder={
+                                            "Incolla qui i dati grezzi dell'azienda (es. Edilizia Rossi Srl\nVia Roma 12, 36100 Vicenza (VI)\nTel. 0444 123456 - Cell. 333 9876543\nEmail: info@edilrossi.it - www.edilrossi.it\nP.IVA 01234567890)"
+                                        }
+                                        data-testid="admin-azienda-autofill-textarea"
+                                        className="bg-navy/85 border-white/15 text-white text-xs placeholder:text-slate-500 resize-y"
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={handleExtractCompanyFromText}
+                                            data-testid="admin-azienda-autofill-extract"
+                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold gap-1.5"
+                                        >
+                                            <Sparkles className="h-3.5 w-3.5" /> Estrai e compila
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={!quickFillText && quickFillSummary.length === 0 && !quickFillEmpty}
+                                            onClick={() => {
+                                                setQuickFillText("");
+                                                setQuickFillSummary([]);
+                                                setQuickFillEmpty(false);
+                                            }}
+                                            data-testid="admin-azienda-autofill-clear"
+                                            className="rounded-xl border-white/15 text-slate-300 hover:bg-white/10 text-xs"
+                                        >
+                                            Svuota testo
+                                        </Button>
+                                        {quickFillSummary.length > 0 && (
+                                            <p
+                                                className="text-xs text-emerald-300 font-medium"
+                                                data-testid="admin-azienda-autofill-summary"
+                                            >
+                                                Compilati: {quickFillSummary.join(", ")}
+                                            </p>
+                                        )}
+                                        {quickFillEmpty && (
+                                            <p className="text-xs text-amber-300">
+                                                Nessun dato riconosciuto automaticamente.
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Logo Upload + Preview */}
                             <div
                                 onPaste={handleLogoClipboardPaste}

@@ -9,8 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function CompanyReviewsSection({
     id = "recensioni",
     eyebrow = "RECENSIONI VERIFICATE",
-    title = "Cosa dicono i clienti delle aziende iscritte in Casa Lavoro PRO",
-    subtitle = "Opinioni reali di privati che hanno utilizzato la piattaforma per lavori in casa, preventivi e noleggio attrezzature.",
+    title = "Cosa dice chi usa CasaLavoroPRO",
+    subtitle = "Opinioni reali di aziende e privati che lavorano ogni giorno con la piattaforma.",
     maxItems = 6,
     variant = "default",
     category = "",
@@ -24,16 +24,24 @@ export default function CompanyReviewsSection({
     const [loading, setLoading] = useState(true);
     const [showAll, setShowAll] = useState(false);
 
+    const isCompanyScoped = Boolean(aziendaId);
+
     useEffect(() => {
         let alive = true;
         setLoading(true);
         const params = new URLSearchParams();
         params.set("limit", "24");
-        if (category) params.set("category", category);
-        if (aziendaId) params.set("azienda_id", aziendaId);
+        if (isCompanyScoped) {
+            if (category) params.set("category", category);
+            params.set("azienda_id", aziendaId);
+        }
         params.set("_t", String(Date.now()));
 
-        api.get(`/company-reviews?${params.toString()}`)
+        const endpoint = isCompanyScoped
+            ? `/company-reviews?${params.toString()}`
+            : `/platform-reviews?${params.toString()}`;
+
+        api.get(endpoint)
             .then(({ data }) => {
                 if (!alive) return;
                 const list = Array.isArray(data?.items) ? data.items : [];
@@ -61,7 +69,7 @@ export default function CompanyReviewsSection({
         return () => {
             alive = false;
         };
-    }, [category, aziendaId]);
+    }, [category, aziendaId, isCompanyScoped]);
 
     const visibleItems = showAll ? items : items.slice(0, maxItems);
     const isCompact = variant === "compact";
@@ -135,24 +143,37 @@ export default function CompanyReviewsSection({
                     >
                         <Star className="h-8 w-8 text-brand mx-auto mb-3 opacity-80" />
                         <p className="font-display font-bold text-white text-base">
-                            Le recensioni dei clienti appariranno qui
+                            {isCompanyScoped
+                                ? "Le recensioni dei clienti appariranno qui"
+                                : "Le opinioni su CasaLavoroPRO appariranno qui"}
                         </p>
                         <p className="mt-1 text-xs sm:text-sm text-slate-400">
-                            Al momento non ci sono recensioni attive da mostrare.
+                            {isCompanyScoped
+                                ? "Al momento non ci sono recensioni attive da mostrare."
+                                : "Al momento non ci sono ancora recensioni sulla piattaforma da mostrare."}
                         </p>
                     </div>
                 ) : (
                     <>
                         <div
                             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"
-                            data-testid="company-reviews-grid"
+                            data-testid={isCompanyScoped ? "company-reviews-grid" : "platform-reviews-section-grid"}
                         >
                             {visibleItems.map((rev) => (
                                 <ReviewCard
                                     key={rev.id}
-                                    review={rev}
-                                    showCompanyName={!aziendaId}
+                                    review={
+                                        isCompanyScoped
+                                            ? rev
+                                            : {
+                                                  ...rev,
+                                                  author_meta: rev.author_meta || rev.author_label || "",
+                                                  is_platform_review: true,
+                                              }
+                                    }
+                                    showCompanyName={false}
                                     scrollableComment={scrollableReviews}
+                                    testIdPrefix={isCompanyScoped ? "company-review-card" : "platform-review-section-card"}
                                 />
                             ))}
                         </div>

@@ -76,7 +76,7 @@ export default function ReviewCard({
 
     const shareUrl =
         typeof window !== "undefined"
-            ? review.azienda_id
+            ? !review.is_platform_review && review.azienda_id
                 ? `${getCanonicalOrigin()}/aziende/${encodeURIComponent(review.azienda_id)}`
                 : `${getCanonicalOrigin()}${window.location.pathname}${window.location.search}`
             : "";

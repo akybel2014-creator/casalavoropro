@@ -71,6 +71,7 @@ import {
   mapInterventoRow,
   mapMercatinoRow,
   mapMessaggioRow,
+  mapPlatformReviewRow,
   mapPrenotazioneRow,
   mapProdottoMarketplaceRow,
   mapProfiloRow,
@@ -96,6 +97,7 @@ import {
   parseCompanySaleProductInputCore,
   parseImageDataUrlCore,
   parseImportPayload,
+  parsePlatformReviewInputCore,
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveAziendaLocaleAndCountryCore,
@@ -1443,6 +1445,141 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
       }
       return jsonRes({ detail: "Endpoint categorie admin non trovato." }, 404);
+    }
+
+    // 1b-ter. Recensioni sulla piattaforma (GET pubblico, POST solo utenti registrati)
+    if (path === "/platform-reviews" && method === "GET") {
+      const noStore = new Headers({ "Cache-Control": "no-store" });
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 12)));
+      const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ items: [], total: 0, average_rating: 0 }, 200, noStore);
+      }
+      try {
+        const [listRes, statsRes] = await Promise.all([
+          edgeQuery(
+            `SELECT id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at
+             FROM platform_reviews
+             WHERE COALESCE(is_active, TRUE) = TRUE
+             ORDER BY created_at DESC
+             LIMIT $1 OFFSET $2`,
+            [limit, offset]
+          ),
+          edgeQuery(
+            `SELECT COUNT(*)::int AS total,
+                    COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::float AS average_rating
+             FROM platform_reviews
+             WHERE COALESCE(is_active, TRUE) = TRUE`
+          ),
+        ]);
+        const stats = statsRes.rows?.[0] || {};
+        return jsonRes(
+          {
+            items: (listRes.rows || []).map((r: any) => mapPlatformReviewRow(r)).filter(Boolean),
+            total: Number(stats.total ?? 0),
+            average_rating: Number(stats.average_rating ?? 0),
+          },
+          200,
+          noStore
+        );
+      } catch (err) {
+        console.warn("[platform-reviews] fallback vuoto dopo errore query Neon:", sanitizePgError(err, "errore DB"));
+        return jsonRes({ items: [], total: 0, average_rating: 0 }, 200, noStore);
+      }
+    }
+
+    if (path === "/platform-reviews" && method === "POST") {
+      const noStore = new Headers({ "Cache-Control": "no-store" });
+      const user = await getAuthedUser(req, url).catch(() => null);
+      if (!user) {
+        return jsonRes(
+          { detail: "Accedi o registrati per lasciare una recensione su CasaLavoroPRO." },
+          401,
+          noStore
+        );
+      }
+      const body = await readJsonBody(req);
+      const parsed = parsePlatformReviewInputCore(body || {});
+      if ("error" in parsed && parsed.error) {
+        return jsonRes({ detail: parsed.error }, 400, noStore);
+      }
+      const { rating, comment } = parsed.data!;
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." }, 503, noStore);
+      }
+      try {
+        const profRes = await edgeQuery(
+          `SELECT id, email, name, role, suspended
+           FROM profili
+           WHERE id::text = $1
+           LIMIT 1`,
+          [user.id]
+        );
+        const prof = profRes.rows?.[0];
+        if (!prof || Boolean(prof.suspended)) {
+          return jsonRes(
+            {
+              detail:
+                "Solo i clienti privati e gli artigiani registrati attivi possono lasciare una recensione sulla piattaforma.",
+            },
+            403,
+            noStore
+          );
+        }
+        const rawRole = String(prof.role || user.role || "privato").trim().toLowerCase();
+        const userRole: "privato" | "azienda" =
+          rawRole === "azienda" || rawRole === "company" ? "azienda" : "privato";
+        let aziendaId: string | null = null;
+        let authorName = String(prof.name || user.name || "").trim();
+        let authorLabel = userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto";
+
+        if (userRole === "azienda") {
+          const azRes = await edgeQuery(
+            `SELECT id, nome, suspended, attivo
+             FROM aziende
+             WHERE owner_id::text = $1 OR (LOWER(COALESCE(email, '')) = $2 AND $2 <> '')
+             ORDER BY (owner_id::text = $1) DESC, created_at DESC
+             LIMIT 1`,
+            [String(prof.id), String(prof.email || "").trim().toLowerCase()]
+          );
+          const az = azRes.rows?.[0];
+          if (az && (Boolean(az.suspended) || az.attivo === false)) {
+            return jsonRes(
+              { detail: "Il tuo profilo aziendale non risulta attivo per inviare recensioni." },
+              403,
+              noStore
+            );
+          }
+          if (az) {
+            aziendaId = String(az.id).trim();
+            if (String(az.nome || "").trim()) {
+              authorName = String(az.nome).trim();
+            }
+          }
+        }
+        if (!authorName) {
+          authorName = String(prof.email || "Utente").split("@")[0];
+        }
+        if (rawRole === "admin") {
+          authorLabel = "Utente iscritto";
+        }
+
+        const id = newUuidOrHex();
+        const createdAt = nowIsoCore();
+        const insRes = await edgeQuery(
+          `INSERT INTO platform_reviews (id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9::timestamptz)
+           RETURNING id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at`,
+          [id, String(prof.id), userRole, aziendaId, authorName, authorLabel, rating, comment, createdAt]
+        );
+        return jsonRes({ ok: true, item: mapPlatformReviewRow(insRes.rows?.[0]) }, 201, noStore);
+      } catch (err) {
+        return jsonRes(
+          { detail: sanitizePgError(err, "Errore durante il salvataggio della recensione.") },
+          500,
+          noStore
+        );
+      }
     }
 
     // 1c. Inviti recensione diretta tramite link WhatsApp (pubblici protetti da token, no login)

@@ -1,6 +1,6 @@
 -- Migrazione SQL additiva e idempotente per inviti di recensione diretta tramite link WhatsApp
--- Allineata allo schema reale verificato su Neon DB (nessun DROP/DELETE né colonne extra su review_invites):
--- - review_invites e review_invite_submissions usano company_id (bigint)
+-- Allineata allo schema reale verificato su Neon live (nessun DROP/DELETE né colonne extra su review_invites):
+-- - aziende.id, review_invites.company_id e review_invite_submissions.company_id usano uuid
 -- - idx_review_invites_company_status su (company_id, status, created_at DESC)
 -- - company_reviews.invite_id -> review_invites.id (company_reviews.azienda_id resta text)
 
@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS review_invites (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash TEXT NOT NULL UNIQUE,
     token_hint TEXT NOT NULL DEFAULT '',
-    company_id BIGINT NOT NULL,
+    company_id UUID NOT NULL,
     recipient_name TEXT,
     label TEXT,
     locale TEXT NOT NULL DEFAULT 'it',
@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash
 CREATE TABLE IF NOT EXISTS review_invite_submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
-    company_id BIGINT,
+    company_id UUID,
     review_id TEXT,
     ip_hash TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

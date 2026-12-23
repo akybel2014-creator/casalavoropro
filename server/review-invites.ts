@@ -194,11 +194,15 @@ interface ReviewInvitesSchemaInfo {
   columns: Set<string>;
   companyIdCol: "company_id" | "azienda_id";
   companyIdIsBigint: boolean;
+  companyIdIsUuid: boolean;
   submissionsExists: boolean;
   submissionsColumns: Set<string>;
   submissionsCompanyIdCol: "company_id" | "azienda_id" | null;
   submissionsCompanyIdIsBigint: boolean;
+  submissionsCompanyIdIsUuid: boolean;
 }
+
+const UUID_FORMAT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseNumericCompanyId(raw: unknown): string | null {
   const s = String(raw ?? "").trim();
@@ -207,6 +211,22 @@ function parseNumericCompanyId(raw: unknown): string | null {
     return s.slice("profilo-".length);
   }
   return null;
+}
+
+function isPgIntegerType(dtype: string): boolean {
+  return dtype === "bigint" || dtype === "integer" || dtype === "smallint";
+}
+
+function getPgCastForColumn(isBigint: boolean, isUuid: boolean): string {
+  if (isBigint) return "::bigint";
+  if (isUuid) return "::uuid";
+  return "";
+}
+
+function isCompanyIdBigintSyntaxError(err: any): boolean {
+  const code = String(err?.code || "");
+  const msg = String(err?.message || "").toLowerCase();
+  return code === "22P02" && msg.includes("bigint");
 }
 
 async function inspectReviewInviteTables(
@@ -232,11 +252,10 @@ async function inspectReviewInviteTables(
     const exists = invCols.size > 0;
     const hasCompanyId = invCols.has("company_id");
     const hasAziendaId = invCols.has("azienda_id");
-    // Lo schema canonico su Neon usa company_id (bigint)
     const companyIdCol: "company_id" | "azienda_id" = hasCompanyId || !hasAziendaId ? "company_id" : "azienda_id";
-    const companyIdType = invCols.get(companyIdCol) || (companyIdCol === "company_id" ? "bigint" : "text");
-    const companyIdIsBigint =
-      companyIdType === "bigint" || companyIdType === "integer" || companyIdType === "smallint";
+    const companyIdType = invCols.get(companyIdCol) || "uuid";
+    const companyIdIsBigint = isPgIntegerType(companyIdType);
+    const companyIdIsUuid = companyIdType === "uuid";
 
     const subExists = subCols.size > 0;
     const subCompanyIdCol: "company_id" | "azienda_id" | null = subCols.has("company_id")
@@ -244,19 +263,21 @@ async function inspectReviewInviteTables(
       : subCols.has("azienda_id")
         ? "azienda_id"
         : null;
-    const subCompanyIdType = subCompanyIdCol ? subCols.get(subCompanyIdCol) || "" : "";
-    const subCompanyIdIsBigint =
-      subCompanyIdType === "bigint" || subCompanyIdType === "integer" || subCompanyIdType === "smallint";
+    const subCompanyIdType = subCompanyIdCol ? subCols.get(subCompanyIdCol) || "uuid" : "";
+    const subCompanyIdIsBigint = isPgIntegerType(subCompanyIdType);
+    const subCompanyIdIsUuid = subCompanyIdType === "uuid";
 
     return {
       exists,
       columns: new Set(invCols.keys()),
       companyIdCol,
       companyIdIsBigint,
+      companyIdIsUuid,
       submissionsExists: subExists,
       submissionsColumns: new Set(subCols.keys()),
       submissionsCompanyIdCol: subCompanyIdCol,
       submissionsCompanyIdIsBigint: subCompanyIdIsBigint,
+      submissionsCompanyIdIsUuid: subCompanyIdIsUuid,
     };
   } catch {
     return {
@@ -280,11 +301,13 @@ async function inspectReviewInviteTables(
         "updated_at",
       ]),
       companyIdCol: "company_id",
-      companyIdIsBigint: true,
+      companyIdIsBigint: false,
+      companyIdIsUuid: true,
       submissionsExists: true,
       submissionsColumns: new Set(["id", "invite_id", "company_id", "review_id", "ip_hash", "created_at"]),
       submissionsCompanyIdCol: "company_id",
-      submissionsCompanyIdIsBigint: true,
+      submissionsCompanyIdIsBigint: false,
+      submissionsCompanyIdIsUuid: true,
     };
   }
 }
@@ -343,7 +366,7 @@ async function ensureReviewInviteSchema(
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           token_hash TEXT NOT NULL UNIQUE,
           token_hint TEXT NOT NULL DEFAULT '',
-          company_id BIGINT NOT NULL,
+          company_id UUID NOT NULL,
           recipient_name TEXT,
           label TEXT,
           locale TEXT NOT NULL DEFAULT 'it',
@@ -372,7 +395,7 @@ async function ensureReviewInviteSchema(
         `CREATE TABLE IF NOT EXISTS review_invite_submissions (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
-          company_id BIGINT,
+          company_id UUID,
           review_id TEXT,
           ip_hash TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -549,6 +572,39 @@ async function resolvePublicCompanyForReview(
   if (cleanId.startsWith("profilo-")) {
     const profId = cleanId.slice("profilo-".length).trim();
     if (profId) {
+      // Prima prova a risolvere una riga reale in public.aziende collegata tramite owner_id
+      const byOwnerRes = await queryFn(
+        `SELECT id, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
+                whatsapp, telefono, suspended, attivo
+         FROM aziende
+         WHERE owner_id::text = $1
+         LIMIT 1`,
+        [profId]
+      ).catch(() => ({ rows: [] }));
+      const ownedAz = byOwnerRes.rows?.[0];
+      if (ownedAz) {
+        const isActive = !Boolean(ownedAz.suspended) && ownedAz.attivo !== false;
+        const mapped = mapAziendaRow(ownedAz, true);
+        const safeLogo = resolveSafeCompanyLogo(ownedAz, mapped);
+        return {
+          found: true,
+          active: isActive,
+          company: mapped
+            ? {
+                id: String(mapped.id),
+                nome: String(mapped.nome || ""),
+                categorie: Array.isArray(mapped.categorie) ? mapped.categorie : [],
+                zone: Array.isArray(mapped.zone) ? mapped.zone : [],
+                logo: safeLogo,
+                logo_url: safeLogo,
+                is_verified: Boolean(mapped.is_verified),
+                whatsapp: ownedAz.whatsapp ? String(ownedAz.whatsapp) : null,
+                telefono: ownedAz.telefono ? String(ownedAz.telefono) : null,
+              }
+            : null,
+        };
+      }
+
       const profRes = await queryFn(
         `SELECT id, email, name, role, telefono, avatar_url, suspended, created_at
          FROM profili
@@ -683,15 +739,31 @@ export async function handleAdminListReviewInvites(
   try {
     const schema = await ensureReviewInviteSchema(queryFn);
     let whereParam = cleanId;
-    let whereCast = "";
     if (schema.companyIdIsBigint) {
-      const numericId = parseNumericCompanyId(cleanId);
+      let numericId = parseNumericCompanyId(cleanId);
+      if (!numericId && cleanId.startsWith("profilo-")) {
+        const resolved = await resolvePublicCompanyForReview(queryFn, cleanId);
+        if (resolved.company) {
+          numericId = parseNumericCompanyId(resolved.company.id);
+        }
+      }
       if (!numericId) {
         return { status: 200, body: { items: [] } };
       }
       whereParam = numericId;
-      whereCast = "::bigint";
+    } else if (schema.companyIdIsUuid && !UUID_FORMAT_RE.test(whereParam)) {
+      if (cleanId.startsWith("profilo-")) {
+        const resolved = await resolvePublicCompanyForReview(queryFn, cleanId);
+        if (resolved.company && UUID_FORMAT_RE.test(resolved.company.id)) {
+          whereParam = resolved.company.id;
+        } else {
+          return { status: 200, body: { items: [] } };
+        }
+      } else {
+        return { status: 200, body: { items: [] } };
+      }
     }
+    const whereCast = getPgCastForColumn(schema.companyIdIsBigint, schema.companyIdIsUuid);
     const selectCols = buildAdminSelectColumns(schema);
     const res = await queryFn(
       `SELECT ${selectCols}
@@ -706,6 +778,9 @@ export async function handleAdminListReviewInvites(
       body: { items: (res.rows || []).map(mapInviteAdminRow) },
     };
   } catch (err) {
+    if (isCompanyIdBigintSyntaxError(err)) {
+      return { status: 200, body: { items: [] } };
+    }
     return {
       status: 500,
       body: { detail: sanitizePgError(err, "Errore durante il caricamento degli inviti di recensione.") },
@@ -763,18 +838,25 @@ export async function handleAdminCreateReviewInvite(
     }
 
     let companyIdValue: string = resolved.company.id;
-    let companyIdCast = "";
     if (schema.companyIdIsBigint) {
       const numericId = parseNumericCompanyId(resolved.company.id) || parseNumericCompanyId(cleanId);
       if (!numericId) {
         return {
           status: 400,
-          body: { detail: "ID azienda non numerico: impossibile associare l'invito a review_invites.company_id." },
+          body: {
+            detail:
+              "La colonna review_invites.company_id su questo DB risulta ancora numerica (BIGINT) e non compatibile con ID UUID. Allinearla a uuid.",
+          },
         };
       }
       companyIdValue = numericId;
-      companyIdCast = "::bigint";
+    } else if (schema.companyIdIsUuid && !UUID_FORMAT_RE.test(companyIdValue)) {
+      return {
+        status: 400,
+        body: { detail: "ID azienda non compatibile con il formato UUID di review_invites.company_id." },
+      };
     }
+    const companyIdCast = getPgCastForColumn(schema.companyIdIsBigint, schema.companyIdIsUuid);
 
     const token = generateInviteToken();
     const tokenHash = hashInviteToken(token);
@@ -1209,6 +1291,10 @@ export async function handlePublicSubmitReviewInvite(
         if (schema.submissionsCompanyIdIsBigint) {
           const numId = parseNumericCompanyId(inviteCompanyId) || parseNumericCompanyId(resolved.company.id);
           if (numId) pushSub(schema.submissionsCompanyIdCol, numId, "::bigint");
+        } else if (schema.submissionsCompanyIdIsUuid) {
+          if (UUID_FORMAT_RE.test(resolved.company.id)) {
+            pushSub(schema.submissionsCompanyIdCol, resolved.company.id, "::uuid");
+          }
         } else {
           pushSub(schema.submissionsCompanyIdCol, resolved.company.id);
         }

@@ -2510,7 +2510,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token_hash TEXT NOT NULL UNIQUE,
     token_hint TEXT NOT NULL DEFAULT '',
-    company_id BIGINT NOT NULL,
+    company_id UUID NOT NULL,
     recipient_name TEXT,
     label TEXT,
     locale TEXT NOT NULL DEFAULT 'it',
@@ -2529,7 +2529,7 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS review_invite_submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
-    company_id BIGINT,
+    company_id UUID,
     review_id TEXT,
     ip_hash TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -1135,7 +1135,8 @@ export default function AdminAziendePanel({
             period_label: String(manualReviewForm.period_label || "").trim() || null,
             location: String(manualReviewForm.location || "").trim() || null,
             service_category: String(manualReviewForm.service_category || "").trim() || null,
-            avatar_url: pastedAvatarUrl.trim() || null,
+            avatar_url: null,
+            source: "google",
             is_active: Boolean(manualReviewForm.is_active),
         };
 
@@ -1218,6 +1219,8 @@ export default function AdminAziendePanel({
             const stamped = pastedPreviewReviews.map(({ rating_manual: _rm, rating_detected: _rd, ...rev }, idx) => ({
                 id: `draft-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
                 ...rev,
+                source: rev.source || "google",
+                avatar_url: (rev.source || "google") === "google" ? null : rev.avatar_url || null,
             }));
             setCompanyReviews((prev) => [...stamped, ...prev]);
             resetPasteBox();
@@ -1231,10 +1234,13 @@ export default function AdminAziendePanel({
         try {
             const createdItems = [];
             for (const { rating_manual: _rm, rating_detected: _rd, ...rev } of pastedPreviewReviews) {
+                const revSource = rev.source || "google";
                 const { data } = await api.post(
                     "/admin/company-reviews",
                     {
                         ...rev,
+                        source: revSource,
+                        avatar_url: revSource === "google" ? null : rev.avatar_url || null,
                         azienda_id: formModal.id,
                         azienda_nome: formModal.nome.trim() || undefined,
                     },
@@ -1625,10 +1631,13 @@ export default function AdminAziendePanel({
                 });
                 responseData = data;
                 for (const { rating_manual: _rm, rating_detected: _rd, ...rev } of pastedPreviewReviews) {
+                    const revSource = rev.source || "google";
                     await api.post(
                         "/admin/company-reviews",
                         {
                             ...rev,
+                            source: revSource,
+                            avatar_url: revSource === "google" ? null : rev.avatar_url || null,
                             azienda_id: formModal.id,
                             azienda_nome: payload.nome,
                         },

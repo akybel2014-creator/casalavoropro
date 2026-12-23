@@ -3636,19 +3636,21 @@ export function mapCompanyReviewRow(r: any) {
     Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
       ? Math.round(parsedRating)
       : null;
+  const source = r.source ? String(r.source).trim().toLowerCase() : null;
   return {
     id: String(r.id),
     azienda_id: r.azienda_id ? String(r.azienda_id).trim() : null,
     azienda_nome: r.azienda_nome ? String(r.azienda_nome).trim() : null,
     author_name: String(r.author_name || "").trim(),
     author_meta: r.author_meta ? String(r.author_meta).trim() : null,
-    avatar_url: r.avatar_url ? String(r.avatar_url).trim() : null,
+    avatar_url: source === "google" ? null : r.avatar_url ? String(r.avatar_url).trim() : null,
     rating,
     comment: String(r.comment || "").trim(),
     positiva: r.positiva ? String(r.positiva).trim() : null,
     location: r.location ? String(r.location).trim() : null,
     service_category: r.service_category ? String(r.service_category).trim() : null,
     period_label: r.period_label ? String(r.period_label).trim() : null,
+    source,
     is_active: r.is_active !== false,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };

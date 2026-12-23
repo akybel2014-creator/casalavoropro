@@ -314,7 +314,7 @@ function parseSingleReviewLines(rawLines, defaultAvatarUrl = null) {
     return {
         author_name: authorName,
         author_meta: authorMeta,
-        avatar_url: avatarUrl,
+        avatar_url: null,
         rating,
         rating_detected: rating !== null,
         comment,
@@ -322,6 +322,7 @@ function parseSingleReviewLines(rawLines, defaultAvatarUrl = null) {
         location,
         service_category: serviceCategory,
         period_label: periodLabel,
+        source: "google",
         is_active: true,
         created_at: computeApproxCreatedAtFromPeriod(periodLabel),
     };

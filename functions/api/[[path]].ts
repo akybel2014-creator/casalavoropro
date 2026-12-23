@@ -372,17 +372,20 @@ function parseIncomingReviewInputEdge(raw: any, index?: number) {
   if (comment.length < 3) {
     return { error: `${prefix}Inserisci il testo della recensione.` };
   }
+  const rawSource = String(raw?.source ?? "").trim().toLowerCase();
+  const source = rawSource || "google";
   return {
     data: {
       author_name: authorName,
       author_meta: raw?.author_meta ? String(raw.author_meta).trim() : null,
-      avatar_url: raw?.avatar_url ? String(raw.avatar_url).trim() : null,
+      avatar_url: source === "google" ? null : raw?.avatar_url ? String(raw.avatar_url).trim() : null,
       rating,
       comment,
       positiva: raw?.positiva ? String(raw.positiva).trim() : null,
       location: raw?.location ? String(raw.location).trim() : null,
       service_category: raw?.service_category ? String(raw.service_category).trim() : null,
       period_label: raw?.period_label ? String(raw.period_label).trim() : null,
+      source,
       is_active: raw?.is_active !== undefined ? Boolean(raw.is_active) : true,
       created_at: normalizeReviewCreatedAt(raw?.created_at),
     },
@@ -1158,64 +1161,66 @@ async function insertCompanyReviewsBatchEdge(
     location: string | null;
     service_category: string | null;
     period_label: string | null;
+    source?: string;
     is_active: boolean;
     created_at: string;
   }>
 ) {
   if (reviews.length === 0) return [];
   const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+  const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
   const insertedRows: any[] = [];
   const CHUNK_SIZE = 50;
+  const colsArr = [
+    ...(useAutoReviewId ? [] : ["id"]),
+    "azienda_id",
+    "azienda_nome",
+    "author_name",
+    "author_meta",
+    "avatar_url",
+    "rating",
+    "comment",
+    "positiva",
+    "location",
+    "service_category",
+    "period_label",
+    ...(hasSourceCol ? ["source"] : []),
+    "is_active",
+    "created_at",
+  ];
+  const cols = colsArr.join(", ");
   for (let i = 0; i < reviews.length; i += CHUNK_SIZE) {
     const chunk = reviews.slice(i, i + CHUNK_SIZE);
     const placeholders: string[] = [];
     const params: any[] = [];
     let idx = 1;
     for (const rev of chunk) {
-      if (useAutoReviewId) {
-        placeholders.push(
-          `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}::timestamptz)`
-        );
-        params.push(
-          aziendaId,
-          aziendaNome,
-          rev.author_name,
-          rev.author_meta,
-          rev.avatar_url,
-          rev.rating,
-          rev.comment,
-          rev.positiva,
-          rev.location,
-          rev.service_category,
-          rev.period_label,
-          rev.is_active,
-          rev.created_at
-        );
-      } else {
-        placeholders.push(
-          `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}::timestamptz)`
-        );
-        params.push(
-          newUuidOrHex(),
-          aziendaId,
-          aziendaNome,
-          rev.author_name,
-          rev.author_meta,
-          rev.avatar_url,
-          rev.rating,
-          rev.comment,
-          rev.positiva,
-          rev.location,
-          rev.service_category,
-          rev.period_label,
-          rev.is_active,
-          rev.created_at
-        );
-      }
+      const revSource = String(rev.source || "google").trim().toLowerCase() || "google";
+      const safeAvatar = revSource === "google" ? null : rev.avatar_url;
+      const rowVals: any[] = [
+        ...(useAutoReviewId ? [] : [newUuidOrHex()]),
+        aziendaId,
+        aziendaNome,
+        rev.author_name,
+        rev.author_meta,
+        safeAvatar,
+        rev.rating,
+        rev.comment,
+        rev.positiva,
+        rev.location,
+        rev.service_category,
+        rev.period_label,
+        ...(hasSourceCol ? [revSource] : []),
+        rev.is_active,
+        rev.created_at,
+      ];
+      const ph = rowVals.map((_, pos) => {
+        const cur = idx++;
+        return pos === rowVals.length - 1 ? `$${cur}::timestamptz` : `$${cur}`;
+      });
+      placeholders.push(`(${ph.join(", ")})`);
+      params.push(...rowVals);
     }
-    const cols = useAutoReviewId
-      ? "azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at"
-      : "id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at";
     const res = await edgeQuery(
       `INSERT INTO company_reviews (${cols}) VALUES ${placeholders.join(", ")} RETURNING *`,
       params
@@ -3852,29 +3857,61 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const azRes = await edgeQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
           if (azRes.rows[0]?.nome) aziendaNome = String(azRes.rows[0].nome).trim();
         }
-        if (rev.avatar_url) {
-          rev.avatar_url = await externalizeImageDataUrlEdge(
-            rev.avatar_url,
-            `reviews/${aziendaId || "general"}`,
-            "admin",
-            "avatar.webp"
-          );
-        }
+        const safeAvatarUrl =
+          rev.source === "google" || !rev.avatar_url
+            ? null
+            : await externalizeImageDataUrlEdge(
+                rev.avatar_url,
+                `reviews/${aziendaId || "general"}`,
+                "admin",
+                "avatar.webp"
+              );
         const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+        const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
+        const cols = [
+          ...(useAutoId ? [] : ["id"]),
+          "azienda_id",
+          "azienda_nome",
+          "author_name",
+          "author_meta",
+          "avatar_url",
+          "rating",
+          "comment",
+          "positiva",
+          "location",
+          "service_category",
+          "period_label",
+          ...(hasSourceCol ? ["source"] : []),
+          "is_active",
+          "created_at",
+        ];
+        const params: any[] = [
+          ...(useAutoId ? [] : [newUuidOrHex()]),
+          aziendaId,
+          aziendaNome,
+          rev.author_name,
+          rev.author_meta,
+          safeAvatarUrl,
+          rev.rating,
+          rev.comment,
+          rev.positiva,
+          rev.location,
+          rev.service_category,
+          rev.period_label,
+          ...(hasSourceCol ? [rev.source || "google"] : []),
+          rev.is_active,
+          rev.created_at,
+        ];
+        const vals = params.map((_, i) =>
+          i === params.length - 1 ? `$${i + 1}::timestamptz` : `$${i + 1}`
+        );
 
-        const inserted = useAutoId
-          ? await edgeQuery(
-              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
-               RETURNING *`,
-              [aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            )
-          : await edgeQuery(
-              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
-               RETURNING *`,
-              [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.author_meta, rev.avatar_url, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            );
+        const inserted = await edgeQuery(
+          `INSERT INTO company_reviews (${cols.join(", ")})
+           VALUES (${vals.join(", ")})
+           RETURNING *`,
+          params
+        );
         if (aziendaId) {
           await recomputeAziendaRatingEdge(aziendaId);
         }
@@ -5703,6 +5740,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
       if (sub === "recensioni") {
         const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
+        const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+        const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
         const [jobRes, companyRevRes] = await Promise.all([
           edgeQuery(
             `SELECT r.id, r.richiesta_id, r.azienda_id, r.client_id, r.client_name, r.voto, r.commento, r.created_at,
@@ -5717,7 +5756,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [aziendaId]
           ),
           edgeQuery(
-            `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at
+            `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, ${
+              hasSourceCol ? "source" : "NULL::text AS source"
+            }, is_active, created_at
              FROM company_reviews
              WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
              ORDER BY created_at DESC LIMIT 50`,
@@ -5763,7 +5804,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const combined = [...normalizedCompany, ...normalizedJob].sort((a, b) =>
           String(b.created_at).localeCompare(String(a.created_at))
         );
-        return jsonRes(combined.slice(0, 50));
+        return jsonRes(combined.slice(0, 50), 200, new Headers({ "Cache-Control": "no-store" }));
       }
       const { rows } = await edgeQuery(
         `SELECT id, titolo, descrizione, zona, tipo_contratto, retribuzione, contatto_email, contatto_telefono,

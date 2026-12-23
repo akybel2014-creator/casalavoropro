@@ -46,8 +46,8 @@ function isGoogleImportedReview(review) {
     if (!review || review.is_platform_review) return false;
     if (review.richiesta_id || review.client_id) return false;
     const src = String(review.source || "").trim().toLowerCase();
-    if (src.includes("google")) return true;
-    if (src === "whatsapp_invite" || src === "direct") return false;
+    if (src === "google" || src.startsWith("google_")) return true;
+    if (src) return false;
     const meta = String(review.author_meta || "").trim();
     if (/whatsapp|casalavoropro|link diretto/i.test(meta)) return false;
     return GOOGLE_META_RE.test(meta);
@@ -111,20 +111,30 @@ export default function ReviewCard({
     const relativeDate = review.period_label || formatRelativePeriod(review.created_at);
 
     let secondaryText = review.author_meta ? String(review.author_meta).trim() : "";
-    if (!secondaryText) {
-        if (isGoogleReview) {
-            secondaryText = review.location ? String(review.location).trim() : "";
-        } else {
-            const defaultBadge = review.client_verified === false ? "Cliente" : "Cliente verificato";
-            const secondaryParts = [
-                review.author_badge || defaultBadge,
-                review.reviews_count_label || "1 recensione",
-            ];
-            if (review.location) {
-                secondaryParts.push(review.location);
-            }
-            secondaryText = secondaryParts.join(" · ");
+    if (isGoogleReview) {
+        secondaryText = secondaryText
+            .split(/\s*·\s*/)
+            .filter((part) => part && !/cliente\s+verificato|verificat[ao]\s+casalavoropro/i.test(part))
+            .join(" · ");
+        if (!secondaryText && review.location) {
+            secondaryText = String(review.location).trim();
+        } else if (
+            secondaryText &&
+            review.location &&
+            !secondaryText.toLowerCase().includes(String(review.location).toLowerCase())
+        ) {
+            secondaryText = `${secondaryText} · ${review.location}`;
         }
+    } else if (!secondaryText) {
+        const defaultBadge = review.client_verified === false ? "Cliente" : "Cliente verificato";
+        const secondaryParts = [
+            review.author_badge || defaultBadge,
+            review.reviews_count_label || "1 recensione",
+        ];
+        if (review.location) {
+            secondaryParts.push(review.location);
+        }
+        secondaryText = secondaryParts.join(" · ");
     } else if (review.location && !secondaryText.toLowerCase().includes(String(review.location).toLowerCase())) {
         secondaryText = `${secondaryText} · ${review.location}`;
     }

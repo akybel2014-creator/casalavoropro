@@ -2857,6 +2857,8 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
         return;
       }
       const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
       const [jobRes, companyRevRes] = await Promise.all([
         neonQuery(
           `SELECT r.id, r.richiesta_id, r.azienda_id, r.client_id, r.client_name, r.voto, r.commento, r.created_at,
@@ -2871,7 +2873,9 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
           [aziendaId]
         ),
         neonQuery(
-          `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at
+          `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, ${
+            hasSourceCol ? "source" : "NULL::text AS source"
+          }, is_active, created_at
            FROM company_reviews
            WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
            ORDER BY created_at DESC LIMIT 50`,
@@ -8014,17 +8018,20 @@ function parseIncomingReviewInput(raw: any, index?: number) {
   if (comment.length < 3) {
     return { error: `${prefix}Inserisci il testo della recensione.` };
   }
+  const rawSource = String(raw?.source ?? "").trim().toLowerCase();
+  const source = rawSource || "google";
   return {
     data: {
       author_name: authorName,
       author_meta: raw?.author_meta ? String(raw.author_meta).trim() : null,
-      avatar_url: raw?.avatar_url ? String(raw.avatar_url).trim() : null,
+      avatar_url: source === "google" ? null : raw?.avatar_url ? String(raw.avatar_url).trim() : null,
       rating,
       comment,
       positiva: raw?.positiva ? String(raw.positiva).trim() : null,
       location: raw?.location ? String(raw.location).trim() : null,
       service_category: raw?.service_category ? String(raw.service_category).trim() : null,
       period_label: raw?.period_label ? String(raw.period_label).trim() : null,
+      source,
       is_active: raw?.is_active !== undefined ? Boolean(raw.is_active) : true,
       created_at: normalizeReviewCreatedAt(raw?.created_at),
     },
@@ -8250,6 +8257,7 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     location: string | null;
     service_category: string | null;
     period_label: string | null;
+    source: string;
     is_active: boolean;
     created_at: string;
   }> = [];
@@ -8443,22 +8451,56 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       );
 
       const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      const hasReviewSourceCol = Boolean(schemaMeta?.company_reviews?.source);
       const insertedReviews: any[] = [];
       for (const rev of parsedReviews) {
-        const safeAvatarUrl = await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${id}`, "avatar.webp");
-        const revRes = useAutoReviewId
-          ? await neonQuery(
-              `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
-               RETURNING *`,
-              [id, nome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            )
-          : await neonQuery(
-              `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
-               RETURNING *`,
-              [newUuidOrHex(), id, nome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-            );
+        const safeAvatarUrl =
+          rev.source === "google"
+            ? null
+            : await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${id}`, "avatar.webp");
+        const revCols = [
+          ...(useAutoReviewId ? [] : ["id"]),
+          "azienda_id",
+          "azienda_nome",
+          "author_name",
+          "author_meta",
+          "avatar_url",
+          "rating",
+          "comment",
+          "positiva",
+          "location",
+          "service_category",
+          "period_label",
+          ...(hasReviewSourceCol ? ["source"] : []),
+          "is_active",
+          "created_at",
+        ];
+        const revParams: any[] = [
+          ...(useAutoReviewId ? [] : [newUuidOrHex()]),
+          id,
+          nome,
+          rev.author_name,
+          rev.author_meta,
+          safeAvatarUrl,
+          rev.rating,
+          rev.comment,
+          rev.positiva,
+          rev.location,
+          rev.service_category,
+          rev.period_label,
+          ...(hasReviewSourceCol ? [rev.source || "google"] : []),
+          rev.is_active,
+          rev.created_at,
+        ];
+        const revVals = revParams.map((_, i) =>
+          i === revParams.length - 1 ? `$${i + 1}::timestamptz` : `$${i + 1}`
+        );
+        const revRes = await neonQuery(
+          `INSERT INTO company_reviews (${revCols.join(", ")})
+           VALUES (${revVals.join(", ")})
+           RETURNING *`,
+          revParams
+        );
         insertedReviews.push(mapCompanyReviewRow(revRes.rows[0]));
       }
       if (parsedReviews.length > 0) {
@@ -11330,26 +11372,60 @@ apiRouter.post("/admin/company-reviews", requireAdminAccess, async (req, res) =>
         const azRes = await neonQuery(`SELECT nome FROM aziende WHERE id::text = $1 LIMIT 1`, [aziendaId]);
         if (azRes.rows[0]?.nome) aziendaNome = String(azRes.rows[0].nome).trim();
       }
-      const safeAvatarUrl = await externalizeImageDataUrlExpress(
-        rev.avatar_url,
-        "admin",
-        `reviews/${aziendaId || "general"}`,
-        "avatar.webp"
-      );
+      const safeAvatarUrl =
+        rev.source === "google"
+          ? null
+          : await externalizeImageDataUrlExpress(
+              rev.avatar_url,
+              "admin",
+              `reviews/${aziendaId || "general"}`,
+              "avatar.webp"
+            );
       const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
-      const inserted = useAutoId
-        ? await neonQuery(
-            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
-             RETURNING *`,
-            [aziendaId, aziendaNome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          )
-        : await neonQuery(
-            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
-             RETURNING *`,
-            [newUuidOrHex(), aziendaId, aziendaNome, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          );
+      const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
+      const cols = [
+        ...(useAutoId ? [] : ["id"]),
+        "azienda_id",
+        "azienda_nome",
+        "author_name",
+        "author_meta",
+        "avatar_url",
+        "rating",
+        "comment",
+        "positiva",
+        "location",
+        "service_category",
+        "period_label",
+        ...(hasSourceCol ? ["source"] : []),
+        "is_active",
+        "created_at",
+      ];
+      const params: any[] = [
+        ...(useAutoId ? [] : [newUuidOrHex()]),
+        aziendaId,
+        aziendaNome,
+        rev.author_name,
+        rev.author_meta,
+        safeAvatarUrl,
+        rev.rating,
+        rev.comment,
+        rev.positiva,
+        rev.location,
+        rev.service_category,
+        rev.period_label,
+        ...(hasSourceCol ? [rev.source || "google"] : []),
+        rev.is_active,
+        rev.created_at,
+      ];
+      const vals = params.map((_, i) =>
+        i === params.length - 1 ? `$${i + 1}::timestamptz` : `$${i + 1}`
+      );
+      const inserted = await neonQuery(
+        `INSERT INTO company_reviews (${cols.join(", ")})
+         VALUES (${vals.join(", ")})
+         RETURNING *`,
+        params
+      );
       if (aziendaId) {
         await recomputeAziendaRatingNeon(aziendaId);
       }
@@ -11835,6 +11911,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     location: string | null;
     service_category: string | null;
     period_label: string | null;
+    source: string;
     is_active: boolean;
     created_at: string;
   }> = [];
@@ -11843,9 +11920,10 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
     const normalized = parseIncomingReviewInput(
       typeof rawRev === "string"
         ? {
-            author_name: "Cliente verificato",
+            author_name: "Cliente",
             rating: extractStarRatingFromText(rawRev),
             comment: rawRev,
+            source: "google",
           }
         : {
             author_name: rawRev?.author_name || rawRev?.autore || rawRev?.client_name || "",
@@ -11857,6 +11935,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
             location: rawRev?.location || citta || null,
             service_category: rawRev?.service_category || catsForReviews[0] || null,
             period_label: rawRev?.period_label,
+            source: rawRev?.source,
             is_active: rawRev?.is_active !== undefined ? rawRev.is_active : true,
             created_at: rawRev?.created_at,
           },
@@ -12117,22 +12196,55 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
       }
 
       const useAutoReviewId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      const hasReviewSourceCol = Boolean(schemaMeta?.company_reviews?.source);
       let syncedReviews = 0;
       for (const rev of parsedArtReviews) {
-        const safeAvatarUrl = await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${aziendaId || "general"}`, "avatar.webp");
-        if (useAutoReviewId) {
-          await client.query(
-            `INSERT INTO company_reviews (azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)`,
-            [aziendaId, nomeDitta, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          );
-        } else {
-          await client.query(
-            `INSERT INTO company_reviews (id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, is_active, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)`,
-            [newUuidOrHex(), aziendaId, nomeDitta, rev.author_name, rev.author_meta, safeAvatarUrl, rev.rating, rev.comment, rev.positiva, rev.location, rev.service_category, rev.period_label, rev.is_active, rev.created_at]
-          );
-        }
+        const safeAvatarUrl =
+          rev.source === "google"
+            ? null
+            : await externalizeImageDataUrlExpress(rev.avatar_url, "admin", `reviews/${aziendaId || "general"}`, "avatar.webp");
+        const revCols = [
+          ...(useAutoReviewId ? [] : ["id"]),
+          "azienda_id",
+          "azienda_nome",
+          "author_name",
+          "author_meta",
+          "avatar_url",
+          "rating",
+          "comment",
+          "positiva",
+          "location",
+          "service_category",
+          "period_label",
+          ...(hasReviewSourceCol ? ["source"] : []),
+          "is_active",
+          "created_at",
+        ];
+        const revParams: any[] = [
+          ...(useAutoReviewId ? [] : [newUuidOrHex()]),
+          aziendaId,
+          nomeDitta,
+          rev.author_name,
+          rev.author_meta,
+          safeAvatarUrl,
+          rev.rating,
+          rev.comment,
+          rev.positiva,
+          rev.location,
+          rev.service_category,
+          rev.period_label,
+          ...(hasReviewSourceCol ? [rev.source || "google"] : []),
+          rev.is_active,
+          rev.created_at,
+        ];
+        const revVals = revParams.map((_, i) =>
+          i === revParams.length - 1 ? `$${i + 1}::timestamptz` : `$${i + 1}`
+        );
+        await client.query(
+          `INSERT INTO company_reviews (${revCols.join(", ")})
+           VALUES (${revVals.join(", ")})`,
+          revParams
+        );
         syncedReviews++;
       }
 

@@ -69,6 +69,44 @@ const PRIVATI_CSV_SAMPLE = `nome,cognome,email,telefono,citta,provincia,cap,indi
 Marco,Rossi,marco.rossi@example.it,+39 333 1234567,Milano,MI,20121,"Via Torino 15","Cliente interessato a ristrutturazione"
 Giulia,Bianchi,giulia.bianchi@example.it,+39 347 7654321,Vicenza,VI,36100,"Corso Palladio 40",""`;
 
+const PLATFORM_REVIEW_WA_TEMPLATE_KEY = "clpro_admin_platform_review_wa_template";
+const DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE =
+    "Ciao {nome}, se vuoi puoi lasciare una breve recensione sulla tua esperienza con CasaLavoroPRO a questo link diretto (senza login): {link}";
+
+function readSavedPlatformReviewWaTemplate() {
+    try {
+        const saved = localStorage.getItem(PLATFORM_REVIEW_WA_TEMPLATE_KEY);
+        return typeof saved === "string" && saved.trim() ? saved : DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE;
+    } catch {
+        return DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE;
+    }
+}
+
+function getPrivatoFirstName(privato, fallbackName) {
+    const rawNome = String(privato?.nome || "").trim();
+    if (rawNome) return rawNome.split(/\s+/)[0];
+    const full = String(privato?.full_name || fallbackName || privato?.name || "").trim();
+    if (full && !full.includes("@")) return full.split(/\s+/)[0];
+    return "cliente";
+}
+
+function buildPlatformReviewWhatsappMessage(templateText, { nome, link }) {
+    const rawTemplate = String(templateText || "").trim() || DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE;
+    const safeName = String(nome || "").trim() || "cliente";
+    const safeLink = String(link || "").trim();
+    let msg = rawTemplate.replace(/\{nome\}/gi, safeName);
+    if (safeLink) {
+        if (/\{link\}/i.test(msg)) {
+            msg = msg.replace(/\{link\}/gi, safeLink);
+        } else if (!msg.includes(safeLink)) {
+            msg = `${msg}\n${safeLink}`;
+        }
+    } else {
+        msg = msg.replace(/\{link\}/gi, "").trim();
+    }
+    return msg.trim();
+}
+
 function emptyPrivatoForm() {
     return {
         mode: "create",
@@ -248,6 +286,52 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
     const [reviewLinkLoading, setReviewLinkLoading] = useState(false);
     const [reviewLinkError, setReviewLinkError] = useState("");
     const [reviewLinkData, setReviewLinkData] = useState(null);
+    const [reviewWaTemplate, setReviewWaTemplate] = useState(() => readSavedPlatformReviewWaTemplate());
+
+    const handleReviewWaTemplateChange = (nextVal) => {
+        setReviewWaTemplate(nextVal);
+        try {
+            if (String(nextVal || "").trim()) {
+                localStorage.setItem(PLATFORM_REVIEW_WA_TEMPLATE_KEY, nextVal);
+            } else {
+                localStorage.removeItem(PLATFORM_REVIEW_WA_TEMPLATE_KEY);
+            }
+        } catch {
+            // storage non disponibile
+        }
+    };
+
+    const handleResetReviewWaTemplate = () => {
+        setReviewWaTemplate(DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE);
+        try {
+            localStorage.removeItem(PLATFORM_REVIEW_WA_TEMPLATE_KEY);
+        } catch {
+            // storage non disponibile
+        }
+        toast.success("Messaggio predefinito ripristinato.");
+    };
+
+    const composedReviewWaMessage = useMemo(() => {
+        if (!reviewLinkData) return "";
+        return buildPlatformReviewWhatsappMessage(reviewWaTemplate, {
+            nome: getPrivatoFirstName(reviewLinkModal, reviewLinkData.author_name),
+            link: reviewLinkData.review_url || "",
+        });
+    }, [reviewWaTemplate, reviewLinkModal, reviewLinkData]);
+
+    const composedReviewWaUrl = useMemo(() => {
+        if (!reviewLinkData || !composedReviewWaMessage) return "";
+        const rawBase = String(reviewLinkData.whatsapp_url || "").split("?")[0].trim();
+        const base = rawBase.startsWith("https://wa.me/") ? rawBase : "https://wa.me/";
+        return `${base}?text=${encodeURIComponent(composedReviewWaMessage)}`;
+    }, [reviewLinkData, composedReviewWaMessage]);
+
+    const composedReviewMailtoUrl = useMemo(() => {
+        const email = String(reviewLinkData?.recipient_email || reviewLinkModal?.email || "").trim();
+        if (!email || !composedReviewWaMessage) return "";
+        const subject = String(reviewLinkData?.email_subject || "Lascia una recensione su CasaLavoroPRO").trim();
+        return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(composedReviewWaMessage)}`;
+    }, [reviewLinkData, reviewLinkModal, composedReviewWaMessage]);
 
     // Bulk import inline panel
     const [importOpen, setImportOpen] = useState(false);
@@ -1399,9 +1483,18 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                     className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
                     role="dialog"
                     aria-modal="true"
+                    aria-label="Link recensione piattaforma"
+                    onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setReviewLinkModal(null);
+                            setReviewLinkData(null);
+                            setReviewLinkError("");
+                        }
+                    }}
                     data-testid="privato-review-link-modal"
                 >
-                    <div className="w-full max-w-lg rounded-3xl border border-white/15 bg-navy-700 p-6 shadow-2xl space-y-5">
+                    <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-navy-700 p-6 shadow-2xl space-y-5">
                         <div className="flex items-start justify-between gap-4">
                             <div>
                                 <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">
@@ -1425,7 +1518,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                     setReviewLinkError("");
                                 }}
                                 aria-label="Chiudi modale"
-                                className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-white/10"
+                                className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                             >
                                 <X className="h-4 w-4" />
                             </button>
@@ -1444,7 +1537,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleOpenReviewLink(reviewLinkModal)}
-                                    className="rounded-xl border-red-400/40 text-red-200 hover:bg-red-500/20 text-xs gap-1.5"
+                                    className="rounded-xl border-red-400/40 text-red-200 hover:bg-red-500/20 text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
                                 >
                                     <RefreshCw className="h-3.5 w-3.5" /> Riprova
                                 </Button>
@@ -1452,20 +1545,82 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                         ) : reviewLinkData ? (
                             <div className="space-y-4">
                                 <div>
-                                    <Label className="text-xs text-slate-300 mb-1.5 block">Link diretto</Label>
+                                    <Label
+                                        htmlFor="privato-review-wa-template"
+                                        className="text-xs text-slate-200 font-semibold mb-1.5 block"
+                                    >
+                                        Messaggio WhatsApp recensioni
+                                    </Label>
+                                    <Textarea
+                                        id="privato-review-wa-template"
+                                        rows={3}
+                                        value={reviewWaTemplate}
+                                        onChange={(e) => handleReviewWaTemplateChange(e.target.value)}
+                                        placeholder="Usa le variabili {nome} e {link} (es. Ciao {nome}, lascia una recensione su CasaLavoroPRO: {link})"
+                                        data-testid="privato-review-wa-template"
+                                        className="rounded-xl bg-navy border-white/15 text-xs text-white placeholder:text-slate-500 resize-y focus-visible:ring-2 focus-visible:ring-brand"
+                                    />
+                                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                                        <span>
+                                            Variabili supportate: <code className="text-slate-200">{"{nome}"}</code>,{" "}
+                                            <code className="text-slate-200">{"{link}"}</code> (se vuoto usa il default).
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={handleResetReviewWaTemplate}
+                                            data-testid="privato-review-wa-reset"
+                                            className="h-7 px-2 rounded-lg text-[11px] text-slate-300 hover:text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand"
+                                        >
+                                            Ripristina default
+                                        </Button>
+                                    </div>
+                                </div>
+
+                                <div
+                                    className="rounded-2xl border border-white/10 bg-navy/70 p-3 space-y-1.5"
+                                    aria-live="polite"
+                                    data-testid="privato-review-wa-preview"
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                            Anteprima finale
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleCopyReviewText(composedReviewWaMessage, "Messaggio")}
+                                            className="text-[11px] font-medium text-brand hover:underline inline-flex items-center gap-1 rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                                        >
+                                            <Copy className="h-3 w-3" /> Copia testo
+                                        </button>
+                                    </div>
+                                    <p className="text-xs text-slate-200 whitespace-pre-wrap break-all leading-relaxed">
+                                        {composedReviewWaMessage}
+                                    </p>
+                                </div>
+
+                                <div>
+                                    <Label
+                                        htmlFor="privato-review-link-url"
+                                        className="text-xs text-slate-300 mb-1.5 block"
+                                    >
+                                        Link diretto
+                                    </Label>
                                     <div className="flex gap-2">
                                         <Input
+                                            id="privato-review-link-url"
                                             readOnly
                                             value={reviewLinkData.review_url || ""}
                                             data-testid="privato-review-link-url"
-                                            className="rounded-xl bg-navy border-white/15 text-xs text-slate-200 font-mono"
+                                            className="rounded-xl bg-navy border-white/15 text-xs text-slate-200 font-mono focus-visible:ring-2 focus-visible:ring-brand"
                                         />
                                         <Button
                                             type="button"
                                             size="sm"
                                             onClick={() => handleCopyReviewText(reviewLinkData.review_url, "Link")}
                                             data-testid="privato-review-link-copy"
-                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs gap-1.5 shrink-0"
+                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs gap-1.5 shrink-0 focus-visible:ring-2 focus-visible:ring-brand"
                                         >
                                             <Copy className="h-3.5 w-3.5" /> Copia link
                                         </Button>
@@ -1475,36 +1630,15 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                     </p>
                                 </div>
 
-                                <div>
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <Label className="text-xs text-slate-300">Messaggio WhatsApp</Label>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                handleCopyReviewText(reviewLinkData.whatsapp_message, "Messaggio")
-                                            }
-                                            className="text-[11px] font-medium text-brand hover:underline inline-flex items-center gap-1"
-                                        >
-                                            <Copy className="h-3 w-3" /> Copia testo
-                                        </button>
-                                    </div>
-                                    <Textarea
-                                        readOnly
-                                        rows={3}
-                                        value={reviewLinkData.whatsapp_message || ""}
-                                        className="rounded-xl bg-navy border-white/15 text-xs text-slate-200 resize-none"
-                                    />
-                                </div>
-
                                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                                    {getSafeShareHref(reviewLinkData.whatsapp_url, ["https:", "http:"]) && (
+                                    {getSafeShareHref(composedReviewWaUrl, ["https:", "http:"]) && (
                                         <Button
                                             asChild
                                             size="sm"
-                                            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5"
+                                            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-emerald-400"
                                         >
                                             <a
-                                                href={getSafeShareHref(reviewLinkData.whatsapp_url, ["https:", "http:"])}
+                                                href={getSafeShareHref(composedReviewWaUrl, ["https:", "http:"])}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 data-testid="privato-review-link-whatsapp"
@@ -1514,15 +1648,15 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                         </Button>
                                     )}
 
-                                    {getSafeShareHref(reviewLinkData.mailto_url, ["mailto:"]) && (
+                                    {getSafeShareHref(composedReviewMailtoUrl, ["mailto:"]) && (
                                         <Button
                                             asChild
                                             size="sm"
                                             variant="outline"
-                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 text-xs gap-1.5"
+                                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/10 text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
                                         >
                                             <a
-                                                href={getSafeShareHref(reviewLinkData.mailto_url, ["mailto:"])}
+                                                href={getSafeShareHref(composedReviewMailtoUrl, ["mailto:"])}
                                                 data-testid="privato-review-link-mailto"
                                             >
                                                 <Mail className="h-3.5 w-3.5" /> Invia email
@@ -1535,7 +1669,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                             asChild
                                             size="sm"
                                             variant="ghost"
-                                            className="rounded-xl text-slate-300 hover:text-white text-xs gap-1.5"
+                                            className="rounded-xl text-slate-300 hover:text-white text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
                                         >
                                             <a
                                                 href={getSafeShareHref(reviewLinkData.review_url, ["https:", "http:"])}
@@ -1552,7 +1686,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                         size="sm"
                                         variant="ghost"
                                         onClick={() => handleOpenReviewLink(reviewLinkModal)}
-                                        className="rounded-xl text-slate-400 hover:text-white text-xs gap-1 ml-auto"
+                                        className="rounded-xl text-slate-400 hover:text-white text-xs gap-1 ml-auto focus-visible:ring-2 focus-visible:ring-brand"
                                     >
                                         <RefreshCw className="h-3.5 w-3.5" /> Rigenera
                                     </Button>

@@ -356,6 +356,7 @@ export default function AdminAziendePanel({
     const [geocodeBusyId, setGeocodeBusyId] = useState(null);
     const [quickFillText, setQuickFillText] = useState("");
     const [quickFillSummary, setQuickFillSummary] = useState([]);
+    const [quickFillMissing, setQuickFillMissing] = useState([]);
     const [quickFillEmpty, setQuickFillEmpty] = useState(false);
 
     const allCategories = useMemo(() => {
@@ -549,6 +550,7 @@ export default function AdminAziendePanel({
         setProdottiExpanded(false);
         setQuickFillText("");
         setQuickFillSummary([]);
+        setQuickFillMissing([]);
         setQuickFillEmpty(false);
         setFormModal(null);
     };
@@ -706,6 +708,7 @@ export default function AdminAziendePanel({
         setModalTestEmailResult(null);
         setQuickFillText("");
         setQuickFillSummary([]);
+        setQuickFillMissing([]);
         setQuickFillEmpty(false);
         resetPasteBox();
         setReviewsLoading(false);
@@ -715,121 +718,140 @@ export default function AdminAziendePanel({
         const raw = String(quickFillText || "").trim();
         if (!raw) {
             setQuickFillSummary([]);
+            setQuickFillMissing([]);
             setQuickFillEmpty(false);
             toast.error("Incolla prima il testo con i dati dell'azienda.");
             return;
         }
+        if (!formModal) return;
         const parsed = parseCompanyText(raw, { availableCategories: allCategories });
         const filledLabels = [];
+        const missingLabels = [];
+        const prev = formModal;
+        const next = { ...prev };
 
-        setFormModal((prev) => {
-            if (!prev) return prev;
-            const next = { ...prev };
+        if (parsed.nome) {
+            next.nome = parsed.nome;
+            filledLabels.push("Nome");
+        }
+        if (parsed.piva) {
+            next.piva = parsed.piva;
+            filledLabels.push("P.IVA");
+        }
+        if (parsed.telefono) {
+            next.telefono = parsed.telefono;
+            filledLabels.push("Telefono");
+        }
+        if (parsed.whatsapp) {
+            next.whatsapp = parsed.whatsapp;
+            filledLabels.push("WhatsApp");
+        }
+        if (parsed.email) {
+            next.email = parsed.email;
+            filledLabels.push("Email");
+        }
+        if (parsed.pec) {
+            next.pec = parsed.pec;
+            filledLabels.push("PEC");
+        }
+        if (parsed.sito) {
+            next.sito = parsed.sito;
+            filledLabels.push("Sito web");
+        }
+        if (parsed.indirizzo) {
+            next.indirizzo = parsed.indirizzo;
+            filledLabels.push("Indirizzo");
+        }
+        if (parsed.zone) {
+            const existingZones = String(prev.zoneText || "")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+            const existsLower = new Set(existingZones.map((s) => s.toLowerCase()));
+            if (!existsLower.has(parsed.zone.toLowerCase())) {
+                next.zoneText = [...existingZones, parsed.zone].join(", ");
+            }
+            filledLabels.push("Città");
+        }
+        if (parsed.cap) {
+            filledLabels.push("CAP");
+        }
+        if (parsed.provincia) {
+            filledLabels.push("Provincia");
+        }
+        if (Array.isArray(parsed.categorie) && parsed.categorie.length > 0) {
+            const existingCats = String(prev.categorieText || "")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+            const seenCats = new Set(existingCats.map((s) => s.toLowerCase()));
+            const mergedCats = [...existingCats];
+            for (const c of parsed.categorie) {
+                if (!seenCats.has(c.toLowerCase())) {
+                    seenCats.add(c.toLowerCase());
+                    mergedCats.push(c);
+                }
+            }
+            next.categorieText = mergedCats.join(", ");
+            filledLabels.push("Categoria");
+        }
+        if (parsed.descrizione) {
+            const curDesc = String(prev.descrizione || "").trim();
+            if (!curDesc) {
+                next.descrizione = parsed.descrizione;
+            } else {
+                const missingLines = parsed.descrizione
+                    .split("\n")
+                    .map((l) => l.trim())
+                    .filter((l) => l && !curDesc.includes(l));
+                if (missingLines.length > 0) {
+                    next.descrizione = `${curDesc}\n${missingLines.join("\n")}`;
+                }
+            }
+            if (parsed.orari) filledLabels.push("Orari");
+            if (parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) {
+                filledLabels.push("C.F.");
+            }
+            if (parsed.maps_url || (parsed.social_urls && parsed.social_urls.length > 0)) {
+                filledLabels.push("Link/Social");
+            }
+            if (
+                !parsed.orari &&
+                !(parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) &&
+                !parsed.maps_url &&
+                (!parsed.social_urls || parsed.social_urls.length === 0)
+            ) {
+                filledLabels.push("Descrizione");
+            }
+        }
 
-            if (parsed.nome) {
-                next.nome = parsed.nome;
-                filledLabels.push("Nome");
-            }
-            if (parsed.piva) {
-                next.piva = parsed.piva;
-                filledLabels.push("P.IVA");
-            }
-            if (parsed.telefono) {
-                next.telefono = parsed.telefono;
-                filledLabels.push("Telefono");
-            }
-            if (parsed.whatsapp) {
-                next.whatsapp = parsed.whatsapp;
-                filledLabels.push("WhatsApp");
-            }
-            if (parsed.email) {
-                next.email = parsed.email;
-                filledLabels.push("Email");
-            }
-            if (parsed.pec) {
-                next.pec = parsed.pec;
-                filledLabels.push("PEC");
-            }
-            if (parsed.sito) {
-                next.sito = parsed.sito;
-                filledLabels.push("Sito web");
-            }
-            if (parsed.indirizzo) {
-                next.indirizzo = parsed.indirizzo;
-                filledLabels.push("Indirizzo");
-            }
-            if (parsed.zone) {
-                const existingZones = String(prev.zoneText || "")
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                const existsLower = new Set(existingZones.map((s) => s.toLowerCase()));
-                if (!existsLower.has(parsed.zone.toLowerCase())) {
-                    next.zoneText = [...existingZones, parsed.zone].join(", ");
-                }
-                filledLabels.push("Città");
-            }
-            if (parsed.cap) {
-                filledLabels.push("CAP");
-            }
-            if (parsed.provincia) {
-                filledLabels.push("Provincia");
-            }
-            if (Array.isArray(parsed.categorie) && parsed.categorie.length > 0) {
-                const existingCats = String(prev.categorieText || "")
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                const seenCats = new Set(existingCats.map((s) => s.toLowerCase()));
-                const mergedCats = [...existingCats];
-                for (const c of parsed.categorie) {
-                    if (!seenCats.has(c.toLowerCase())) {
-                        seenCats.add(c.toLowerCase());
-                        mergedCats.push(c);
-                    }
-                }
-                next.categorieText = mergedCats.join(", ");
-                filledLabels.push("Categoria");
-            }
-            if (parsed.descrizione) {
-                const curDesc = String(prev.descrizione || "").trim();
-                if (!curDesc) {
-                    next.descrizione = parsed.descrizione;
-                } else {
-                    const missingLines = parsed.descrizione
-                        .split("\n")
-                        .map((l) => l.trim())
-                        .filter((l) => l && !curDesc.includes(l));
-                    if (missingLines.length > 0) {
-                        next.descrizione = `${curDesc}\n${missingLines.join("\n")}`;
-                    }
-                }
-                if (parsed.orari) filledLabels.push("Orari");
-                if (parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) {
-                    filledLabels.push("C.F.");
-                }
-                if (parsed.maps_url || (parsed.social_urls && parsed.social_urls.length > 0)) {
-                    filledLabels.push("Link/Social");
-                }
-                if (
-                    !parsed.orari &&
-                    !(parsed.codice_fiscale && parsed.codice_fiscale !== parsed.piva) &&
-                    !parsed.maps_url &&
-                    (!parsed.social_urls || parsed.social_urls.length === 0)
-                ) {
-                    filledLabels.push("Descrizione");
-                }
-            }
+        // Elenco campi principali ancora vuoti da controllare manualmente
+        const checks = [
+            [next.nome, "Nome"],
+            [next.piva, "P.IVA"],
+            [next.categorieText, "Categoria"],
+            [next.indirizzo, "Indirizzo"],
+            [next.zoneText, "Città"],
+            [next.telefono, "Telefono"],
+            [next.whatsapp, "WhatsApp"],
+            [next.email || next.pec, "Email/PEC"],
+            [next.sito, "Sito web"],
+            [next.descrizione, "Descrizione"],
+        ];
+        for (const [val, label] of checks) {
+            if (!String(val || "").trim()) missingLabels.push(label);
+        }
 
-            return next;
-        });
+        setFormModal(next);
 
         if (parsed.email || parsed.pec) {
             setModalTestEmailTo((cur) => cur || parsed.email || parsed.pec || "");
         }
 
         const uniqueLabels = [...new Set(filledLabels)];
+        const uniqueMissing = [...new Set(missingLabels)];
         setQuickFillSummary(uniqueLabels);
+        setQuickFillMissing(uniqueMissing);
         setQuickFillEmpty(uniqueLabels.length === 0);
         if (uniqueLabels.length > 0) {
             toast.success(`Compilati ${uniqueLabels.length} campi dal testo.`);
@@ -3218,6 +3240,15 @@ export default function AdminAziendePanel({
             {formModal && (
                 <div
                     className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={formModal.mode === "create" ? "Nuova Azienda" : "Modifica Profilo Azienda"}
+                    onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                            e.stopPropagation();
+                            closeFormModal();
+                        }
+                    }}
                     data-testid="admin-azienda-edit-modal"
                 >
                     <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-white/15 bg-navy-800 p-6 sm:p-7 shadow-2xl">
@@ -3228,7 +3259,7 @@ export default function AdminAziendePanel({
                             <button
                                 type="button"
                                 onClick={closeFormModal}
-                                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"
+                                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                                 aria-label="Chiudi"
                             >
                                 <X className="h-5 w-5" />
@@ -3242,25 +3273,33 @@ export default function AdminAziendePanel({
                                     data-testid="admin-azienda-autofill-section"
                                 >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2">
+                                        <Label
+                                            htmlFor="admin-azienda-autofill-textarea"
+                                            className="flex items-center gap-2 font-display font-bold text-sm text-white cursor-pointer"
+                                        >
                                             <Sparkles className="h-4 w-4 text-brand shrink-0" />
-                                            <h3 className="font-display font-bold text-sm text-white">
-                                                Compilazione automatica da testo
-                                            </h3>
-                                        </div>
+                                            Compilazione automatica da testo
+                                        </Label>
                                         <span className="text-[11px] text-slate-400">
-                                            Scheda Google Maps, firma email, WhatsApp o sito web
+                                            Ctrl+Invio per estrarre · Scheda Maps, firma email, WhatsApp o sito
                                         </span>
                                     </div>
                                     <Textarea
+                                        id="admin-azienda-autofill-textarea"
                                         rows={4}
                                         value={quickFillText}
                                         onChange={(e) => setQuickFillText(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                                e.preventDefault();
+                                                handleExtractCompanyFromText();
+                                            }
+                                        }}
                                         placeholder={
                                             "Incolla qui i dati grezzi dell'azienda (es. Edilizia Rossi Srl\nVia Roma 12, 36100 Vicenza (VI)\nTel. 0444 123456 - Cell. 333 9876543\nEmail: info@edilrossi.it - www.edilrossi.it\nP.IVA 01234567890)"
                                         }
                                         data-testid="admin-azienda-autofill-textarea"
-                                        className="bg-navy/85 border-white/15 text-white text-xs placeholder:text-slate-500 resize-y"
+                                        className="bg-navy/85 border-white/15 text-white text-xs placeholder:text-slate-500 resize-y focus-visible:ring-2 focus-visible:ring-brand"
                                     />
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Button
@@ -3268,7 +3307,7 @@ export default function AdminAziendePanel({
                                             size="sm"
                                             onClick={handleExtractCompanyFromText}
                                             data-testid="admin-azienda-autofill-extract"
-                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold gap-1.5"
+                                            className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
                                         >
                                             <Sparkles className="h-3.5 w-3.5" /> Estrai e compila
                                         </Button>
@@ -3280,27 +3319,40 @@ export default function AdminAziendePanel({
                                             onClick={() => {
                                                 setQuickFillText("");
                                                 setQuickFillSummary([]);
+                                                setQuickFillMissing([]);
                                                 setQuickFillEmpty(false);
                                             }}
                                             data-testid="admin-azienda-autofill-clear"
-                                            className="rounded-xl border-white/15 text-slate-300 hover:bg-white/10 text-xs"
+                                            className="rounded-xl border-white/15 text-slate-300 hover:bg-white/10 text-xs focus-visible:ring-2 focus-visible:ring-brand"
                                         >
                                             Svuota testo
                                         </Button>
-                                        {quickFillSummary.length > 0 && (
-                                            <p
-                                                className="text-xs text-emerald-300 font-medium"
-                                                data-testid="admin-azienda-autofill-summary"
-                                            >
-                                                Compilati: {quickFillSummary.join(", ")}
-                                            </p>
-                                        )}
-                                        {quickFillEmpty && (
-                                            <p className="text-xs text-amber-300">
-                                                Nessun dato riconosciuto automaticamente.
-                                            </p>
-                                        )}
                                     </div>
+                                    {(quickFillSummary.length > 0 || quickFillEmpty) && (
+                                        <div className="space-y-1 text-xs" aria-live="polite">
+                                            {quickFillSummary.length > 0 && (
+                                                <p
+                                                    className="text-emerald-300 font-medium"
+                                                    data-testid="admin-azienda-autofill-summary"
+                                                >
+                                                    Compilati: {quickFillSummary.join(", ")}
+                                                </p>
+                                            )}
+                                            {quickFillMissing.length > 0 && (
+                                                <p
+                                                    className="text-amber-300/90"
+                                                    data-testid="admin-azienda-autofill-missing"
+                                                >
+                                                    Da controllare: {quickFillMissing.join(", ")}
+                                                </p>
+                                            )}
+                                            {quickFillEmpty && (
+                                                <p className="text-amber-300">
+                                                    Nessun dato riconosciuto automaticamente.
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             )}
 

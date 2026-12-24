@@ -81,6 +81,7 @@ import {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
+  notifyAdminNewCompanyWhatsApp,
   normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
@@ -2341,10 +2342,20 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         invalidateHeroStatsCacheEdge();
+        const savedAz = mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false);
+        await notifyAdminNewCompanyWhatsApp({
+          id: String(savedAz?.id || ""),
+          nome: String(savedAz?.nome || ""),
+          piva: String(savedAz?.piva || ""),
+          zone: savedAz?.zone,
+          indirizzo: String(savedAz?.indirizzo || ""),
+          categorie: savedAz?.categorie,
+          source: "admin_create",
+        }).catch(() => {});
         return jsonRes(
           {
             ok: true,
-            item: mapAziendaRow(refreshed.rows[0] || inserted.rows[0], false),
+            item: savedAz,
             reviews: insertedReviews,
             prodotti: insertedProdotti,
             credentials: shouldCreateAccount
@@ -4707,6 +4718,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             expiresInHours: 48,
           });
 
+          await notifyAdminNewCompanyWhatsApp({
+            id: String(aziendaId || ""),
+            nome: nomeDitta,
+            citta,
+            zone: zonesArr,
+            indirizzo: rawIndirizzoOnboard,
+            categorie: categoria ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean) : [],
+            source: "admin_import",
+          }).catch(() => {});
+
           return jsonRes(
             {
               ok: true,
@@ -5156,6 +5177,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       ).catch(() => {});
 
       await notifyEdge(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
+      if (mappedAz) {
+        await notifyAdminNewCompanyWhatsApp({
+          id: String(mappedAz.id || ""),
+          nome: String(mappedAz.nome || aziendaNome || ""),
+          piva: String(mappedAz.piva || piva || ""),
+          citta: String(body.citta || "").trim(),
+          provincia: String(body.provincia || "").trim(),
+          zone: mappedAz.zone || zone,
+          indirizzo: String(mappedAz.indirizzo || azIndirizzo || ""),
+          categorie: mappedAz.categorie || categorie,
+          source: "register",
+        }).catch(() => {});
+      }
       const headers = new Headers();
       const tokens = appendAuthCookies(headers, req, userId, email);
       return jsonRes(

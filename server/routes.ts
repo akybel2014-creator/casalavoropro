@@ -80,6 +80,7 @@ import {
   neonQuery,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
+  notifyAdminNewCompanyWhatsApp,
   normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
   normalizeImportRow,
@@ -1698,6 +1699,19 @@ apiRouter.post("/auth/register", async (req, res) => {
       db.users.push(userDoc);
       const tokens = setAuthCookies(req, res, dbUserId, email);
       await notifyPersistent(dbUserId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
+      if (aziendaOut) {
+        await notifyAdminNewCompanyWhatsApp({
+          id: String(aziendaOut.id || ""),
+          nome: String(aziendaOut.nome || azNome || ""),
+          piva: String(aziendaOut.piva || azPiva || ""),
+          citta: profCitta,
+          provincia: profProvincia,
+          zone: aziendaOut.zone || azZone,
+          indirizzo: String(aziendaOut.indirizzo || azIndirizzo || ""),
+          categorie: aziendaOut.categorie || cleanCats,
+          source: "register",
+        }).catch(() => {});
+      }
       res.json({ user: cleanUser(userDoc), azienda: aziendaOut, ...tokens });
       return;
     } catch (err: any) {
@@ -1789,6 +1803,19 @@ apiRouter.post("/auth/register", async (req, res) => {
 
   const tokens = setAuthCookies(req, res, userId, email);
   notify(userId, "Benvenuto su CasaLavoroPRO", "Il tuo account è attivo. Esplora la piattaforma e inizia subito.");
+  if (aziendaOut) {
+    await notifyAdminNewCompanyWhatsApp({
+      id: String(aziendaOut.id || ""),
+      nome: String(aziendaOut.nome || azNome || ""),
+      piva: String(aziendaOut.piva || azPiva || ""),
+      citta: String(req.body?.citta || "").trim(),
+      provincia: String(req.body?.provincia || "").trim(),
+      zone: aziendaOut.zone || azZone,
+      indirizzo: String(aziendaOut.indirizzo || azIndirizzo || ""),
+      categorie: aziendaOut.categorie || cleanCats,
+      source: "register",
+    }).catch(() => {});
+  }
   res.json({ user: cleanUser(userDoc), azienda: aziendaOut, ...tokens });
 });
 
@@ -8695,6 +8722,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
         };
       }
 
+      await notifyAdminNewCompanyWhatsApp({
+        id: String(mapped?.id || ""),
+        nome: String(mapped?.nome || nome || ""),
+        piva: String(mapped?.piva || ""),
+        zone: mapped?.zone,
+        indirizzo: String(mapped?.indirizzo || ""),
+        categorie: mapped?.categorie,
+        source: "admin_create",
+      }).catch(() => {});
+
       res.status(201).json({
         ok: true,
         item: mapped,
@@ -8875,6 +8912,16 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
       error: emailRes.ok ? null : emailRes.error || "Invio email non riuscito.",
     };
   }
+
+  await notifyAdminNewCompanyWhatsApp({
+    id: String(doc.id || ""),
+    nome: String(doc.nome || nome || ""),
+    piva: String(doc.piva || ""),
+    zone: doc.zone,
+    indirizzo: String(doc.indirizzo || ""),
+    categorie: doc.categorie,
+    source: "admin_create",
+  }).catch(() => {});
 
   res.status(201).json({
     ok: true,
@@ -12379,7 +12426,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         syncedReviews++;
       }
 
-      return { artigianoRow, aziendaId, profileId, prodottiImportati, syncedReviews };
+      return { artigianoRow, aziendaId, profileId, prodottiImportati, syncedReviews, zonesArr, rawIndirizzoOnboard };
     });
 
     if (txResult.syncedReviews > 0) {
@@ -12393,6 +12440,16 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
       activationUrl,
       expiresInHours: 48,
     });
+
+    await notifyAdminNewCompanyWhatsApp({
+      id: String(txResult.aziendaId || ""),
+      nome: nomeDitta,
+      citta,
+      zone: txResult.zonesArr,
+      indirizzo: txResult.rawIndirizzoOnboard,
+      categorie: categoria ? categoria.split(/[,|]/).map((s) => s.trim()).filter(Boolean) : [],
+      source: "admin_import",
+    }).catch(() => {});
 
     res.status(201).json({
       ok: true,

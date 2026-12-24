@@ -100,6 +100,18 @@ export const serverEnv = {
   get resendFromEmail(): string {
     return readEnv("RESEND_FROM_EMAIL") || "CasaLavoroPRO <info@mail.casalavoropro.com>";
   },
+  get adminWhatsappPhone(): string {
+    return readEnv("ADMIN_WHATSAPP_PHONE");
+  },
+  get whatsappApiUrl(): string {
+    return readEnv("WHATSAPP_API_URL");
+  },
+  get whatsappApiToken(): string {
+    return readEnv("WHATSAPP_API_TOKEN");
+  },
+  get whatsappPhoneNumberId(): string {
+    return readEnv("WHATSAPP_PHONE_NUMBER_ID");
+  },
   get publicAppUrl(): string {
     const raw = readEnv("PUBLIC_APP_URL");
     if (!raw) return "https://casalavoropro.com";

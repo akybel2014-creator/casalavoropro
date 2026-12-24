@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
-import { getNeonConnectionString } from "./env.ts";
+import { getNeonConnectionString, serverEnv } from "./env.ts";
 
 export function nowIsoCore(): string {
   return new Date().toISOString();
@@ -5405,3 +5405,205 @@ export function buildImportStatement(
     ],
   };
 }
+
+export interface AdminNewCompanyWhatsAppPayload {
+  id: string;
+  nome: string;
+  piva?: string | null;
+  citta?: string | null;
+  provincia?: string | null;
+  zone?: string[] | string | null;
+  indirizzo?: string | null;
+  categorie?: string[] | string | null;
+  source?: "register" | "admin_create" | "admin_import";
+}
+
+export interface AdminWhatsAppNotifyResult {
+  ok: boolean;
+  skipped?: boolean;
+  status?: number;
+  provider?: "meta_cloud" | "webhook";
+  reason?: string;
+}
+
+const PRIVATE_OR_LOOPBACK_HOST_RE =
+  /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|::1|169\.254\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+)$/i;
+
+function isSafeOutboundWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "");
+    if (!host || PRIVATE_OR_LOOPBACK_HOST_RE.test(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeWaPhoneDigits(raw: string): string {
+  const digits = String(raw || "").replace(/\D+/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00")) return digits.slice(2);
+  if (digits.length === 10 && digits.startsWith("3")) return `39${digits}`;
+  return digits;
+}
+
+function maskPhoneForLog(digits: string): string {
+  if (!digits || digits.length < 4) return "***";
+  return `***${digits.slice(-4)}`;
+}
+
+function formatLocationSummaryForWa(payload: AdminNewCompanyWhatsAppPayload): string {
+  const city = String(payload.citta || "").trim();
+  const prov = String(payload.provincia || "").trim().toUpperCase();
+  if (city && prov) return `${city} (${prov})`;
+  if (city) return city;
+  const zones = Array.isArray(payload.zone)
+    ? payload.zone.map((z) => String(z || "").trim()).filter(Boolean)
+    : typeof payload.zone === "string"
+      ? payload.zone.split(",").map((z) => z.trim()).filter(Boolean)
+      : [];
+  const addr = String(payload.indirizzo || "").trim();
+  if (zones.length > 0) return prov ? `${zones[0]} (${prov})` : zones[0];
+  if (addr) return addr.slice(0, 80);
+  return "Non indicata";
+}
+
+function formatCategoriesSummaryForWa(raw: string[] | string | null | undefined): string {
+  const list = Array.isArray(raw)
+    ? raw.map((c) => String(c || "").trim()).filter(Boolean)
+    : typeof raw === "string"
+      ? raw.split(",").map((c) => c.trim()).filter(Boolean)
+      : [];
+  if (list.length === 0) return "Non indicata";
+  return list.slice(0, 3).join(", ");
+}
+
+export function buildAdminNewCompanyWhatsAppMessage(payload: AdminNewCompanyWhatsAppPayload): {
+  text: string;
+  companyUrl: string;
+} {
+  const baseUrl = serverEnv.publicAppUrl.replace(/\/+$/, "");
+  const cleanId = String(payload.id || "").trim();
+  const companyUrl = cleanId ? `${baseUrl}/aziende/${encodeURIComponent(cleanId)}` : baseUrl;
+  const sourceLabel =
+    payload.source === "admin_import"
+      ? "importata da admin"
+      : payload.source === "admin_create"
+        ? "creata da admin"
+        : "registrata";
+  const lines = [
+    `Nuova azienda ${sourceLabel} su CasaLavoroPRO`,
+    `Nome: ${String(payload.nome || "Senza nome").trim()}`,
+  ];
+  const cleanPiva = String(payload.piva || "").trim();
+  if (cleanPiva) lines.push(`P.IVA: ${cleanPiva}`);
+  lines.push(`Citta/Prov: ${formatLocationSummaryForWa(payload)}`);
+  lines.push(`Categoria: ${formatCategoriesSummaryForWa(payload.categorie)}`);
+  if (cleanId) lines.push(`ID: ${cleanId}`);
+  lines.push(`Scheda: ${companyUrl}`);
+  return { text: lines.join("\n"), companyUrl };
+}
+
+/**
+ * Invia una notifica WhatsApp non bloccante all'admin alla creazione/registrazione di una nuova azienda.
+ * Supporta:
+ * - Meta WhatsApp Cloud API (WHATSAPP_PHONE_NUMBER_ID + WHATSAPP_API_TOKEN + ADMIN_WHATSAPP_PHONE)
+ * - Webhook / provider HTTP generico (WHATSAPP_API_URL + opzionale WHATSAPP_API_TOKEN + ADMIN_WHATSAPP_PHONE)
+ * Non lancia mai eccezioni e non logga mai segreti o numeri completi.
+ */
+export async function notifyAdminNewCompanyWhatsApp(
+  payload: AdminNewCompanyWhatsAppPayload
+): Promise<AdminWhatsAppNotifyResult> {
+  const toDigits = normalizeWaPhoneDigits(serverEnv.adminWhatsappPhone);
+  const webhookUrl = String(serverEnv.whatsappApiUrl || "").trim();
+  const token = String(serverEnv.whatsappApiToken || "").trim();
+  const phoneNumberId = String(serverEnv.whatsappPhoneNumberId || "").trim();
+
+  if (!toDigits || (!webhookUrl && !(phoneNumberId && token))) {
+    return { ok: false, skipped: true, reason: "not_configured" };
+  }
+
+  const { text, companyUrl } = buildAdminNewCompanyWhatsAppMessage(payload);
+  const maskedTo = maskPhoneForLog(toDigits);
+  const useMetaCloud = !webhookUrl && Boolean(phoneNumberId && token);
+  const targetUrl = useMetaCloud
+    ? `https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`
+    : webhookUrl;
+
+  if (!isSafeOutboundWebhookUrl(targetUrl)) {
+    console.warn("[whatsapp-admin] URL provider rifiutato (non sicuro o non valido)");
+    return { ok: false, skipped: true, reason: "invalid_provider_url" };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const body = useMetaCloud
+      ? {
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "text",
+          text: { body: text, preview_url: false },
+        }
+      : {
+          to: toDigits,
+          phone: toDigits,
+          message: text,
+          text,
+          company_id: String(payload.id || "").trim(),
+          company_name: String(payload.nome || "").trim(),
+          company_url: companyUrl,
+          source: payload.source || "register",
+        };
+
+    const res = await fetch(targetUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      console.warn(
+        `[whatsapp-admin] invio fallito (provider=${useMetaCloud ? "meta_cloud" : "webhook"} to=${maskedTo} status=${res.status})`
+      );
+      return {
+        ok: false,
+        status: res.status,
+        provider: useMetaCloud ? "meta_cloud" : "webhook",
+        reason: `http_${res.status}`,
+      };
+    }
+
+    console.info(
+      `[whatsapp-admin] notifica inviata (provider=${useMetaCloud ? "meta_cloud" : "webhook"} to=${maskedTo} companyId=${String(payload.id || "").slice(0, 12)})`
+    );
+    return {
+      ok: true,
+      status: res.status,
+      provider: useMetaCloud ? "meta_cloud" : "webhook",
+    };
+  } catch (err: any) {
+    const reason = err?.name === "AbortError" ? "timeout" : "network_error";
+    console.warn(
+      `[whatsapp-admin] errore non bloccante (provider=${useMetaCloud ? "meta_cloud" : "webhook"} to=${maskedTo} reason=${reason})`
+    );
+    return {
+      ok: false,
+      provider: useMetaCloud ? "meta_cloud" : "webhook",
+      reason,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

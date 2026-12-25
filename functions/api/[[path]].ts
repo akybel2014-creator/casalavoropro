@@ -106,7 +106,9 @@ import {
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveAziendaLocaleAndCountryCore,
+  resolveOrderCreatedAtExpr,
   resolveProductCategoryNodeCore,
+  resolveSelectCreatedAtExpr,
   sanitizePgError,
   sanitizeShopLogoUrlCore,
   searchLocationsNominatimCore,
@@ -3296,6 +3298,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         const whereSql = conditions.length > 0 ? `WHERE ${conditions.map((c) => `m.${c}`).join(" AND ")}` : "";
+        const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+        const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
         const [listRes, totalRes, countsRes] = await Promise.all([
           edgeQuery(
             `SELECT m.*,
@@ -3305,7 +3309,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM mercatino m
              LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
              ${whereSql}
-             ORDER BY m.created_at DESC, m.titolo ASC
+             ORDER BY ${mercOrderCreated} DESC, m.titolo ASC
              LIMIT $${pIdx++} OFFSET $${pIdx++}`,
             [...params, limit, offset]
           ),
@@ -5958,6 +5962,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!isNeonConfiguredCore()) return jsonRes([]);
       try {
         const schemaMeta = await getEdgeSchemaMeta();
+        const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
+        const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
         const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
         const { rows: mercRows } =
           scope.aziendaIds.length > 0
@@ -5977,7 +5983,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                  LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                  WHERE m.owner_id::text = ANY($1::text[])
                     OR m.azienda_id::text = ANY($2::text[])
-                 ORDER BY m.created_at DESC
+                 ORDER BY ${mercOrderCreated} DESC
                  LIMIT 250`,
                 [scope.ownerIds, scope.aziendaIds]
               )
@@ -5996,7 +6002,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                  LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
                  LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                  WHERE m.owner_id::text = ANY($1::text[])
-                 ORDER BY m.created_at DESC
+                 ORDER BY ${mercOrderCreated} DESC
                  LIMIT 250`,
                 [scope.ownerIds]
               );
@@ -6027,7 +6033,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                FROM aziende
                WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                   OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
                LIMIT 1
              ) az ON TRUE
              WHERE ($1 <> '' AND a.email IS NOT NULL AND LOWER(a.email) = $1)
@@ -6219,6 +6225,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         params.push(prezzoMax);
       }
 
+      const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+      const mercSelectCreated = resolveSelectCreatedAtExpr(schemaMeta, "mercatino", "m");
+      const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
       const mercSelect = `
         SELECT
           m.id::text AS id,
@@ -6281,7 +6290,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
-          m.created_at AS created_at
+          ${mercSelectCreated}
         FROM mercatino m
         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
         LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
@@ -6351,7 +6360,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           FROM aziende
           WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
              OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
           LIMIT 1
         ) az ON TRUE
         WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
@@ -7409,11 +7418,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
+      const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+      const prefOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "preferiti", "p");
       const { rows } = await edgeQuery(
         `SELECT a.* FROM preferiti p
          JOIN aziende a ON a.id::text = p.azienda_id::text
          WHERE p.user_id::text = $1 AND COALESCE(a.suspended, FALSE) = FALSE
-         ORDER BY p.created_at DESC`,
+         ORDER BY ${prefOrderCreated} DESC`,
         [user.id]
       );
       return jsonRes(rows.map((r: any) => mapAziendaRow(r, true)));
@@ -7455,8 +7466,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user || !isNeonConfiguredCore()) return jsonRes([]);
       try {
+        const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+        const prefAnnOrder = resolveOrderCreatedAtExpr(schemaMeta, "preferiti_annunci");
         const { rows } = await edgeQuery(
-          `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY created_at DESC`,
+          `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY ${prefAnnOrder} DESC`,
           [user.id]
         );
         const favIds = rows.map((r: any) => String(r.annuncio_id));
@@ -8622,6 +8635,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       );
       const shop = shopRes.rows[0];
       if (!shop) return jsonRes({ detail: "Negozio non trovato." }, 404);
+      const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+      const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
       const { rows: prodRows } = await edgeQuery(
         `SELECT m.*,
                 COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
@@ -8639,7 +8654,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
            AND COALESCE(m.attivo, TRUE) = TRUE
            AND COALESCE(m.disponibile, TRUE) = TRUE
            AND COALESCE(m.venduto, FALSE) = FALSE
-         ORDER BY m.created_at DESC
+         ORDER BY ${mercOrderCreated} DESC
          LIMIT 200`,
         [
           String(shop.owner_id),

@@ -103,7 +103,9 @@ import {
   parseReviewRatingValue,
   resolveAnnuncioCategoryCore,
   resolveAziendaLocaleAndCountryCore,
+  resolveOrderCreatedAtExpr,
   resolveProductCategoryNodeCore,
+  resolveSelectCreatedAtExpr,
   sanitizePgError,
   sanitizeShopLogoUrlCore,
   searchLocationsNominatimCore,
@@ -4426,12 +4428,15 @@ apiRouter.get("/preferiti/ids", requireRoles("privato"), async (req: AuthedReque
 apiRouter.get("/preferiti", requireRoles("privato"), async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const prefSelectCreated = resolveSelectCreatedAtExpr(schemaMeta, "preferiti", "p").replace(/AS created_at$/, "AS saved_at");
+      const prefOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "preferiti", "p");
       const { rows } = await neonQuery(
-        `SELECT a.*, p.created_at AS saved_at
+        `SELECT a.*, ${prefSelectCreated}
          FROM preferiti p
          JOIN aziende a ON a.id::text = p.azienda_id::text
          WHERE p.user_id::text = $1 AND COALESCE(a.suspended, FALSE) = FALSE
-         ORDER BY p.created_at DESC
+         ORDER BY ${prefOrderCreated} DESC
          LIMIT 100`,
         [req.user!.id]
       );
@@ -4533,8 +4538,10 @@ apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
   const u = cleanUser(rawUser);
   if (isNeonConfigured()) {
     try {
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const prefAnnOrder = resolveOrderCreatedAtExpr(schemaMeta, "preferiti_annunci");
       const { rows } = await neonQuery(
-        `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 100`,
+        `SELECT annuncio_id FROM preferiti_annunci WHERE user_id::text = $1 ORDER BY ${prefAnnOrder} DESC LIMIT 100`,
         [u.id]
       );
       const favIds = rows.map((r) => String(r.annuncio_id));
@@ -4792,6 +4799,8 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
   if (isNeonConfigured()) {
     try {
       const schemaMeta = await getNeonSchemaMeta();
+      const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
+      const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
       const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
       const { rows: mercRows } =
         scope.aziendaIds.length > 0
@@ -4811,7 +4820,7 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
                LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                WHERE m.owner_id::text = ANY($1::text[])
                   OR m.azienda_id::text = ANY($2::text[])
-               ORDER BY m.created_at DESC
+               ORDER BY ${mercOrderCreated} DESC
                LIMIT 250`,
               [scope.ownerIds, scope.aziendaIds]
             )
@@ -4830,7 +4839,7 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
                LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
                LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                WHERE m.owner_id::text = ANY($1::text[])
-               ORDER BY m.created_at DESC
+               ORDER BY ${mercOrderCreated} DESC
                LIMIT 250`,
               [scope.ownerIds]
             );
@@ -4861,7 +4870,7 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
              LIMIT 1
            ) az ON TRUE
            WHERE ($1 <> '' AND a.email IS NOT NULL AND LOWER(a.email) = $1)
@@ -5061,6 +5070,9 @@ apiRouter.get("/annunci", async (req, res) => {
         params.push(prezzoMax);
       }
 
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const mercSelectCreated = resolveSelectCreatedAtExpr(schemaMeta, "mercatino", "m");
+      const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
       const mercSelect = `
         SELECT
           m.id::text AS id,
@@ -5123,7 +5135,7 @@ apiRouter.get("/annunci", async (req, res) => {
           COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
-          m.created_at AS created_at
+          ${mercSelectCreated}
         FROM mercatino m
         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
         LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
@@ -5193,7 +5205,7 @@ apiRouter.get("/annunci", async (req, res) => {
           FROM aziende
           WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
              OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
           LIMIT 1
         ) az ON TRUE
         WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
@@ -10725,6 +10737,8 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
       }
 
       const whereSql = conditions.length > 0 ? `WHERE ${conditions.map((c) => `m.${c}`).join(" AND ")}` : "";
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
       const [listRes, totalRes, countsRes] = await Promise.all([
         neonQuery(
           `SELECT m.*,
@@ -10734,7 +10748,7 @@ apiRouter.get("/admin/mercatino", requireAdminAccess, async (req, res) => {
            FROM mercatino m
            LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
            ${whereSql}
-           ORDER BY m.created_at DESC, m.titolo ASC
+           ORDER BY ${mercOrderCreated} DESC, m.titolo ASC
            LIMIT $${pIdx++} OFFSET $${pIdx++}`,
           [...params, limit, offset]
         ),
@@ -12778,6 +12792,8 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
         res.status(404).json({ detail: "Negozio non trovato." });
         return;
       }
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
       const { rows: prodRows } = await neonQuery(
         `SELECT m.*,
                 COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
@@ -12795,7 +12811,7 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
            AND COALESCE(m.attivo, TRUE) = TRUE
            AND COALESCE(m.disponibile, TRUE) = TRUE
            AND COALESCE(m.venduto, FALSE) = FALSE
-         ORDER BY m.created_at DESC
+         ORDER BY ${mercOrderCreated} DESC
          LIMIT 200`,
         [
           String(shop.owner_id),

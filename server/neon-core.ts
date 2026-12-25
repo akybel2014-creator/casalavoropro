@@ -1794,6 +1794,16 @@ BEGIN
   LOOP
     EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
   END LOOP;
+  BEGIN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'mercatino' AND column_name = 'creato_il'
+    ) THEN
+      ALTER TABLE public.mercatino ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      EXECUTE 'UPDATE public.mercatino SET created_at = creato_il WHERE created_at IS NULL AND creato_il IS NOT NULL';
+    END IF;
+  EXCEPTION WHEN others THEN NULL;
+  END;
 EXCEPTION WHEN others THEN NULL;
 END;`;
 
@@ -2557,6 +2567,20 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `ALTER TABLE negozi
+    ADD COLUMN IF NOT EXISTS owner_id TEXT,
+    ADD COLUMN IF NOT EXISTS slug TEXT,
+    ADD COLUMN IF NOT EXISTS nome TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS logo_url TEXT,
+    ADD COLUMN IF NOT EXISTS citta TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS provincia TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tipo_venditore TEXT NOT NULL DEFAULT 'privato',
+    ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS email_contatto TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_negozi_slug ON negozi (LOWER(slug))`,
   `CREATE INDEX IF NOT EXISTS idx_negozi_tipo_attivo ON negozi (tipo_venditore, attivo)`,
   `ALTER TABLE mercatino
@@ -2565,9 +2589,41 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 
+// Statement singoli e idempotenti: garantiscono che created_at/updated_at esistano anche se un ALTER TABLE multi-colonna precedente fallisce su un'altra colonna legacy.
+export const NEON_CREATED_AT_MIGRATION_STATEMENTS: readonly string[] = [
+  `ALTER TABLE public.profili ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.aziende ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.mercatino ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.mercatino ADD COLUMN IF NOT EXISTS quantita INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE public.mercatino ADD COLUMN IF NOT EXISTS consegna TEXT NOT NULL DEFAULT 'ritiro'`,
+  `ALTER TABLE public.negozi ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.negozi ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.recensioni ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.offerte_lavoro ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.preferiti ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.preferiti_annunci ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.password_reset_tokens ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.company_reviews ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.platform_reviews ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.registration_audit_logs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.categorie_prodotti ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.richieste ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.risposte ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.messaggi ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.notifiche ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.file_blobs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.interventi ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.prenotazioni ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.review_invites ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.review_invites ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.review_invite_submissions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE public.statistiche_sito ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+];
+
 export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
   ...NEON_CORE_DDL_STATEMENTS,
   ...NEON_FEATURE_DDL_STATEMENTS,
+  ...NEON_CREATED_AT_MIGRATION_STATEMENTS,
   `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM public.categorie_servizi LIMIT 1) THEN ${CATEGORIE_SERVIZI_SEED_SQL}; END IF; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ BEGIN ${SOTTOCATEGORIE_SERVIZI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
   `DO $$ BEGIN ${CATEGORIE_PRODOTTI_SEED_SQL}; EXCEPTION WHEN others THEN NULL; END $$`,
@@ -2589,7 +2645,7 @@ END $${tag}$;`;
 // 2 blocchi PL/pgSQL idempotenti per Cloudflare Edge: garantiscono al massimo 2 subrequests di migrazione.
 export const NEON_EDGE_DDL_BLOCKS: readonly string[] = [
   wrapStatementsInSafeEdgeBlock("clpro_edge_core", NEON_CORE_DDL_STATEMENTS),
-  wrapStatementsInSafeEdgeBlock("clpro_edge_feat", NEON_FEATURE_DDL_STATEMENTS, [
+  wrapStatementsInSafeEdgeBlock("clpro_edge_feat", [...NEON_FEATURE_DDL_STATEMENTS, ...NEON_CREATED_AT_MIGRATION_STATEMENTS], [
     `  BEGIN\n    IF NOT EXISTS (SELECT 1 FROM public.categorie_servizi LIMIT 1) THEN\n      ${CATEGORIE_SERVIZI_SEED_SQL};\n    END IF;\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  BEGIN\n    ${SOTTOCATEGORIE_SERVIZI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
     `  BEGIN\n    ${CATEGORIE_PRODOTTI_SEED_SQL};\n  EXCEPTION WHEN others THEN NULL;\n  END;`,
@@ -4004,15 +4060,33 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "categoria_id",
     "categoria_slug",
     "categoria_path",
+    "quantita",
+    "consegna",
     "created_by_admin",
     "created_at",
+  ],
+  negozi: [
+    "id",
+    "owner_id",
+    "slug",
+    "nome",
+    "bio",
+    "logo_url",
+    "citta",
+    "provincia",
+    "tipo_venditore",
+    "telefono",
+    "email_contatto",
+    "attivo",
+    "created_at",
+    "updated_at",
   ],
   statistiche_sito: ["id", "count", "metadata", "updated_at"],
   recensioni: ["id", "richiesta_id", "azienda_id", "client_id", "client_name", "voto", "commento", "created_at"],
   offerte_lavoro: ["id", "titolo", "azienda_id", "owner_id", "attivo", "created_at"],
-  preferiti: ["user_id", "azienda_id"],
-  preferiti_annunci: ["user_id", "annuncio_id"],
-  password_reset_tokens: ["token", "email", "used", "expires_at"],
+  preferiti: ["user_id", "azienda_id", "created_at"],
+  preferiti_annunci: ["user_id", "annuncio_id", "created_at"],
+  password_reset_tokens: ["token", "email", "used", "expires_at", "created_at"],
   company_reviews: [
     "id",
     "azienda_id",
@@ -4183,6 +4257,34 @@ export function hasAllRequiredSchemaColumns(meta: NeonSchemaMeta): boolean {
     }
   }
   return true;
+}
+
+export function resolveOrderCreatedAtExpr(
+  meta: NeonSchemaMeta | null | undefined,
+  table: string,
+  alias = ""
+): string {
+  const safeAlias = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias) ? `${alias}.` : "";
+  const cols = meta?.[table];
+  if (!cols) return `${safeAlias}created_at`;
+  if (cols.created_at) return `${safeAlias}created_at`;
+  if (cols.creato_il) return `${safeAlias}creato_il`;
+  if (cols.updated_at) return `${safeAlias}updated_at`;
+  return `${safeAlias}id`;
+}
+
+export function resolveSelectCreatedAtExpr(
+  meta: NeonSchemaMeta | null | undefined,
+  table: string,
+  alias = ""
+): string {
+  const safeAlias = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias) ? `${alias}.` : "";
+  const cols = meta?.[table];
+  if (!cols) return `${safeAlias}created_at AS created_at`;
+  if (cols.created_at) return `${safeAlias}created_at AS created_at`;
+  if (cols.creato_il) return `${safeAlias}creato_il AS created_at`;
+  if (cols.updated_at) return `${safeAlias}updated_at AS created_at`;
+  return `NOW() AS created_at`;
 }
 
 export function isUuidColumn(meta: NeonSchemaMeta | null | undefined, table: string, col: string): boolean {

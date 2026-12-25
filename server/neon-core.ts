@@ -2541,6 +2541,27 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS invite_id UUID,
     ADD COLUMN IF NOT EXISTS consent_verified BOOLEAN NOT NULL DEFAULT FALSE`,
   `CREATE INDEX IF NOT EXISTS idx_company_reviews_invite_id ON company_reviews (invite_id) WHERE invite_id IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS negozi (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT UNIQUE NOT NULL,
+    slug TEXT UNIQUE NOT NULL,
+    nome TEXT NOT NULL,
+    bio TEXT DEFAULT '',
+    logo_url TEXT,
+    citta TEXT DEFAULT '',
+    provincia TEXT DEFAULT '',
+    tipo_venditore TEXT NOT NULL DEFAULT 'privato' CHECK (tipo_venditore IN ('privato', 'artigiano')),
+    telefono TEXT DEFAULT '',
+    email_contatto TEXT DEFAULT '',
+    attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_negozi_slug ON negozi (LOWER(slug))`,
+  `CREATE INDEX IF NOT EXISTS idx_negozi_tipo_attivo ON negozi (tipo_venditore, attivo)`,
+  `ALTER TABLE mercatino
+    ADD COLUMN IF NOT EXISTS quantita INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS consegna TEXT NOT NULL DEFAULT 'ritiro'`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 
@@ -3207,6 +3228,18 @@ export function mapMercatinoRow(r: any, dropOwner = true) {
     email_contatto: resolvedEmail,
     azienda_email: resolvedEmail,
     venditore_privato: Boolean(r.venditore_privato),
+    quantita: normalizeQuantitaCore(r.quantita, 1),
+    consegna: normalizeConsegnaCore(r.consegna),
+    negozio_slug: r.negozio_slug ? String(r.negozio_slug).trim() : null,
+    negozio_nome: r.negozio_nome ? String(r.negozio_nome).trim() : null,
+    negozio_logo_url: sanitizeShopLogoUrlCore(r.negozio_logo_url),
+    negozio_tipo_venditore: r.negozio_tipo_venditore
+      ? normalizeTipoVenditoreCore(r.negozio_tipo_venditore)
+      : Boolean(r.venditore_privato)
+        ? "privato"
+        : "artigiano",
+    negozio_citta: r.negozio_citta ? String(r.negozio_citta).trim() : null,
+    negozio_provincia: r.negozio_provincia ? String(r.negozio_provincia).trim() : null,
     immagine_url: r.immagine_url || firstFotoPath || null,
     foto: fotoList,
     rating: Number(r.rating) || 0,
@@ -3376,6 +3409,14 @@ export function mapProdottoMarketplaceRow(r: any) {
     email_contatto: r.email_contatto || r.azienda_email || r.email || "",
     azienda_email: r.azienda_email || r.email_contatto || r.email || "",
     venditore_privato: false,
+    quantita: 1,
+    consegna: "ritiro" as const,
+    negozio_slug: null,
+    negozio_nome: null,
+    negozio_logo_url: null,
+    negozio_tipo_venditore: "artigiano" as const,
+    negozio_citta: null,
+    negozio_provincia: null,
     immagine_url: img,
     foto: img ? [{ id: `${id}-img`, path: img, filename: "prodotto.jpg" }] : [],
     rating: Number(r.rating) || 0,
@@ -5606,4 +5647,72 @@ export async function notifyAdminNewCompanyWhatsApp(
     clearTimeout(timer);
   }
 }
+
+export type ShopVendorType = "privato" | "artigiano";
+export type ProductDeliveryMode = "ritiro" | "spedizione" | "entrambi";
+
+export function slugifyNegozioName(raw: unknown): string {
+  const base = String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 56);
+  return base || "negozio";
+}
+
+export function normalizeTipoVenditoreCore(raw: unknown): ShopVendorType {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (clean === "artigiano" || clean === "artisan" || clean === "artesano" || clean === "handwerker" || clean === "artesao") {
+    return "artigiano";
+  }
+  return "privato";
+}
+
+export function normalizeConsegnaCore(raw: unknown): ProductDeliveryMode {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (clean === "spedizione" || clean === "shipping") return "spedizione";
+  if (clean === "entrambi" || clean === "ritiro_spedizione" || clean === "both") return "entrambi";
+  return "ritiro";
+}
+
+export function normalizeQuantitaCore(raw: unknown, fallback = 1): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(9999, n);
+}
+
+export function sanitizeShopLogoUrlCore(raw: unknown): string | null {
+  const str = String(raw || "").trim();
+  if (!str) return null;
+  if (str.startsWith("/api/files/")) return str;
+  if (str.startsWith("/")) return str.startsWith("//") ? null : str;
+  if (/^https?:\/\//i.test(str)) return str;
+  return null;
+}
+
+export function mapNegozioRow(r: any, includeOwner = false) {
+  if (!r) return null;
+  const out: any = {
+    id: String(r.id),
+    slug: String(r.slug || ""),
+    nome: String(r.nome || ""),
+    bio: String(r.bio || ""),
+    logo_url: sanitizeShopLogoUrlCore(r.logo_url),
+    citta: String(r.citta || ""),
+    provincia: String(r.provincia || ""),
+    tipo_venditore: normalizeTipoVenditoreCore(r.tipo_venditore),
+    telefono: String(r.telefono || ""),
+    email_contatto: String(r.email_contatto || ""),
+    attivo: r.attivo !== false,
+    created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
+    updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at || nowIsoCore()),
+  };
+  if (includeOwner) {
+    out.owner_id = String(r.owner_id || "");
+  }
+  return out;
+}
+
 

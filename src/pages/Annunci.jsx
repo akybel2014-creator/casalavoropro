@@ -31,6 +31,7 @@ import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 import { useLanguage } from "@/context/LanguageContext";
+import { getTranslation } from "@/lib/i18n";
 
 const COPY_ICONS = {
     noleggio: Truck,
@@ -74,6 +75,7 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [params, setParams] = useSearchParams();
     const { user } = useAuth();
     const { t, localizePath } = useLanguage();
+    const sm = t?.shopManager ?? getTranslation("it").shopManager;
     const isAzienda = user?.role === "azienda";
     const copySection = t.annunciPage[tipo] || t.annunciPage.noleggio;
     const SectionIcon = COPY_ICONS[tipo] || Truck;
@@ -85,6 +87,7 @@ export default function Annunci({ tipo = "noleggio" }) {
     const [sottocategoria, setSottocategoria] = useState(params.get("sottocategoria") || "Tutti");
     const [categoriaSlug, setCategoriaSlug] = useState(params.get("categoria_slug") || "");
     const [condizione, setCondizione] = useState(params.get("condizione") || "tutti");
+    const [tipoVenditore, setTipoVenditore] = useState(params.get("venditore") || "tutti");
     const [min, setMin] = useState(params.get("min") || "");
     const [max, setMax] = useState(params.get("max") || "");
     const [debouncedFilters, setDebouncedFilters] = useState({
@@ -174,6 +177,9 @@ export default function Annunci({ tipo = "noleggio" }) {
             if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) {
                 query.set("condizione", condizione);
             }
+            if (tipo !== "noleggio" && (tipoVenditore === "privato" || tipoVenditore === "artigiano")) {
+                query.set("tipo_venditore", tipoVenditore);
+            }
             if (debouncedFilters.q.trim()) query.set("q", debouncedFilters.q.trim());
             if (debouncedFilters.comune.trim()) query.set("zona", debouncedFilters.comune.trim());
             if (categoria && categoria !== "Tutti") query.set("categoria", categoria);
@@ -204,7 +210,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             setLoading(false);
             setLoadingMore(false);
         }
-    }, [tipo, condizione, categoria, sottocategoria, categoriaSlug, debouncedFilters]);
+    }, [tipo, condizione, tipoVenditore, categoria, sottocategoria, categoriaSlug, debouncedFilters]);
 
     useEffect(() => {
         setPage(0);
@@ -223,6 +229,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         setSottocategoria(params.get("sottocategoria") || "Tutti");
         setCategoriaSlug(params.get("categoria_slug") || "");
         setCondizione(params.get("condizione") || "tutti");
+        setTipoVenditore(params.get("venditore") || "tutti");
         setMin(nextMin);
         setMax(nextMax);
         setDebouncedFilters({ q: nextQ, comune: nextComune, min: nextMin, max: nextMax });
@@ -289,6 +296,16 @@ export default function Annunci({ tipo = "noleggio" }) {
                 }
             }
 
+            if (tipo !== "noleggio" && (tipoVenditore === "privato" || tipoVenditore === "artigiano")) {
+                const effVendor = item.negozio_tipo_venditore || (item.venditore_privato ? "privato" : "artigiano");
+                if (tipoVenditore === "privato" && (!item.venditore_privato || effVendor !== "privato")) {
+                    return false;
+                }
+                if (tipoVenditore === "artigiano" && item.venditore_privato && effVendor !== "artigiano") {
+                    return false;
+                }
+            }
+
             // Filtro categoria / ramo gerarchico / sottocategoria
             if ((categoria && categoria !== "Tutti") || (sottocategoria && sottocategoria !== "Tutti") || categoriaSlug) {
                 if (!matchAnnuncioCategoryAndBranch(item, categoria, sottocategoria, categoriaSlug, metaInfo)) {
@@ -314,7 +331,7 @@ export default function Annunci({ tipo = "noleggio" }) {
                 const matchPath = String(item.categoria_path || "").toLowerCase().includes(queryText);
                 const matchSub = String(item.sottocategoria || "").toLowerCase().includes(queryText);
                 const matchCom = String(item.comune || item.zona || "").toLowerCase().includes(queryText);
-                const matchSeller = String(item.azienda_nome || "").toLowerCase().includes(queryText);
+                const matchSeller = String(item.negozio_nome || item.azienda_nome || "").toLowerCase().includes(queryText);
                 if (!matchTitle && !matchDesc && !matchCat && !matchPath && !matchSub && !matchCom && !matchSeller) {
                     return false;
                 }
@@ -338,7 +355,7 @@ export default function Annunci({ tipo = "noleggio" }) {
 
             return true;
         });
-    }, [items, tipo, condizione, categoria, sottocategoria, categoriaSlug, metaInfo, comune, q, min, max]);
+    }, [items, tipo, condizione, tipoVenditore, categoria, sottocategoria, categoriaSlug, metaInfo, comune, q, min, max]);
 
     const applyFilters = (e) => {
         e?.preventDefault();
@@ -351,6 +368,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         if (sottocategoria && sottocategoria !== "Tutti") query.set("sottocategoria", sottocategoria);
         if (categoriaSlug) query.set("categoria_slug", categoriaSlug);
         if (tipo !== "noleggio" && (condizione === "nuovo" || condizione === "usato")) query.set("condizione", condizione);
+        if (tipo !== "noleggio" && (tipoVenditore === "privato" || tipoVenditore === "artigiano")) query.set("venditore", tipoVenditore);
         if (min) query.set("min", min);
         if (max) query.set("max", max);
         setParams(query);
@@ -440,6 +458,18 @@ export default function Annunci({ tipo = "noleggio" }) {
         setParams(query);
     };
 
+    const handleSelectTipoVenditore = (nextVendor) => {
+        setTipoVenditore(nextVendor);
+        setPage(0);
+        const query = new URLSearchParams(params);
+        if (nextVendor === "privato" || nextVendor === "artigiano") {
+            query.set("venditore", nextVendor);
+        } else {
+            query.delete("venditore");
+        }
+        setParams(query);
+    };
+
     const resetFilters = () => {
         setQ("");
         setComune("");
@@ -447,6 +477,7 @@ export default function Annunci({ tipo = "noleggio" }) {
         setSottocategoria("Tutti");
         setCategoriaSlug("");
         setCondizione("tutti");
+        setTipoVenditore("tutti");
         setMin("");
         setMax("");
         setDebouncedFilters({ q: "", comune: "", min: "", max: "" });
@@ -465,7 +496,8 @@ export default function Annunci({ tipo = "noleggio" }) {
         (categoria && categoria !== "Tutti") ||
         (sottocategoria && sottocategoria !== "Tutti") ||
         Boolean(categoriaSlug) ||
-        (tipo !== "noleggio" && condizione !== "tutti");
+        (tipo !== "noleggio" && condizione !== "tutti") ||
+        (tipo !== "noleggio" && tipoVenditore !== "tutti");
 
     return (
         <div className="bg-navy min-h-screen" data-testid={`annunci-page-${tipo}`}>
@@ -488,29 +520,59 @@ export default function Annunci({ tipo = "noleggio" }) {
                     </div>
 
                     {tipo !== "noleggio" && (
-                        <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
-                            <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
-                                {t.annunciPage.conditionLabel}
-                            </span>
-                            {[
-                                { v: "tutti", l: t.annunciPage.conditionAll },
-                                { v: "nuovo", l: t.annunciPage.conditionNew },
-                                { v: "usato", l: t.annunciPage.conditionUsed },
-                            ].map((opt) => (
-                                <button
-                                    key={opt.v}
-                                    type="button"
-                                    onClick={() => handleSelectCondizione(opt.v)}
-                                    data-testid={`condizione-filter-${opt.v}`}
-                                    className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation ${
-                                        condizione === opt.v
-                                            ? "bg-brand text-white border-brand shadow-md shadow-brand/20"
-                                            : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
-                                    }`}
-                                >
-                                    {opt.l}
-                                </button>
-                            ))}
+                        <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+                            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-condizione-filters">
+                                <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
+                                    {t.annunciPage.conditionLabel}
+                                </span>
+                                {[
+                                    { v: "tutti", l: t.annunciPage.conditionAll },
+                                    { v: "nuovo", l: t.annunciPage.conditionNew },
+                                    { v: "usato", l: t.annunciPage.conditionUsed },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.v}
+                                        type="button"
+                                        onClick={() => handleSelectCondizione(opt.v)}
+                                        data-testid={`condizione-filter-${opt.v}`}
+                                        className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                            condizione === opt.v
+                                                ? "bg-brand text-white border-brand shadow-md shadow-brand/20"
+                                                : "bg-navy-800/80 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
+                                        }`}
+                                    >
+                                        {opt.l}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs" data-testid="marketplace-venditore-filters">
+                                <span className="text-slate-500 font-semibold uppercase tracking-wider text-[11px] shrink-0 mr-1">
+                                    {sm.sellerFilterLabel}
+                                </span>
+                                {[
+                                    { v: "tutti", l: sm.sellerAll },
+                                    { v: "privato", l: sm.sellerPrivate },
+                                    { v: "artigiano", l: sm.sellerArtisan },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.v}
+                                        type="button"
+                                        onClick={() => handleSelectTipoVenditore(opt.v)}
+                                        data-testid={`venditore-filter-${opt.v}`}
+                                        aria-pressed={tipoVenditore === opt.v}
+                                        className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                            tipoVenditore === opt.v
+                                                ? opt.v === "artigiano"
+                                                    ? "bg-[#10B981] text-[#070B14] border-[#10B981] shadow-md shadow-[#10B981]/20"
+                                                    : "bg-[#FF6A00] text-white border-[#FF6A00] shadow-md shadow-[#FF6A00]/20"
+                                                : "bg-[#101726]/90 text-slate-300 border-white/10 hover:border-[#FF6A00]/40 hover:text-white"
+                                        }`}
+                                    >
+                                        {opt.l}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     )}
 

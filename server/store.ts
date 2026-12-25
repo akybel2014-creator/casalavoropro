@@ -249,6 +249,14 @@ export interface AnnuncioDoc {
   email_contatto?: string;
   azienda_email?: string;
   venditore_privato?: boolean;
+  quantita?: number;
+  consegna?: "ritiro" | "spedizione" | "entrambi";
+  negozio_slug?: string | null;
+  negozio_nome?: string | null;
+  negozio_logo_url?: string | null;
+  negozio_tipo_venditore?: "privato" | "artigiano";
+  negozio_citta?: string | null;
+  negozio_provincia?: string | null;
   owner_id: string;
   foto: FotoEntry[];
   immagine_url?: string;
@@ -256,6 +264,23 @@ export interface AnnuncioDoc {
   recensioni?: number;
   created_by_admin?: boolean;
   created_at: string;
+}
+
+export interface NegozioDoc {
+  id: string;
+  owner_id: string;
+  slug: string;
+  nome: string;
+  bio: string;
+  logo_url: string | null;
+  citta: string;
+  provincia: string;
+  tipo_venditore: "privato" | "artigiano";
+  telefono: string;
+  email_contatto: string;
+  attivo: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PrenotazioneDoc {
@@ -392,6 +417,7 @@ export const db = {
   preferiti: [] as Array<{ user_id: string; azienda_id: string; created_at: string }>,
   preferiti_annunci: [] as Array<{ user_id: string; annuncio_id: string; created_at: string }>,
   annunci: [] as AnnuncioDoc[],
+  negozi: [] as NegozioDoc[],
   prenotazioni: [] as PrenotazioneDoc[],
   recensioni_noleggio: [] as RecensioneNoleggioDoc[],
   offerte_lavoro: [] as OffertaLavoroDoc[],

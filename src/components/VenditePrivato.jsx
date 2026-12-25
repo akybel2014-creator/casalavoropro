@@ -1,6 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, Loader2, Upload, X, Link2, FileUp, Pencil, Trash2, Tag, Phone, MapPin, CheckCircle2, RotateCcw, AlertCircle, Eye, EyeOff } from "lucide-react";
+import {
+    AlertCircle,
+    CheckCircle2,
+    ExternalLink,
+    Eye,
+    EyeOff,
+    FileUp,
+    Link2,
+    Loader2,
+    MapPin,
+    Package,
+    Pencil,
+    Phone,
+    Plus,
+    RotateCcw,
+    Save,
+    Store,
+    Tag,
+    Trash2,
+    Truck,
+    Upload,
+    X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +35,8 @@ import { annuncioImg, prezzoLabel, FILES_BASE, resolveFotoPath } from "@/compone
 import { PrezzoIva, PrezzoIvaLine } from "@/components/PrezzoIva";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
+import { getTranslation } from "@/lib/i18n";
 import {
     DEFAULT_ANNUNCI_META,
     getAnnunciSubcategoriesFor,
@@ -21,20 +46,354 @@ import {
     resolveProductCategoryNode,
 } from "@/lib/serviceCategories";
 
-const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
+const inputCls =
+    "bg-[#070B14] border-white/10 text-[#F8FAFC] placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-[#FF6A00]";
 const MAX = 10;
 const LEVEL_NONE_VALUE = "__none__";
-const EMPTY = { titolo: "", descrizione: "", categoria: "", sottocategoria: "", categoria_slug: "", zona: "", prezzo: "", iva_inclusa: true, stato: "Buono", telefono: "" };
+const EMPTY = {
+    titolo: "",
+    descrizione: "",
+    categoria: "",
+    sottocategoria: "",
+    categoria_slug: "",
+    zona: "",
+    prezzo: "",
+    iva_inclusa: true,
+    condizione: "usato",
+    stato: "Buono",
+    quantita: 1,
+    consegna: "ritiro",
+    telefono: "",
+};
+const EMPTY_SHOP = {
+    nome: "",
+    slug: "",
+    bio: "",
+    logo_url: "",
+    citta: "",
+    provincia: "",
+    tipo_venditore: "privato",
+    telefono: "",
+    email_contatto: "",
+};
 const rid = () => Math.random().toString(36).slice(2);
 
-function VendiDialog({ meta, record, onSaved, trigger }) {
+function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Impossibile leggere il file selezionato."));
+        reader.readAsDataURL(file);
+    });
+}
+
+function ShopSetupCard({ user, shop, onShopSaved, sm }) {
+    const { localizePath } = useLanguage();
+    const [form, setForm] = useState(EMPTY_SHOP);
+    const [saving, setSaving] = useState(false);
+    const [logoBusy, setLogoBusy] = useState(false);
+
+    useEffect(() => {
+        if (shop) {
+            setForm({
+                nome: shop.nome || "",
+                slug: shop.slug || "",
+                bio: shop.bio || "",
+                logo_url: shop.logo_url || "",
+                citta: shop.citta || "",
+                provincia: shop.provincia || "",
+                tipo_venditore: shop.tipo_venditore === "artigiano" ? "artigiano" : "privato",
+                telefono: shop.telefono || "",
+                email_contatto: shop.email_contatto || user?.email || "",
+            });
+        } else {
+            setForm({
+                ...EMPTY_SHOP,
+                nome: user?.name || "",
+                email_contatto: user?.email || "",
+            });
+        }
+    }, [shop, user?.email, user?.name]);
+
+    const setField = (k, v) => setForm((prev) => ({ ...prev, [k]: v }));
+
+    const handleLogoSelect = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        setLogoBusy(true);
+        try {
+            const prepared = await prepareWorkPhotoFile(file);
+            const dataUrl = await fileToDataUrl(prepared.file);
+            setField("logo_url", dataUrl);
+        } catch (err) {
+            toast.error(err?.message || sm.logoInvalidError);
+        } finally {
+            setLogoBusy(false);
+        }
+    };
+
+    const handleSave = async (e) => {
+        e?.preventDefault();
+        if (form.nome.trim().length < 2) {
+            toast.error(sm.shopNameError);
+            return;
+        }
+        setSaving(true);
+        try {
+            const { data } = await api.put("/negozio/me", {
+                nome: form.nome.trim(),
+                bio: form.bio.trim(),
+                logo_url: form.logo_url || null,
+                citta: form.citta.trim(),
+                provincia: form.provincia.trim().toUpperCase(),
+                tipo_venditore: form.tipo_venditore,
+                telefono: form.telefono.trim(),
+                email_contatto: form.email_contatto.trim(),
+            });
+            onShopSaved?.(data?.negozio || null);
+            toast.success(sm.shopSavedToast);
+        } catch (err) {
+            toast.error(formatApiError(err));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const resolvedLogo = form.logo_url
+        ? form.logo_url.startsWith("data:")
+            ? form.logo_url
+            : resolveFotoPath(form.logo_url)
+        : null;
+    const initial = String(form.nome || user?.name || "N").trim().charAt(0).toUpperCase() || "N";
+    const isArtisan = form.tipo_venditore === "artigiano";
+
+    return (
+        <form
+            onSubmit={handleSave}
+            data-testid="my-shop-card"
+            className="rounded-3xl border border-white/10 bg-[#101726] p-5 sm:p-6 text-[#F8FAFC] shadow-xl space-y-5"
+        >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start gap-3">
+                    <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF6A00]/15 text-[#FF6A00]">
+                        <Store className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
+                                {sm.myShopTitle}
+                            </h2>
+                            <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    isArtisan
+                                        ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                        : "border-white/15 bg-white/5 text-slate-200"
+                                }`}
+                            >
+                                {isArtisan ? sm.vendorArtisan : sm.vendorPrivate}
+                            </span>
+                        </div>
+                        <p className="mt-0.5 text-xs sm:text-sm text-slate-400">{sm.myShopSubtitle}</p>
+                    </div>
+                </div>
+
+                {shop?.slug ? (
+                    <Link
+                        to={localizePath(`/negozio/${encodeURIComponent(shop.slug)}`)}
+                        data-testid="shop-public-preview-link"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 px-4 py-2 text-xs sm:text-sm font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] shrink-0"
+                    >
+                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                        {sm.publicPreview}
+                    </Link>
+                ) : (
+                    <span className="text-xs text-slate-400 shrink-0">{sm.previewHint}</span>
+                )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Logo uploader */}
+                <div className="lg:col-span-3 flex sm:flex-col items-center sm:items-start gap-4">
+                    <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-[#070B14] flex items-center justify-center">
+                        {logoBusy ? (
+                            <Loader2 className="h-6 w-6 animate-spin text-[#FF6A00]" aria-hidden="true" />
+                        ) : resolvedLogo ? (
+                            <img src={resolvedLogo} alt={form.nome || sm.myShopTitle} className="h-full w-full object-cover" />
+                        ) : (
+                            <span
+                                aria-hidden="true"
+                                className="font-display text-3xl font-black text-[#FF6A00]"
+                            >
+                                {initial}
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        <label
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    e.currentTarget.querySelector("input")?.click();
+                                }
+                            }}
+                            data-testid="shop-logo-upload"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                        >
+                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                            {resolvedLogo ? sm.changeLogo : sm.uploadLogo}
+                            <input type="file" accept="image/*" hidden onChange={handleLogoSelect} disabled={logoBusy || saving} />
+                        </label>
+                        {resolvedLogo && (
+                            <button
+                                type="button"
+                                onClick={() => setField("logo_url", "")}
+                                className="inline-flex items-center gap-1 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-white hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                            >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                {sm.removeLogo}
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Form fields */}
+                <div className="lg:col-span-9 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="space-y-1.5 sm:col-span-1">
+                        <Label htmlFor="shop-name" className="text-slate-300 text-xs">{sm.shopNameLabel}</Label>
+                        <Input
+                            id="shop-name"
+                            data-testid="shop-name-input"
+                            value={form.nome}
+                            onChange={(e) => setField("nome", e.target.value)}
+                            placeholder={sm.shopNamePlaceholder}
+                            className={inputCls}
+                            maxLength={80}
+                        />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label className="text-slate-300 text-xs">{sm.vendorTypeLabel}</Label>
+                        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={sm.vendorTypeLabel}>
+                            {[
+                                { value: "privato", label: sm.vendorPrivate },
+                                { value: "artigiano", label: sm.vendorArtisan },
+                            ].map((opt) => {
+                                const active = form.tipo_venditore === opt.value;
+                                return (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={active}
+                                        data-testid={`shop-type-${opt.value}`}
+                                        onClick={() => setField("tipo_venditore", opt.value)}
+                                        className={`h-10 rounded-xl border text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                            active
+                                                ? opt.value === "artigiano"
+                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
+                                                    : "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="shop-city" className="text-slate-300 text-xs">{sm.cityLabel}</Label>
+                        <Input
+                            id="shop-city"
+                            data-testid="shop-city-input"
+                            value={form.citta}
+                            onChange={(e) => setField("citta", e.target.value)}
+                            placeholder={sm.cityPlaceholder}
+                            className={inputCls}
+                            maxLength={80}
+                        />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="shop-province" className="text-slate-300 text-xs">{sm.provinceLabel}</Label>
+                        <Input
+                            id="shop-province"
+                            data-testid="shop-province-input"
+                            value={form.provincia}
+                            onChange={(e) => setField("provincia", e.target.value.toUpperCase())}
+                            placeholder={sm.provincePlaceholder}
+                            className={inputCls}
+                            maxLength={10}
+                        />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="shop-phone" className="text-slate-300 text-xs">{sm.phoneLabel}</Label>
+                        <Input
+                            id="shop-phone"
+                            value={form.telefono}
+                            onChange={(e) => setField("telefono", e.target.value)}
+                            placeholder="+39 333 1234567"
+                            className={inputCls}
+                            maxLength={40}
+                        />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="shop-email" className="text-slate-300 text-xs">{sm.emailLabel}</Label>
+                        <Input
+                            id="shop-email"
+                            type="email"
+                            value={form.email_contatto}
+                            onChange={(e) => setField("email_contatto", e.target.value)}
+                            placeholder="nome@email.it"
+                            className={inputCls}
+                            maxLength={120}
+                        />
+                    </div>
+
+                    <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="shop-bio" className="text-slate-300 text-xs">{sm.bioLabel}</Label>
+                        <Textarea
+                            id="shop-bio"
+                            data-testid="shop-bio-input"
+                            rows={2}
+                            value={form.bio}
+                            onChange={(e) => setField("bio", e.target.value)}
+                            placeholder={sm.bioPlaceholder}
+                            className={inputCls}
+                            maxLength={1000}
+                        />
+                    </div>
+
+                    <div className="sm:col-span-2 flex justify-end pt-1">
+                        <Button
+                            type="submit"
+                            disabled={saving || logoBusy}
+                            data-testid="shop-save-button"
+                            className="rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                        >
+                            {saving ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" /> : <Save className="h-4 w-4 mr-1.5" aria-hidden="true" />}
+                            {saving ? sm.savingShop : sm.saveShop}
+                        </Button>
+                    </div>
+                </div>
+            </div>
+        </form>
+    );
+}
+
+function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
     const edit = !!record;
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [f, setF] = useState(EMPTY);
-    const [foto, setFoto] = useState([]);       // foto salvate sul server
-    const [staged, setStaged] = useState([]);   // foto in coda (prima della pubblicazione)
+    const [foto, setFoto] = useState([]);
+    const [staged, setStaged] = useState([]);
     const [urlInput, setUrlInput] = useState("");
     const [currentId, setCurrentId] = useState(null);
     const [customSubMode, setCustomSubMode] = useState(false);
@@ -49,25 +408,47 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                     record.sottocategoria || "",
                     record.categoria_slug || ""
                 );
-                const finalCat = resolvedNode ? resolvedNode.root_nome : (resolvedCat || "");
-                const finalSub = resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : (record.sottocategoria || "");
-                const finalSlug = resolvedNode ? resolvedNode.slug : (record.categoria_slug || "");
+                const finalCat = resolvedNode ? resolvedNode.root_nome : resolvedCat || "";
+                const finalSub = resolvedNode && resolvedNode.sub_path ? resolvedNode.sub_path : record.sottocategoria || "";
+                const finalSlug = resolvedNode ? resolvedNode.slug : record.categoria_slug || "";
                 const subList = getAnnunciSubcategoriesFor(finalCat, meta?.sottocategorie);
+                const isNew =
+                    String(record.condizione || "").toLowerCase() === "nuovo" ||
+                    String(record.tipo || "").toLowerCase() === "nuovo" ||
+                    String(record.stato || "").toLowerCase() === "nuovo";
                 setF({
-                    titolo: record.titolo || "", descrizione: record.descrizione || "", categoria: finalCat,
-                    sottocategoria: finalSub, categoria_slug: finalSlug, zona: record.zona || "", prezzo: record.prezzo ?? "",
+                    titolo: record.titolo || "",
+                    descrizione: record.descrizione || "",
+                    categoria: finalCat,
+                    sottocategoria: finalSub,
+                    categoria_slug: finalSlug,
+                    zona: record.zona || "",
+                    prezzo: record.prezzo ?? "",
                     iva_inclusa: record.iva_inclusa !== undefined ? Boolean(record.iva_inclusa) : true,
-                    stato: record.stato || "Buono", telefono: record.azienda_telefono || "",
+                    condizione: isNew ? "nuovo" : "usato",
+                    stato: record.stato || (isNew ? "Nuovo" : "Buono"),
+                    quantita: Number(record.quantita) >= 1 ? Number(record.quantita) : 1,
+                    consegna: ["ritiro", "spedizione", "entrambi"].includes(record.consegna) ? record.consegna : "ritiro",
+                    telefono: record.azienda_telefono || shop?.telefono || "",
                 });
                 setCustomSubMode(Boolean(finalSub) && !resolvedNode && !subList.includes(finalSub));
                 setFoto(Array.isArray(record.foto) ? record.foto : []);
                 setCurrentId(record.id);
             } else {
-                setF(EMPTY); setFoto([]); setCurrentId(null); setCustomSubMode(false);
+                const defaultZone = [shop?.citta, shop?.provincia].filter(Boolean).join(" ").trim();
+                setF({
+                    ...EMPTY,
+                    zona: defaultZone,
+                    telefono: shop?.telefono || "",
+                });
+                setFoto([]);
+                setCurrentId(null);
+                setCustomSubMode(false);
             }
-            setStaged([]); setUrlInput("");
+            setStaged([]);
+            setUrlInput("");
         }
-    }, [open, record, meta]);
+    }, [open, record, meta, shop?.citta, shop?.provincia, shop?.telefono]);
 
     const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
     const effectiveMeta = meta || DEFAULT_ANNUNCI_META;
@@ -81,12 +462,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         setCustomSubMode(false);
         const rootNode = resolveProductCategoryNode(effectiveMeta, v);
         const nextSlug = rootNode && rootNode.depth === 1 ? rootNode.slug : "";
-        setF((p) => ({
-            ...p,
-            categoria: v,
-            sottocategoria: "",
-            categoria_slug: nextSlug,
-        }));
+        setF((p) => ({ ...p, categoria: v, sottocategoria: "", categoria_slug: nextSlug }));
     };
 
     const handleCascadeLevelSelect = (levelIdx, val) => {
@@ -98,24 +474,15 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         setCustomSubMode(false);
         if (val === LEVEL_NONE_VALUE) {
             const parentNode = levelIdx > 0 ? cascade.selectedNodes[levelIdx - 1] : cascade.rootNode;
-            setF((p) => ({
-                ...p,
-                sottocategoria: parentNode?.sub_path || "",
-                categoria_slug: parentNode?.slug || "",
-            }));
+            setF((p) => ({ ...p, sottocategoria: parentNode?.sub_path || "", categoria_slug: parentNode?.slug || "" }));
             return;
         }
         const level = cascade.levels[levelIdx];
         const chosen = level?.options?.find((opt) => opt.slug === val);
         if (!chosen) return;
-        setF((p) => ({
-            ...p,
-            sottocategoria: chosen.sub_path || chosen.nome,
-            categoria_slug: chosen.slug,
-        }));
+        setF((p) => ({ ...p, sottocategoria: chosen.sub_path || chosen.nome, categoria_slug: chosen.slug }));
     };
 
-    // ---------- Foto: upload immediato (quando l'annuncio esiste già) ----------
     const uploadFilesNow = async (id, files) => {
         setUploading(true);
         try {
@@ -128,24 +495,39 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
             }
             if (validCount === 0) return;
             const { data } = await api.post(`/annunci/${id}/foto`, fd);
-            setFoto(Array.isArray(data?.foto) ? data.foto : []); onSaved?.();
-            toast.success("Foto convertite in WebP leggero e caricate.");
-        } catch (err) { toast.error(err?.response ? formatApiError(err) : (err?.message || "Errore caricamento foto.")); }
-        finally { setUploading(false); }
+            setFoto(Array.isArray(data?.foto) ? data.foto : []);
+            onSaved?.();
+            toast.success("Foto caricate.");
+        } catch (err) {
+            toast.error(err?.response ? formatApiError(err) : err?.message || "Errore caricamento foto.");
+        } finally {
+            setUploading(false);
+        }
     };
+
     const uploadUrlsNow = async (id, urls) => {
         setUploading(true);
         try {
             const { data } = await api.post(`/annunci/${id}/foto-url`, { urls });
-            setFoto(Array.isArray(data?.foto) ? data.foto : []); onSaved?.();
-            const n = data.aggiunte || 0, errs = (data.errori || []).length;
-            n ? toast.success(`${n} foto aggiunte${errs ? ` · ${errs} ignorate` : ""}.`) : toast.error(`Nessuna foto aggiunta${errs ? ` · ${errs} errori` : ""}.`);
-        } catch (err) { toast.error(formatApiError(err)); }
-        finally { setUploading(false); }
+            setFoto(Array.isArray(data?.foto) ? data.foto : []);
+            onSaved?.();
+            const n = data.aggiunte || 0;
+            const errs = (data.errori || []).length;
+            n
+                ? toast.success(`${n} foto aggiunte${errs ? ` · ${errs} ignorate` : ""}.`)
+                : toast.error(`Nessuna foto aggiunta${errs ? ` · ${errs} errori` : ""}.`);
+        } catch (err) {
+            toast.error(formatApiError(err));
+        } finally {
+            setUploading(false);
+        }
     };
 
-    // ---------- Foto: handlers (staging prima della pubblicazione) ----------
-    const parseUrls = (raw) => (raw || "").split(/[\r\n,;]+/).map((u) => String(u).trim().replace(/^["']|["']$/g, "")).filter((u) => /^https?:\/\//i.test(u));
+    const parseUrls = (raw) =>
+        (raw || "")
+            .split(/[\r\n,;]+/)
+            .map((u) => String(u).trim().replace(/^["']|["']$/g, ""))
+            .filter((u) => /^https?:\/\//i.test(u));
 
     const onFiles = async (e) => {
         const files = Array.from(e.target.files || []);
@@ -177,7 +559,11 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     const onAddUrls = () => {
         const urls = parseUrls(urlInput);
         if (!urls.length) return toast.error("Nessun URL valido (usa http/https).");
-        if (currentId) { uploadUrlsNow(currentId, urls); setUrlInput(""); return; }
+        if (currentId) {
+            uploadUrlsNow(currentId, urls);
+            setUrlInput("");
+            return;
+        }
         const room = MAX - total;
         if (room <= 0) return toast.error(`Massimo ${MAX} foto.`);
         setStaged((prev) => [...prev, ...urls.slice(0, room).map((u) => ({ id: rid(), kind: "url", url: u, preview: u }))]);
@@ -206,8 +592,11 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
     const delFoto = async (fid) => {
         try {
             const { data } = await api.delete(`/annunci/${currentId}/foto/${fid}`);
-            setFoto(Array.isArray(data?.foto) ? data.foto : []); onSaved?.();
-        } catch (err) { toast.error(formatApiError(err)); }
+            setFoto(Array.isArray(data?.foto) ? data.foto : []);
+            onSaved?.();
+        } catch (err) {
+            toast.error(formatApiError(err));
+        }
     };
 
     const uploadStaged = async (id) => {
@@ -231,6 +620,7 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
         if (f.telefono.trim().length < 5) return toast.error("Inserisci un numero di telefono per i contatti.");
         setBusy(true);
         try {
+            const qty = Math.max(1, Math.min(9999, Math.floor(Number(f.quantita) || 1)));
             const payload = {
                 titolo: f.titolo.trim(),
                 descrizione: f.descrizione.trim(),
@@ -240,7 +630,10 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                 zona: f.zona.trim(),
                 prezzo: Number(f.prezzo),
                 iva_inclusa: Boolean(f.iva_inclusa),
-                stato: f.stato,
+                condizione: f.condizione === "nuovo" ? "nuovo" : "usato",
+                stato: f.condizione === "nuovo" ? "Nuovo" : f.stato,
+                quantita: qty,
+                consegna: f.consegna,
                 telefono: f.telefono.trim(),
             };
             if (currentId) {
@@ -253,11 +646,9 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         photoErrMsg = formatApiError(photoErr);
                     }
                 }
-                if (photoErrMsg) {
-                    toast.error(`Annuncio aggiornato, ma errore nel caricamento foto: ${photoErrMsg}`);
-                } else {
-                    toast.success("Annuncio aggiornato.");
-                }
+                photoErrMsg
+                    ? toast.error(`Annuncio aggiornato, ma errore foto: ${photoErrMsg}`)
+                    : toast.success("Annuncio aggiornato.");
                 await onSaved?.();
                 setOpen(false);
             } else {
@@ -271,42 +662,49 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         photoErrMsg = formatApiError(photoErr);
                     }
                 }
-                if (photoErrMsg) {
-                    toast.error(`Prodotto salvato su Neon, ma errore nel caricamento foto: ${photoErrMsg}`);
-                } else {
-                    toast.success(`Prodotto pubblicato!${stagedCount ? ` ${stagedCount} foto caricate.` : ""}`);
-                }
+                photoErrMsg
+                    ? toast.error(`Prodotto salvato, ma errore foto: ${photoErrMsg}`)
+                    : toast.success(`Prodotto pubblicato!${stagedCount ? ` ${stagedCount} foto caricate.` : ""}`);
                 await onSaved?.(data);
                 setOpen(false);
             }
-        } catch (e) { toast.error(formatApiError(e)); }
-        finally { setBusy(false); }
+        } catch (e) {
+            toast.error(formatApiError(e));
+        } finally {
+            setBusy(false);
+        }
     };
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent className="bg-navy-700 border-white/10 text-white max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogContent className="bg-[#101726] border-white/10 text-[#F8FAFC] max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle className="font-display font-black text-xl">{edit ? "Modifica annuncio" : "Vendi un prodotto"}</DialogTitle>
-                    <DialogDescription className="text-slate-400 text-sm">Pubblica un prodotto usato nel Marketplace. Gli acquirenti ti contatteranno al numero indicato.</DialogDescription>
+                    <DialogTitle className="font-display font-black text-xl">
+                        {edit ? sm.editProduct : sm.newProduct}
+                    </DialogTitle>
+                    <DialogDescription className="text-slate-400 text-sm">
+                        {sm.productsSubtitle}
+                    </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3 mt-2">
                     <div className="space-y-1.5">
                         <Label className="text-slate-300 text-xs">Titolo</Label>
-                        <Input data-testid="vendi-titolo" value={f.titolo} onChange={(e) => set("titolo", e.target.value)} placeholder="Es. Tagliaerba a benzina usato" className={inputCls} />
+                        <Input data-testid="vendi-titolo" value={f.titolo} onChange={(e) => set("titolo", e.target.value)} placeholder="Es. Tagliaerba a benzina" className={inputCls} />
                     </div>
                     <div className="space-y-1.5">
                         <Label className="text-slate-300 text-xs">Descrizione</Label>
-                        <Textarea data-testid="vendi-descrizione" rows={3} value={f.descrizione} onChange={(e) => set("descrizione", e.target.value)} placeholder="Condizioni, anno, accessori inclusi…" className={inputCls} />
+                        <Textarea data-testid="vendi-descrizione" rows={3} value={f.descrizione} onChange={(e) => set("descrizione", e.target.value)} placeholder="Condizioni, misure, accessori inclusi…" className={inputCls} />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Categoria</Label>
                             <Select value={f.categoria} onValueChange={handleCategoryChange}>
                                 <SelectTrigger data-testid="vendi-categoria" className={inputCls}><SelectValue placeholder="Scegli" /></SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(Array.isArray(effectiveMeta?.categorie) ? effectiveMeta.categorie : []).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                    {(Array.isArray(effectiveMeta?.categorie) ? effectiveMeta.categorie : []).map((c) => (
+                                        <SelectItem key={c} value={c}>{c}</SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -319,8 +717,8 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                                     onValueChange={(v) => handleCascadeLevelSelect(0, v)}
                                     disabled={!f.categoria}
                                 >
-                                    <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="Scegli sottocategoria (facoltativa)" /></SelectTrigger>
-                                    <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                    <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="Facoltativa" /></SelectTrigger>
+                                    <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
                                         <SelectItem value={LEVEL_NONE_VALUE}>Tutte / Nessuna</SelectItem>
                                         {cascade.levels[0].options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
@@ -345,8 +743,8 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                                         }}
                                         disabled={!f.categoria}
                                     >
-                                        <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Scegli sottocategoria (facoltativa)" : "Prima scegli una categoria"} /></SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
+                                        <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Facoltativa" : "Scegli categoria"} /></SelectTrigger>
+                                        <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
                                             {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                                             <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
                                         </SelectContent>
@@ -363,44 +761,74 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                             )}
                         </div>
                     </div>
-                    {cascade.isTreeRoot && !customSubMode && cascade.levels.length > 1 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            {cascade.levels.slice(1).map((lvl, sliceIdx) => {
-                                const levelIdx = sliceIdx + 1;
-                                const parentName = cascade.selectedNodes[levelIdx - 1]?.nome || f.categoria;
-                                const labelText = lvl.depth === 3 ? "Tipologia prodotto" : "Dettaglio prodotto";
-                                return (
-                                    <div key={lvl.depth} className="space-y-1.5">
-                                        <Label className="text-slate-300 text-xs">{labelText}</Label>
-                                        <Select
-                                            value={lvl.selectedNode?.slug || LEVEL_NONE_VALUE}
-                                            onValueChange={(v) => handleCascadeLevelSelect(levelIdx, v)}
-                                        >
-                                            <SelectTrigger data-testid={`vendi-sottocategoria-level-${lvl.depth}`} className={inputCls}>
-                                                <SelectValue placeholder={`Scegli in ${parentName}`} />
-                                            </SelectTrigger>
-                                            <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                                <SelectItem value={LEVEL_NONE_VALUE}>Tutto in {parentName}</SelectItem>
-                                                {lvl.options.map((opt) => (
-                                                    <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
+
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                            <Label className="text-slate-300 text-xs">Zona</Label>
-                            <Input data-testid="vendi-zona" value={f.zona} onChange={(e) => set("zona", e.target.value)} placeholder="Es. Bologna" className={inputCls} />
+                            <Label className="text-slate-300 text-xs">{sm.conditionField}</Label>
+                            <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={sm.conditionField}>
+                                {[
+                                    { v: "nuovo", l: sm.conditionNew },
+                                    { v: "usato", l: sm.conditionUsed },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.v}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={f.condizione === opt.v}
+                                        data-testid={`vendi-condizione-${opt.v}`}
+                                        onClick={() =>
+                                            setF((p) => ({
+                                                ...p,
+                                                condizione: opt.v,
+                                                stato: opt.v === "nuovo" ? "Nuovo" : p.stato === "Nuovo" ? "Buono" : p.stato,
+                                            }))
+                                        }
+                                        className={`h-10 rounded-lg border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                            f.condizione === opt.v
+                                                ? opt.v === "nuovo"
+                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
+                                                    : "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                                : "border-white/10 bg-[#070B14] text-slate-300"
+                                        }`}
+                                    >
+                                        {opt.l}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label className="text-slate-300 text-xs">{sm.quantityField}</Label>
+                            <Input
+                                data-testid="vendi-quantita"
+                                type="number"
+                                min="1"
+                                max="9999"
+                                value={f.quantita}
+                                onChange={(e) => set("quantita", e.target.value)}
+                                className={inputCls}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                            <Label className="text-slate-300 text-xs">{sm.deliveryField}</Label>
+                            <Select value={f.consegna} onValueChange={(v) => set("consegna", v)}>
+                                <SelectTrigger data-testid="vendi-consegna" className={inputCls}><SelectValue /></SelectTrigger>
+                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                    <SelectItem value="ritiro">{sm.deliveryPickup}</SelectItem>
+                                    <SelectItem value="spedizione">{sm.deliveryShipping}</SelectItem>
+                                    <SelectItem value="entrambi">{sm.deliveryBoth}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
                         <div className="space-y-1.5">
                             <Label className="text-slate-300 text-xs">Prezzo (€)</Label>
                             <Input data-testid="vendi-prezzo" type="number" min="1" value={f.prezzo} onChange={(e) => set("prezzo", e.target.value)} placeholder="180" className={inputCls} />
                         </div>
                     </div>
+
                     <PrezzoIva
                         prezzo={f.prezzo}
                         ivaInclusa={Boolean(f.iva_inclusa)}
@@ -408,69 +836,97 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
                         compact
                         testIdPrefix="vendi-prezzo-iva"
                     />
+
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                            <Label className="text-slate-300 text-xs">Stato</Label>
-                            <Select value={f.stato} onValueChange={(v) => set("stato", v)}>
-                                <SelectTrigger data-testid="vendi-stato" className={inputCls}><SelectValue /></SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    {(Array.isArray(effectiveMeta?.stati_usato) ? effectiveMeta.stati_usato : []).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
+                            <Label className="text-slate-300 text-xs">Zona</Label>
+                            <Input data-testid="vendi-zona" value={f.zona} onChange={(e) => set("zona", e.target.value)} placeholder="Es. Bologna" className={inputCls} />
                         </div>
                         <div className="space-y-1.5">
-                            <Label className="text-slate-300 text-xs flex items-center gap-1"><Phone className="h-3 w-3 text-brand" /> Telefono</Label>
+                            <Label className="text-slate-300 text-xs flex items-center gap-1">
+                                <Phone className="h-3 w-3 text-[#FF6A00]" aria-hidden="true" /> Telefono
+                            </Label>
                             <Input data-testid="vendi-telefono" value={f.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="+39 333 1234567" className={inputCls} />
                         </div>
                     </div>
 
-                    {/* --- Foto (disponibili sia in creazione sia in modifica) --- */}
-                    <div className="space-y-3 rounded-xl border border-white/10 p-3" data-testid="vendi-foto-section">
+                    {f.condizione === "usato" && (
+                        <div className="space-y-1.5">
+                            <Label className="text-slate-300 text-xs">Stato usato</Label>
+                            <Select value={f.stato} onValueChange={(v) => set("stato", v)}>
+                                <SelectTrigger data-testid="vendi-stato" className={inputCls}><SelectValue /></SelectTrigger>
+                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                    {(Array.isArray(effectiveMeta?.stati_usato) ? effectiveMeta.stati_usato : []).map((s) => (
+                                        <SelectItem key={s} value={s}>{s}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+
+                    {/* Foto */}
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-[#070B14]/60 p-3" data-testid="vendi-foto-section">
                         <Label className="text-slate-300 text-xs">Foto (max {MAX}) — {total}/{MAX}</Label>
                         <div className="flex flex-wrap gap-2">
                             {safeFoto.map((p) => (
                                 <div key={p.id} className="relative">
-                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-900/95 p-0.5 border border-white/10" />
-                                    <button type="button" onClick={() => delFoto(p.id)} data-testid={`vendi-foto-del-${p.id}`}
-                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
+                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-contain bg-[#070B14] p-0.5 border border-white/10" />
+                                    <button type="button" onClick={() => delFoto(p.id)} aria-label={sm.delete} data-testid={`vendi-foto-del-${p.id}`}
+                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-[#FF6A00] hover:bg-[#e55f00] text-white flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]">
+                                        <X className="h-3 w-3" />
+                                    </button>
                                 </div>
                             ))}
                             {safeStaged.map((s) => (
                                 <div key={s.id} className="relative">
-                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-900/95 p-0.5 border border-brand/40" />
-                                    <span className="absolute bottom-0 inset-x-0 bg-brand/80 text-white text-[8px] text-center font-semibold rounded-b-lg">IN CODA</span>
-                                    <button type="button" onClick={() => removeStaged(s.id)} data-testid={`vendi-staged-del-${s.id}`}
-                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center"><X className="h-3 w-3" /></button>
+                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-contain bg-[#070B14] p-0.5 border border-[#FF6A00]/40" />
+                                    <button type="button" onClick={() => removeStaged(s.id)} aria-label={sm.removeLogo} data-testid={`vendi-staged-del-${s.id}`}
+                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-[#FF6A00] hover:bg-[#e55f00] text-white flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]">
+                                        <X className="h-3 w-3" />
+                                    </button>
                                 </div>
                             ))}
                             {total < MAX && (
-                                <label className="h-16 w-16 rounded-lg border border-dashed border-white/20 flex items-center justify-center cursor-pointer hover:border-brand" data-testid="vendi-foto-upload">
-                                    {uploading ? <Loader2 className="h-5 w-5 animate-spin text-brand" /> : <Upload className="h-5 w-5 text-slate-400" />}
+                                <label
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault();
+                                            e.currentTarget.querySelector("input")?.click();
+                                        }
+                                    }}
+                                    className="h-16 w-16 rounded-lg border border-dashed border-white/20 flex items-center justify-center cursor-pointer hover:border-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                                    data-testid="vendi-foto-upload"
+                                >
+                                    {uploading ? <Loader2 className="h-5 w-5 animate-spin text-[#FF6A00]" /> : <Upload className="h-5 w-5 text-slate-400" />}
                                     <input type="file" accept="image/*" multiple hidden onChange={onFiles} disabled={uploading} />
                                 </label>
                             )}
                         </div>
                         <div className="space-y-1.5 border-t border-white/10 pt-3">
-                            <Label className="text-slate-300 text-xs flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5 text-brand" /> Aggiungi da URL (uno per riga o virgola)</Label>
+                            <Label className="text-slate-300 text-xs flex items-center gap-1.5">
+                                <Link2 className="h-3.5 w-3.5 text-[#FF6A00]" aria-hidden="true" /> URL foto (uno per riga o virgola)
+                            </Label>
                             <Textarea data-testid="vendi-foto-url-input" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} rows={2} placeholder={"https://.../foto1.jpg\nhttps://.../foto2.jpg"} className={inputCls} disabled={uploading || total >= MAX} />
                             <div className="flex flex-wrap items-center gap-2">
                                 <Button type="button" size="sm" onClick={onAddUrls} disabled={uploading || !urlInput.trim() || total >= MAX}
-                                    data-testid="vendi-foto-url-add" className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
+                                    data-testid="vendi-foto-url-add" className="rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold">
                                     {uploading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Link2 className="h-4 w-4 mr-1" />} Aggiungi URL
                                 </Button>
-                                <label className={`inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-300 cursor-pointer hover:border-brand hover:text-white ${(uploading || total >= MAX) ? "opacity-50 pointer-events-none" : ""}`} data-testid="vendi-foto-csv-upload">
-                                    <FileUp className="h-4 w-4" /> Carica CSV di foto
+                                <label className={`inline-flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-300 cursor-pointer hover:border-[#FF6A00] hover:text-white ${(uploading || total >= MAX) ? "opacity-50 pointer-events-none" : ""}`} data-testid="vendi-foto-csv-upload">
+                                    <FileUp className="h-4 w-4" /> CSV
                                     <input type="file" accept=".csv,text/csv,text/plain" hidden onChange={onCsv} disabled={uploading || total >= MAX} />
                                 </label>
                             </div>
-                            {!currentId && staged.length > 0 && <p className="text-[11px] text-slate-500">Le foto in coda verranno caricate automaticamente quando pubblichi.</p>}
                         </div>
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
-                        <Button type="button" variant="outline" onClick={() => setOpen(false)} className="rounded-full border-white/20 text-white hover:bg-white/10">Chiudi</Button>
+                        <Button type="button" variant="outline" onClick={() => setOpen(false)} className="rounded-xl border-white/20 text-white hover:bg-white/10">
+                            Chiudi
+                        </Button>
                         <Button type="button" onClick={submit} disabled={busy || uploading} data-testid="vendi-submit"
-                            className="rounded-full bg-gradient-to-r from-orange-600 to-amber-500 hover:to-amber-400 text-white font-semibold">
+                            className="rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold">
                             {busy ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
                             {currentId ? "Salva modifiche" : "Pubblica prodotto"}
                         </Button>
@@ -483,6 +939,10 @@ function VendiDialog({ meta, record, onSaved, trigger }) {
 
 export function VenditePrivato() {
     const { user, loading: authLoading } = useAuth();
+    const { t } = useLanguage();
+    const sm = t?.shopManager ?? getTranslation("it").shopManager;
+
+    const [shop, setShop] = useState(null);
     const [items, setItems] = useState(null);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -492,20 +952,25 @@ export function VenditePrivato() {
         if (authLoading) return;
         if (!user?.id) {
             setItems([]);
+            setShop(null);
             setLoadError("");
             setLoading(false);
             return;
         }
         setLoading(true);
         setLoadError("");
-        const [mRes, rRes] = await Promise.allSettled([
+        const [mRes, rRes, sRes] = await Promise.allSettled([
             api.get("/annunci/meta"),
             api.get("/annunci/mine", { params: { _t: Date.now() } }),
+            api.get("/negozio/me", { params: { _t: Date.now() } }),
         ]);
         if (mRes.status === "fulfilled" && mRes.value?.data && typeof mRes.value.data === "object") {
             setMeta(mergeAnnunciMeta(mRes.value.data));
         } else {
             setMeta(DEFAULT_ANNUNCI_META);
+        }
+        if (sRes.status === "fulfilled") {
+            setShop(sRes.value?.data?.negozio || null);
         }
         if (rRes.status === "fulfilled") {
             const payload = rRes.value?.data;
@@ -526,93 +991,148 @@ export function VenditePrivato() {
         setLoading(false);
     }, [authLoading, user?.id]);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        load();
+    }, [load]);
 
     const elimina = async (id) => {
         try {
             await api.delete(`/annunci/${id}`);
             setItems((prev) => (Array.isArray(prev) ? prev : []).filter((x) => x.id !== id));
             toast.success("Annuncio eliminato.");
-        } catch (e) { toast.error(formatApiError(e)); }
+        } catch (e) {
+            toast.error(formatApiError(e));
+        }
     };
 
     const toggleVenduto = async (a) => {
         try {
             const { data } = await api.put(`/annunci/${a.id}`, { venduto: !a.venduto });
             setItems((prev) => (Array.isArray(prev) ? prev : []).map((x) => (x.id === a.id ? data : x)));
-            toast.success(data.venduto ? "Segnato come venduto: non appare più nel Marketplace." : "Rimesso in vendita.");
-        } catch (e) { toast.error(formatApiError(e)); }
+            toast.success(data.venduto ? "Segnato come venduto." : "Rimesso in vendita.");
+        } catch (e) {
+            toast.error(formatApiError(e));
+        }
+    };
+
+    const toggleAttivo = async (a) => {
+        const nextActive = a.attivo === false;
+        try {
+            const { data } = await api.put(`/annunci/${a.id}`, { attivo: nextActive });
+            setItems((prev) => (Array.isArray(prev) ? prev : []).map((x) => (x.id === a.id ? data : x)));
+            toast.success(nextActive ? sm.statusPublished : sm.statusHidden);
+        } catch (e) {
+            toast.error(formatApiError(e));
+        }
     };
 
     const safeItems = Array.isArray(items) ? items : [];
 
+    const deliveryLabelFor = (mode) => {
+        if (mode === "spedizione") return sm.deliveryShipping;
+        if (mode === "entrambi") return sm.deliveryBoth;
+        return sm.deliveryPickup;
+    };
+
     return (
-        <div className="space-y-5" data-testid="dashboard-vendite">
+        <div className="space-y-6" data-testid="dashboard-vendite">
+            <ShopSetupCard user={user} shop={shop} onShopSaved={setShop} sm={sm} />
+
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <p className="text-sm text-slate-400">Vendi i tuoi prodotti usati. Gli acquirenti ti contatteranno al numero che indichi.</p>
-                <VendiDialog meta={meta} onSaved={load} trigger={
-                    <Button data-testid="vendi-nuovo-button" className="w-full sm:w-auto justify-center rounded-full bg-brand hover:bg-brand-dark text-white font-semibold shrink-0">
-                        <Plus className="h-4 w-4 mr-1.5" /> Vendi un prodotto
-                    </Button>
-                } />
+                <div>
+                    <h3 className="font-display text-lg font-bold text-[#F8FAFC]">{sm.productsTitle}</h3>
+                    <p className="text-sm text-slate-400">{sm.productsSubtitle}</p>
+                </div>
+                <VendiDialog
+                    meta={meta}
+                    shop={shop}
+                    sm={sm}
+                    onSaved={load}
+                    trigger={
+                        <Button
+                            data-testid="vendi-nuovo-button"
+                            className="w-full sm:w-auto justify-center rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold shrink-0"
+                        >
+                            <Plus className="h-4 w-4 mr-1.5" /> {sm.newProduct}
+                        </Button>
+                    }
+                />
             </div>
 
             {loadError && (
-                <div className="rounded-2xl border border-brand/40 bg-brand/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="dashboard-vendite-error">
+                <div className="rounded-2xl border border-[#FF6A00]/40 bg-[#FF6A00]/10 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="dashboard-vendite-error">
                     <div className="flex items-start gap-2.5 text-sm text-slate-200">
-                        <AlertCircle className="h-5 w-5 text-brand shrink-0 mt-0.5" />
+                        <AlertCircle className="h-5 w-5 text-[#FF6A00] shrink-0 mt-0.5" />
                         <div>
                             <p className="font-semibold text-white">Impossibile caricare i tuoi annunci</p>
                             <p className="text-xs text-slate-300 mt-0.5">{loadError}</p>
                         </div>
                     </div>
-                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-full border-brand/40 text-white hover:bg-brand/20">
+                    <Button type="button" size="sm" variant="outline" onClick={load} className="rounded-xl border-[#FF6A00]/40 text-white hover:bg-[#FF6A00]/20">
                         Riprova
                     </Button>
                 </div>
             )}
 
             {loading && items === null && !loadError && (
-                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin text-brand" /> Caricamento dei tuoi annunci…
+                <div className="rounded-3xl border border-white/10 bg-[#101726] p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" /> {t?.common?.loading || "Caricamento…"}
                 </div>
             )}
 
             {!loading && !loadError && Array.isArray(items) && safeItems.length === 0 && (
-                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="dashboard-vendite-empty">
+                <div className="rounded-3xl border border-white/10 bg-[#101726] p-10 text-center" data-testid="dashboard-vendite-empty">
                     <Tag className="h-10 w-10 text-slate-500 mx-auto" />
-                    <h3 className="mt-4 font-display font-bold text-white text-lg">Nessun prodotto in vendita</h3>
-                    <p className="mt-1 text-sm text-slate-400">Pubblica il tuo primo annuncio: è gratuito e lo vedranno tutti nel Marketplace.</p>
+                    <h3 className="mt-4 font-display font-bold text-white text-lg">{sm.emptyProductsTitle}</h3>
+                    <p className="mt-1 text-sm text-slate-400">{sm.emptyProductsSubtitle}</p>
                 </div>
             )}
 
             <div className="grid sm:grid-cols-2 gap-4">
                 {safeItems.map((a) => {
                     const isHidden = a.attivo === false || a.disponibile === false;
+                    const isNew = String(a.condizione || "").toLowerCase() === "nuovo" || String(a.tipo || "").toLowerCase() === "nuovo";
                     return (
-                        <div key={a.id} className="rounded-2xl border border-white/10 bg-navy-700/60 overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
-                            <div className="relative h-40 w-full bg-navy-900/95 flex items-center justify-center p-2">
+                        <div key={a.id} className="rounded-2xl border border-white/10 bg-[#101726] overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
+                            <div className="relative h-40 w-full bg-[#070B14] flex items-center justify-center p-2">
                                 <img src={annuncioImg(a)} alt={a.titolo} className={`max-h-full max-w-full object-contain ${a.venduto || isHidden ? "opacity-50" : ""}`} />
+                                <span
+                                    className={`absolute top-2 left-2 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                        isNew
+                                            ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                            : "border-white/15 bg-[#070B14]/90 text-slate-200"
+                                    }`}
+                                >
+                                    {isNew ? sm.conditionNew : sm.conditionUsed}
+                                </span>
                                 {a.venduto ? (
-                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-full bg-navy-900/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">Venduto</span>
+                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-md bg-[#070B14]/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
+                                        {sm.statusSold}
+                                    </span>
                                 ) : isHidden ? (
-                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-navy-900/90 border border-white/15 text-slate-300 font-bold px-2.5 py-1 text-[11px] uppercase tracking-wide shadow-lg">
-                                        <EyeOff className="h-3 w-3" /> Nascosto
+                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-[#070B14]/90 border border-white/15 text-slate-300 font-bold px-2.5 py-1 text-[10px] uppercase tracking-wide shadow-lg">
+                                        <EyeOff className="h-3 w-3" /> {sm.statusHidden}
                                     </span>
                                 ) : (
-                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-brand text-white px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-lg">
-                                        <Eye className="h-3 w-3" /> Pubblicato
+                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-[#10B981] text-[#070B14] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
+                                        <Eye className="h-3 w-3" /> {sm.statusPublished}
                                     </span>
                                 )}
                             </div>
                             <div className="p-4 flex flex-col flex-1">
-                                <h4 className="font-display font-bold text-white">{a.titolo}</h4>
-                                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-brand" /> {a.zona}</span>
-                                    <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
+                                <h4 className="font-display font-bold text-[#F8FAFC]">{a.titolo}</h4>
+                                <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+                                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-[#FF6A00]" /> {a.zona}</span>
+                                    <span className="rounded-md bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5">
+                                        <Package className="h-3 w-3 text-[#10B981]" /> {Number(a.quantita) || 1} {sm.pcsShort}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5">
+                                        <Truck className="h-3 w-3 text-slate-300" /> {deliveryLabelFor(a.consegna)}
+                                    </span>
                                 </div>
-                                <div className="mt-2">
-                                    <p className="font-display font-black text-brand text-lg">{prezzoLabel(a)}</p>
+                                <div className="mt-2.5">
+                                    <p className="font-display font-black text-[#FF6A00] text-lg">{prezzoLabel(a)}</p>
                                     <PrezzoIvaLine
                                         prezzo={a.prezzo}
                                         ivaInclusa={a.iva_inclusa !== undefined ? Boolean(a.iva_inclusa) : true}
@@ -620,18 +1140,46 @@ export function VenditePrivato() {
                                     />
                                 </div>
                                 <div className="mt-auto pt-3 flex flex-wrap items-center gap-2">
-                                    <Button size="sm" variant="outline" onClick={() => toggleVenduto(a)} data-testid={`vendita-venduto-${a.id}`}
-                                        className={`rounded-full ${a.venduto ? "border-brand/40 text-brand hover:bg-brand/10" : "border-white/20 text-white hover:bg-white/10"}`}>
-                                        {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> Rimetti in vendita</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Venduto</>}
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => toggleVenduto(a)}
+                                        data-testid={`vendita-venduto-${a.id}`}
+                                        className={`rounded-xl ${a.venduto ? "border-[#FF6A00]/40 text-[#FF6A00] hover:bg-[#FF6A00]/10" : "border-white/20 text-white hover:bg-white/10"}`}
+                                    >
+                                        {a.venduto ? <><RotateCcw className="h-3.5 w-3.5 mr-1" /> {sm.relist}</> : <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> {sm.markSold}</>}
                                     </Button>
-                                    <VendiDialog meta={meta} record={a} onSaved={load} trigger={
-                                        <Button size="sm" variant="outline" data-testid={`vendita-edit-${a.id}`} className="rounded-full border-white/20 text-white hover:bg-white/10">
-                                            <Pencil className="h-3.5 w-3.5 mr-1" /> Modifica
+                                    {!a.venduto && (
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => toggleAttivo(a)}
+                                            data-testid={`vendita-toggle-attivo-${a.id}`}
+                                            className="rounded-xl border-white/20 text-slate-200 hover:bg-white/10"
+                                        >
+                                            {isHidden ? <><Eye className="h-3.5 w-3.5 mr-1" /> {sm.show}</> : <><EyeOff className="h-3.5 w-3.5 mr-1" /> {sm.hide}</>}
                                         </Button>
-                                    } />
-                                    <Button size="sm" variant="outline" onClick={() => elimina(a.id, a.titolo)} data-testid={`vendita-delete-${a.id}`}
-                                        className="rounded-full border-white/20 text-slate-300 hover:text-white hover:bg-white/10">
-                                        <Trash2 className="h-3.5 w-3.5 mr-1" /> Elimina
+                                    )}
+                                    <VendiDialog
+                                        meta={meta}
+                                        record={a}
+                                        shop={shop}
+                                        sm={sm}
+                                        onSaved={load}
+                                        trigger={
+                                            <Button size="sm" variant="outline" data-testid={`vendita-edit-${a.id}`} className="rounded-xl border-white/20 text-white hover:bg-white/10">
+                                                <Pencil className="h-3.5 w-3.5 mr-1" /> {sm.edit}
+                                            </Button>
+                                        }
+                                    />
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => elimina(a.id)}
+                                        data-testid={`vendita-delete-${a.id}`}
+                                        className="rounded-xl border-white/20 text-slate-300 hover:text-white hover:bg-white/10"
+                                    >
+                                        <Trash2 className="h-3.5 w-3.5 mr-1" /> {sm.delete}
                                     </Button>
                                 </div>
                             </div>

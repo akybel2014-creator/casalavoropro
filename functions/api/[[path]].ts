@@ -70,6 +70,7 @@ import {
   mapCompanyReviewRow,
   mapInterventoRow,
   mapMercatinoRow,
+  mapNegozioRow,
   mapMessaggioRow,
   mapPlatformReviewRow,
   mapPrenotazioneRow,
@@ -81,6 +82,7 @@ import {
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
+  normalizeConsegnaCore,
   notifyAdminNewCompanyWhatsApp,
   normalizeDuplicateTitleKeyCore,
   normalizeGeoLocationPoint,
@@ -92,8 +94,10 @@ import {
   normalizeNeonConnectionString,
   normalizeNullableId,
   normalizeProductCondizione,
+  normalizeQuantitaCore,
   normalizeReviewCreatedAt,
   normalizeTextArray,
+  normalizeTipoVenditoreCore,
   nowIsoCore,
   parseCompanySaleProductInputCore,
   parseImageDataUrlCore,
@@ -104,7 +108,9 @@ import {
   resolveAziendaLocaleAndCountryCore,
   resolveProductCategoryNodeCore,
   sanitizePgError,
+  sanitizeShopLogoUrlCore,
   searchLocationsNominatimCore,
+  slugifyNegozioName,
   validateItalianPartitaIvaCore,
   validateRegistrationTaxIdCore,
   verifyPasswordCore,
@@ -5959,9 +5965,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 `SELECT m.*,
                         COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
                         COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
-                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
+                        neg.slug::text AS negozio_slug,
+                        neg.nome::text AS negozio_nome,
+                        neg.logo_url::text AS negozio_logo_url,
+                        neg.tipo_venditore::text AS negozio_tipo_venditore,
+                        neg.citta::text AS negozio_citta,
+                        neg.provincia::text AS negozio_provincia
                  FROM mercatino m
                  LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+                 LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                  WHERE m.owner_id::text = ANY($1::text[])
                     OR m.azienda_id::text = ANY($2::text[])
                  ORDER BY m.created_at DESC
@@ -5972,9 +5985,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                 `SELECT m.*,
                         COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
                         COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
-                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+                        COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
+                        neg.slug::text AS negozio_slug,
+                        neg.nome::text AS negozio_nome,
+                        neg.logo_url::text AS negozio_logo_url,
+                        neg.tipo_venditore::text AS negozio_tipo_venditore,
+                        neg.citta::text AS negozio_citta,
+                        neg.provincia::text AS negozio_provincia
                  FROM mercatino m
                  LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+                 LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
                  WHERE m.owner_id::text = ANY($1::text[])
                  ORDER BY m.created_at DESC
                  LIMIT 250`,
@@ -6051,6 +6071,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const zona = String(url.searchParams.get("zona") || url.searchParams.get("comune") || "").trim();
       const q = String(url.searchParams.get("q") || "").trim();
       const aziendaIdFilter = String(url.searchParams.get("azienda_id") || "").trim();
+      const tipoVenditoreFilterRaw = String(url.searchParams.get("tipo_venditore") || "").trim().toLowerCase();
+      const tipoVenditoreFilter =
+        tipoVenditoreFilterRaw === "privato" || tipoVenditoreFilterRaw === "artigiano"
+          ? tipoVenditoreFilterRaw
+          : "";
       const pMinStr = url.searchParams.get("prezzo_min");
       const pMaxStr = url.searchParams.get("prezzo_max");
       const prezzoMin = pMinStr !== null && pMinStr !== "" ? Number(pMinStr) : null;
@@ -6176,6 +6201,15 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         outerConditions.push(`COALESCE(azienda_id, '') = $${pIdx++}`);
         params.push(aziendaIdFilter);
       }
+      if (tipoVenditoreFilter === "privato") {
+        outerConditions.push(
+          `(venditore_privato = TRUE AND COALESCE(NULLIF(LOWER(BTRIM(negozio_tipo_venditore)), ''), 'privato') = 'privato')`
+        );
+      } else if (tipoVenditoreFilter === "artigiano") {
+        outerConditions.push(
+          `(venditore_privato = FALSE OR LOWER(COALESCE(negozio_tipo_venditore, '')) = 'artigiano')`
+        );
+      }
       if (prezzoMin !== null && !Number.isNaN(prezzoMin)) {
         outerConditions.push(`(prezzo IS NOT NULL AND prezzo >= $${pIdx++})`);
         params.push(prezzoMin);
@@ -6236,12 +6270,21 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(m.azienda_nome, '')::text AS azienda_nome,
           COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
           COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
+          COALESCE(m.quantita, 1)::int AS quantita,
+          COALESCE(NULLIF(BTRIM(m.consegna), ''), 'ritiro')::text AS consegna,
+          neg.slug::text AS negozio_slug,
+          neg.nome::text AS negozio_nome,
+          neg.logo_url::text AS negozio_logo_url,
+          COALESCE(NULLIF(BTRIM(neg.tipo_venditore), ''), CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END)::text AS negozio_tipo_venditore,
+          neg.citta::text AS negozio_citta,
+          neg.provincia::text AS negozio_provincia,
           COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
           m.created_at AS created_at
         FROM mercatino m
         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+        LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
         WHERE ${mercConditions.join(" AND ")}
       `;
 
@@ -6289,6 +6332,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
           COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
           FALSE AS venditore_privato,
+          1::int AS quantita,
+          'ritiro'::text AS consegna,
+          NULL::text AS negozio_slug,
+          NULL::text AS negozio_nome,
+          NULL::text AS negozio_logo_url,
+          'artigiano'::text AS negozio_tipo_venditore,
+          NULL::text AS negozio_citta,
+          NULL::text AS negozio_provincia,
           COALESCE(a.email, az.email, '')::text AS azienda_email,
           COALESCE(az.rating, 0)::numeric AS rating,
           COALESCE(az.recensioni_count, 0)::int AS recensioni,
@@ -6532,6 +6583,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           const whatsapp = String(b.telefono_whatsapp || b.whatsapp || tel).trim();
           const emailContatto = String(b.email_contatto || user.email || "").trim().toLowerCase();
           const condizione = normalizeProductCondizione(b.condizione ?? b.stato, "usato");
+          const quantita = normalizeQuantitaCore(b.quantita, 1);
+          const consegna = normalizeConsegnaCore(b.consegna);
           const stato = condizione === "nuovo" ? "Nuovo" : String(b.stato || "Buono").trim() || "Buono";
           const categoriaId = await resolveProductCategoryIdEdge(resolvedCatFields.categoria_slug);
           const dupPriv = await findDuplicateMercatinoEdge({
@@ -6557,22 +6610,28 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             firstFotoPath ||
             null;
           const ivaInclusa = normalizeIvaInclusaCore(b.iva_inclusa, false);
+          const shopRes = await edgeQuery(
+            `SELECT * FROM negozi WHERE owner_id::text = $1 LIMIT 1`,
+            [user.id]
+          ).catch(() => ({ rows: [] as any[] }));
+          const shopRow = shopRes.rows[0] || null;
           const inserted = await edgeQuery(
             `INSERT INTO mercatino (
                id, tipo, titolo, descrizione, categoria, sottocategoria,
                categoria_id, categoria_slug, categoria_path, comune, zona,
-               prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, disponibile, attivo, venduto,
+               prezzo, iva_inclusa, unita, unita_misura, modalita_prezzo, chiedi_info, stato, condizione, quantita, consegna, disponibile, attivo, venduto,
                azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
                venditore_privato, owner_id, immagine_url, foto, created_at
              ) VALUES (
-               $1, 'usato', $2, $3, $4, $5,
-               $6, $7, $8, $9, $10,
-               $11, $12, 'fisso', 'fisso', 'fisso', FALSE, $13, $14, TRUE, TRUE, FALSE,
-               NULL, $15, FALSE, $16, $17, $18, $19,
-               TRUE, $20, $21, $22::jsonb, $23::timestamptz
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10, $11,
+               $12, $13, 'fisso', 'fisso', 'fisso', FALSE, $14, $15, $16, $17, TRUE, TRUE, FALSE,
+               NULL, $18, FALSE, $19, $20, $21, $22,
+               TRUE, $23, $24, $25::jsonb, $26::timestamptz
              ) RETURNING *`,
             [
               dbId,
+              condizione === "nuovo" ? "nuovo" : "usato",
               titolo,
               String(b.descrizione || "").trim(),
               resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
@@ -6586,18 +6645,34 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               ivaInclusa,
               stato,
               condizione,
-              user.name || "Venditore privato",
-              tel,
-              tel,
-              whatsapp,
-              emailContatto,
+              quantita,
+              consegna,
+              String(shopRow?.nome || user.name || "Venditore privato").trim(),
+              tel || String(shopRow?.telefono || "").trim(),
+              tel || String(shopRow?.telefono || "").trim(),
+              whatsapp || String(shopRow?.telefono || "").trim(),
+              emailContatto || String(shopRow?.email_contatto || "").trim().toLowerCase(),
               dbOwnerId,
               immagineUrl,
               JSON.stringify(incomingFoto),
               createdAt,
             ]
           );
-          return jsonRes(mapMercatinoRow(inserted.rows[0], true), 201);
+          return jsonRes(
+            mapMercatinoRow(
+              {
+                ...inserted.rows[0],
+                negozio_slug: shopRow?.slug || null,
+                negozio_nome: shopRow?.nome || null,
+                negozio_logo_url: shopRow?.logo_url || null,
+                negozio_tipo_venditore: shopRow?.tipo_venditore || "privato",
+                negozio_citta: shopRow?.citta || null,
+                negozio_provincia: shopRow?.provincia || null,
+              },
+              true
+            ),
+            201
+          );
         } catch (err: any) {
           return jsonRes({ detail: sanitizePgError(err, "Impossibile pubblicare l'annuncio su Neon.") }, 500);
         }
@@ -6790,9 +6865,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           `SELECT m.*,
                   COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
                   COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
-                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
+                  neg.slug::text AS negozio_slug,
+                  neg.nome::text AS negozio_nome,
+                  neg.logo_url::text AS negozio_logo_url,
+                  neg.tipo_venditore::text AS negozio_tipo_venditore,
+                  neg.citta::text AS negozio_citta,
+                  neg.provincia::text AS negozio_provincia
            FROM mercatino m
            LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+           LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
            WHERE m.id::text = $1
            LIMIT 1`,
           [annuncioId]
@@ -7011,16 +7093,22 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const catFields = buildResolvedAnnuncioCategoryFieldsEdge(catInput, subInput, slugInput);
         const nextCatId = catFields.categoria_slug ? await resolveProductCategoryIdEdge(catFields.categoria_slug) : null;
 
+        const nextQuantita =
+          b.quantita !== undefined ? normalizeQuantitaCore(b.quantita, 1) : normalizeQuantitaCore(cur.quantita, 1);
+        const nextConsegna =
+          b.consegna !== undefined ? normalizeConsegnaCore(b.consegna) : normalizeConsegnaCore(cur.consegna);
+
         const updated = await edgeQuery(
           `UPDATE mercatino SET
              titolo = $1, descrizione = $2, categoria = $3, sottocategoria = $4,
              categoria_id = $5, categoria_slug = $6, categoria_path = $7,
              zona = $8, comune = $9, prezzo = $10, iva_inclusa = $11, unita = $12, unita_misura = $13,
              modalita_prezzo = $14, chiedi_info = $15,
-             stato = $16, condizione = $17, azienda_telefono = $18, contatto_telefono = $19,
-             telefono_whatsapp = $20, email_contatto = $21,
-             attivo = $22, disponibile = $23, venduto = $24
-           WHERE id::text = $25 RETURNING *`,
+             stato = $16, condizione = $17, quantita = $18, consegna = $19,
+             azienda_telefono = $20, contatto_telefono = $21,
+             telefono_whatsapp = $22, email_contatto = $23,
+             attivo = $24, disponibile = $25, venduto = $26
+           WHERE id::text = $27 RETURNING *`,
           [
             nextTitoloAnn,
             b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
@@ -7039,6 +7127,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             pricing.chiedi_info,
             nextStato,
             nextCond,
+            nextQuantita,
+            nextConsegna,
             nextTel,
             nextTel,
             nextWhatsapp,
@@ -8420,6 +8510,153 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         };
         return fetch(targetUrl.toString(), init);
       }
+    }
+
+    // Mini-negozi (privati & artigiani)
+    if (path === "/negozio/me") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (!["privato", "azienda", "admin"].includes(user.role)) return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+
+      if (method === "GET") {
+        const { rows } = await edgeQuery(`SELECT * FROM negozi WHERE owner_id::text = $1 LIMIT 1`, [user.id]);
+        return jsonRes({ negozio: rows[0] ? mapNegozioRow(rows[0], false) : null });
+      }
+
+      if (method === "PUT") {
+        const b = await readJsonBody(req);
+        const nome = String(b.nome || "").trim().slice(0, 80);
+        if (nome.length < 2) {
+          return jsonRes({ detail: "Inserisci un nome negozio valido (almeno 2 caratteri)." }, 400);
+        }
+        const bio = String(b.bio || "").trim().slice(0, 1000);
+        const citta = String(b.citta || "").trim().slice(0, 80);
+        const provincia = String(b.provincia || "").trim().toUpperCase().slice(0, 10);
+        const tipoVenditore = normalizeTipoVenditoreCore(b.tipo_venditore);
+        const telefono = String(b.telefono || "").trim().slice(0, 40);
+        const emailContatto = String(b.email_contatto || "").trim().toLowerCase().slice(0, 120);
+        if (emailContatto && !isValidOptionalEmailCore(emailContatto)) {
+          return jsonRes({ detail: "Indirizzo email non valido." }, 400);
+        }
+        const attivo = b.attivo !== undefined ? Boolean(b.attivo) : true;
+
+        let nextLogoUrl: string | null = null;
+        if (b.logo_url !== undefined && b.logo_url !== null && String(b.logo_url).trim() !== "") {
+          const rawStr = String(b.logo_url).trim();
+          if (rawStr.startsWith("data:")) {
+            const parsed = parseImageDataUrlCore(rawStr);
+            if (!parsed) {
+              return jsonRes({ detail: "Formato logo non valido (usa JPG, PNG o WebP)." }, 400);
+            }
+            nextLogoUrl = await externalizeImageDataUrlEdge(
+              rawStr,
+              `negozi/${user.id}`,
+              user.id,
+              "logo.webp"
+            );
+          } else {
+            const safeUrl = sanitizeShopLogoUrlCore(rawStr);
+            if (!safeUrl) {
+              return jsonRes({ detail: "URL logo non valido." }, 400);
+            }
+            nextLogoUrl = safeUrl;
+          }
+        }
+
+        const existingRes = await edgeQuery(`SELECT * FROM negozi WHERE owner_id::text = $1 LIMIT 1`, [user.id]);
+        const existing = existingRes.rows[0] || null;
+        const requestedSlug = b.slug ? slugifyNegozioName(b.slug) : slugifyNegozioName(nome);
+        let finalSlug = existing && !b.slug && existing.slug ? String(existing.slug) : requestedSlug;
+        if (!(existing && !b.slug && existing.slug)) {
+          for (let attempt = 0; attempt < 15; attempt++) {
+            const candidate = attempt === 0 ? requestedSlug : `${requestedSlug}-${attempt + 1}`;
+            const clash = await edgeQuery(`SELECT owner_id FROM negozi WHERE LOWER(slug) = LOWER($1) LIMIT 1`, [candidate]);
+            if (!clash.rows[0] || String(clash.rows[0].owner_id) === String(user.id)) {
+              finalSlug = candidate;
+              break;
+            }
+            if (attempt === 14) {
+              finalSlug = `${requestedSlug}-${newUuidOrHex().slice(0, 6)}`;
+            }
+          }
+        }
+
+        const finalLogo = b.logo_url === undefined ? (existing?.logo_url ?? null) : nextLogoUrl;
+        const now = nowIsoCore();
+        if (existing) {
+          const { rows } = await edgeQuery(
+            `UPDATE negozi SET
+               slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
+               tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10, updated_at = $11::timestamptz
+             WHERE owner_id::text = $12 RETURNING *`,
+            [finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now, user.id]
+          );
+          return jsonRes({ negozio: mapNegozioRow(rows[0], false) });
+        }
+
+        const { rows } = await edgeQuery(
+          `INSERT INTO negozi (
+             id, owner_id, slug, nome, bio, logo_url, citta, provincia,
+             tipo_venditore, telefono, email_contatto, attivo, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10, $11, $12, $13::timestamptz, $13::timestamptz
+           ) RETURNING *`,
+          [newUuidOrHex(), user.id, finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now]
+        );
+        return jsonRes({ negozio: mapNegozioRow(rows[0], false) }, 201);
+      }
+    }
+
+    const negozioPublicMatch = path.match(/^\/negozi\/([^/]+)$/);
+    if (negozioPublicMatch && method === "GET") {
+      if (!isNeonConfiguredCore()) return jsonRes({ detail: "Negozio non trovato." }, 404);
+      const slug = decodeURIComponent(negozioPublicMatch[1] || "").trim().toLowerCase();
+      if (!slug || !/^[a-z0-9-]+$/.test(slug)) {
+        return jsonRes({ detail: "Negozio non trovato." }, 404);
+      }
+      const shopRes = await edgeQuery(
+        `SELECT * FROM negozi WHERE LOWER(slug) = $1 AND COALESCE(attivo, TRUE) = TRUE LIMIT 1`,
+        [slug]
+      );
+      const shop = shopRes.rows[0];
+      if (!shop) return jsonRes({ detail: "Negozio non trovato." }, 404);
+      const { rows: prodRows } = await edgeQuery(
+        `SELECT m.*,
+                COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
+                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS email_contatto,
+                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS azienda_email,
+                $4::text AS negozio_slug,
+                $5::text AS negozio_nome,
+                $6::text AS negozio_logo_url,
+                $7::text AS negozio_tipo_venditore,
+                $8::text AS negozio_citta,
+                $9::text AS negozio_provincia
+         FROM mercatino m
+         WHERE m.owner_id::text = $1
+           AND COALESCE(m.venditore_privato, TRUE) = TRUE
+           AND COALESCE(m.attivo, TRUE) = TRUE
+           AND COALESCE(m.disponibile, TRUE) = TRUE
+           AND COALESCE(m.venduto, FALSE) = FALSE
+         ORDER BY m.created_at DESC
+         LIMIT 200`,
+        [
+          String(shop.owner_id),
+          String(shop.telefono || ""),
+          String(shop.email_contatto || ""),
+          String(shop.slug || ""),
+          String(shop.nome || ""),
+          sanitizeShopLogoUrlCore(shop.logo_url),
+          normalizeTipoVenditoreCore(shop.tipo_venditore),
+          String(shop.citta || ""),
+          String(shop.provincia || ""),
+        ]
+      );
+      return jsonRes({
+        negozio: mapNegozioRow(shop, false),
+        prodotti: prodRows.map((r: any) => mapMercatinoRow(r, true)),
+      });
     }
 
     return jsonRes({ detail: "Endpoint API non trovato" }, 404);

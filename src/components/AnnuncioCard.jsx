@@ -7,6 +7,8 @@ import { optimizeRemoteImg } from "@/lib/img";
 
 import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl, normalizeItalianPhoneForWhatsApp } from "@/lib/serviceCategories";
 import { PrezzoIvaLine } from "@/components/PrezzoIva";
+import { useLanguage } from "@/context/LanguageContext";
+import { getTranslation } from "@/lib/i18n";
 
 export const FILES_BASE = "/api/files/";
 const PLACEHOLDER = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?crop=entropy&cs=srgb&auto=format&q=70&w=700";
@@ -55,17 +57,30 @@ export function waLink(phone, text) {
 }
 
 export function AnnuncioCard({ a, index = 0, fav = null }) {
+    const { t, localizePath } = useLanguage();
+    const sm = t?.shopManager ?? getTranslation("it").shopManager;
     if (!a) return null;
     const isNoleggio = !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
     const isNuovo = !isNoleggio && (a.condizione === "nuovo" || a.tipo === "nuovo" || a.stato === "Nuovo");
     const telefono = a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "";
     const emailVenditore = a.email_contatto || a.azienda_email || a.email || "";
-    const waHref = buildQuickWhatsAppUrl(telefono, a.titolo, a.azienda_nome);
+    const waHref = buildQuickWhatsAppUrl(telefono, a.titolo, a.negozio_nome || a.azienda_nome);
     const mailHref = buildQuickMailtoUrl(emailVenditore, a.titolo, a.tipo);
     const priceInfo = formatAnnuncioPrice(a);
     const comuneRitiro = a.comune || a.zona;
     const haCauzione = a.cauzione !== undefined && a.cauzione !== null && Number(a.cauzione) > 0;
     const itemId = a.id || `item-${index}`;
+    const hasShop = Boolean(a.negozio_slug);
+    const shopName = a.negozio_nome || a.azienda_nome || "";
+    const shopLogo = a.negozio_logo_url ? resolveFotoPath(a.negozio_logo_url) : null;
+    const shopInitial = String(shopName || "N").trim().charAt(0).toUpperCase() || "N";
+    const isArtisanShop = String(a.negozio_tipo_venditore || "").toLowerCase() === "artigiano";
+    const deliveryLabel =
+        !isNoleggio && a.consegna === "spedizione"
+            ? sm.deliveryShipping
+            : !isNoleggio && a.consegna === "entrambi"
+              ? sm.deliveryBoth
+              : null;
 
     return (
         <article
@@ -198,9 +213,57 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                             Cauzione: {Number(a.cauzione).toLocaleString("it-IT")} €
                         </span>
                     )}
+
+                    {deliveryLabel && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] text-slate-300">
+                            {deliveryLabel}
+                        </span>
+                    )}
+
+                    {!isNoleggio && Number(a.quantita) > 1 && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] text-slate-300">
+                            {Number(a.quantita)} {sm.pcsShort}
+                        </span>
+                    )}
                 </div>
 
-                {!a.venditore_privato && a.azienda_nome && (
+                {hasShop ? (
+                    <div className="mt-2.5 flex items-center gap-2 text-xs min-w-0">
+                        <Link
+                            to={localizePath(`/negozio/${encodeURIComponent(a.negozio_slug)}`)}
+                            onClick={(e) => e.stopPropagation()}
+                            data-testid={`annuncio-shop-link-${itemId}`}
+                            className="group/shop inline-flex items-center gap-2 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                        >
+                            {shopLogo ? (
+                                <img
+                                    src={shopLogo}
+                                    alt=""
+                                    className="h-5 w-5 rounded-md border border-white/15 bg-[#070B14] object-cover shrink-0"
+                                />
+                            ) : (
+                                <span
+                                    aria-hidden="true"
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#FF6A00]/30 bg-[#FF6A00]/15 text-[10px] font-bold text-[#FF6A00]"
+                                >
+                                    {shopInitial}
+                                </span>
+                            )}
+                            <span className="font-semibold text-slate-200 group-hover/shop:text-[#FF6A00] transition-colors truncate">
+                                {shopName}
+                            </span>
+                            <span
+                                className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    isArtisanShop
+                                        ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                        : "border-white/15 bg-white/5 text-slate-300"
+                                }`}
+                            >
+                                {isArtisanShop ? sm.vendorArtisan : sm.vendorPrivate}
+                            </span>
+                        </Link>
+                    </div>
+                ) : !a.venditore_privato && a.azienda_nome ? (
                     <div className="mt-2.5 flex items-center gap-1.5 text-xs">
                         <Building2 className="h-3.5 w-3.5 text-brand shrink-0" />
                         {a.azienda_id ? (
@@ -216,7 +279,13 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                             <span className="font-medium text-slate-300 truncate">{a.azienda_nome}</span>
                         )}
                     </div>
-                )}
+                ) : a.venditore_privato ? (
+                    <div className="mt-2.5 flex items-center gap-1.5 text-xs">
+                        <span className="rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                            {sm.vendorPrivate}
+                        </span>
+                    </div>
+                ) : null}
 
                 {/* Prezzo e Pulsanti Rapidi di Contatto */}
                 <div className="mt-auto pt-4 flex flex-col gap-3 border-t border-white/5 min-w-0">
@@ -320,18 +389,55 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
 }
 
 export function ContattoAzienda({ a }) {
+    const { t, localizePath } = useLanguage();
+    const sm = t?.shopManager ?? getTranslation("it").shopManager;
     const telefono = a.telefono_whatsapp || a.contatto_telefono || a.azienda_whatsapp || a.azienda_telefono || a.telefono || "";
     const emailVenditore = a.email_contatto || a.azienda_email || a.email || "";
     const comuneRitiro = a.comune || a.zona;
     const privato = a.venditore_privato || (!a.azienda_id && !a.azienda_nome);
+    const hasShop = Boolean(a.negozio_slug);
+    const shopLogo = a.negozio_logo_url ? resolveFotoPath(a.negozio_logo_url) : null;
+    const shopName = a.negozio_nome || a.azienda_nome || "Referente CasaLavoroPRO";
+    const isArtisanShop = String(a.negozio_tipo_venditore || "").toLowerCase() === "artigiano";
 
     return (
         <div className="flex flex-col gap-2 text-sm">
-            {privato ? (
+            {hasShop ? (
+                <Link
+                    to={localizePath(`/negozio/${encodeURIComponent(a.negozio_slug)}`)}
+                    data-testid="annuncio-shop-link"
+                    className="inline-flex items-center gap-2.5 text-white hover:text-[#FF6A00] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg"
+                >
+                    {shopLogo ? (
+                        <img
+                            src={shopLogo}
+                            alt=""
+                            className="h-7 w-7 rounded-lg border border-white/15 bg-[#070B14] object-cover shrink-0"
+                        />
+                    ) : (
+                        <span
+                            aria-hidden="true"
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#FF6A00]/30 bg-[#FF6A00]/15 text-xs font-bold text-[#FF6A00]"
+                        >
+                            {String(shopName).trim().charAt(0).toUpperCase() || "N"}
+                        </span>
+                    )}
+                    <span className="truncate">{shopName}</span>
+                    <span
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                            isArtisanShop
+                                ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                : "border-white/15 bg-white/5 text-slate-300"
+                        }`}
+                    >
+                        {isArtisanShop ? sm.vendorArtisan : sm.vendorPrivate}
+                    </span>
+                </Link>
+            ) : privato ? (
                 <span data-testid="annuncio-venditore-nome" className="flex items-center gap-2 text-white font-semibold">
                     {a.azienda_nome || "Referente CasaLavoroPRO"}
                     <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                        {a.tipo === "noleggio" ? "Noleggiatore" : "Venditore"}
+                        {a.tipo === "noleggio" ? "Noleggiatore" : sm.vendorPrivate}
                     </span>
                 </span>
             ) : a.azienda_id ? (

@@ -1,0 +1,214 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, Loader2, Mail, MapPin, MessageCircle, Package, Phone, Store } from "lucide-react";
+import { api, formatApiError } from "@/lib/api";
+import { AnnuncioCard, resolveFotoPath, waLink } from "@/components/AnnuncioCard";
+import { useLanguage } from "@/context/LanguageContext";
+import { getTranslation } from "@/lib/i18n";
+
+function ShopLogo({ name, logoUrl }) {
+    const resolved = logoUrl ? resolveFotoPath(logoUrl) : null;
+    const initial = String(name || "N").trim().charAt(0).toUpperCase() || "N";
+
+    if (resolved) {
+        return (
+            <img
+                src={resolved}
+                alt={name}
+                className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl border border-white/15 bg-[#070B14] object-cover shrink-0 shadow-lg"
+            />
+        );
+    }
+
+    return (
+        <div
+            aria-hidden="true"
+            className="flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center rounded-2xl border border-[#FF6A00]/30 bg-[#FF6A00]/15 font-display text-3xl sm:text-4xl font-black text-[#FF6A00] shadow-lg"
+        >
+            {initial}
+        </div>
+    );
+}
+
+export default function NegozioPubblico() {
+    const { slug } = useParams();
+    const { t, localizePath } = useLanguage();
+    const sm = t?.shopManager ?? getTranslation("it").shopManager;
+
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+    const [negozio, setNegozio] = useState(null);
+    const [prodotti, setProdotti] = useState([]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const load = async () => {
+            setLoading(true);
+            setError("");
+            try {
+                const { data } = await api.get(`/negozi/${encodeURIComponent(slug || "")}`, {
+                    params: { _t: Date.now() },
+                });
+                if (cancelled) return;
+                setNegozio(data?.negozio || null);
+                setProdotti(Array.isArray(data?.prodotti) ? data.prodotti : []);
+            } catch (err) {
+                if (cancelled) return;
+                setNegozio(null);
+                setProdotti([]);
+                setError(err?.response?.status === 404 ? "not_found" : formatApiError(err));
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+        load();
+        return () => {
+            cancelled = true;
+        };
+    }, [slug]);
+
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 flex items-center justify-center text-slate-300">
+                <Loader2 className="h-6 w-6 animate-spin text-[#FF6A00] mr-2.5" aria-hidden="true" />
+                <span>{t?.common?.loading || "Caricamento…"}</span>
+            </div>
+        );
+    }
+
+    if (!negozio || error === "not_found") {
+        return (
+            <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 flex items-center justify-center">
+                <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101726] p-8 text-center text-[#F8FAFC] shadow-2xl">
+                    <div className="mx-auto mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-white/5 text-slate-400">
+                        <Store className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <h1 className="font-display text-2xl font-bold">{sm.publicNotFoundTitle}</h1>
+                    <p className="mt-2 text-sm text-slate-400">{error && error !== "not_found" ? error : sm.publicNotFoundBody}</p>
+                    <Link
+                        to={localizePath("/marketplace")}
+                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#e55f00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                    >
+                        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        {sm.backToMarketplace}
+                    </Link>
+                </div>
+            </div>
+        );
+    }
+
+    const isArtigiano = negozio.tipo_venditore === "artigiano";
+    const zoneLabel = [negozio.citta, negozio.provincia ? `(${negozio.provincia})` : ""].filter(Boolean).join(" ");
+    const waHref = negozio.telefono ? waLink(negozio.telefono, `${negozio.nome}`) : null;
+    const countLabel =
+        prodotti.length === 1
+            ? `1 ${sm.publicProductsCountSingular}`
+            : `${prodotti.length} ${sm.publicProductsCountPlural}`;
+
+    return (
+        <div className="min-h-screen bg-[#070B14] text-[#F8FAFC] pt-28 sm:pt-32 pb-24" data-testid="negozio-pubblico-page">
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <Link
+                    to={localizePath("/marketplace")}
+                    className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 transition-colors hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg px-1 py-0.5"
+                >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    {sm.backToMarketplace}
+                </Link>
+
+                {/* Header vetrina */}
+                <section className="rounded-3xl border border-white/10 bg-[#101726] p-6 sm:p-8 shadow-2xl">
+                    <div className="flex flex-col sm:flex-row sm:items-start gap-5 sm:gap-6">
+                        <ShopLogo name={negozio.nome} logoUrl={negozio.logo_url} />
+
+                        <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-[#F8FAFC]">
+                                    {negozio.nome}
+                                </h1>
+                                <span
+                                    className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
+                                        isArtigiano
+                                            ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                            : "border-white/15 bg-white/5 text-slate-200"
+                                    }`}
+                                >
+                                    {isArtigiano ? sm.vendorArtisan : sm.vendorPrivate}
+                                </span>
+                            </div>
+
+                            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-300">
+                                {zoneLabel && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <MapPin className="h-4 w-4 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        {zoneLabel}
+                                    </span>
+                                )}
+                                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                                    <Package className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
+                                    {countLabel}
+                                </span>
+                            </div>
+
+                            {negozio.bio && (
+                                <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-300 whitespace-pre-line">
+                                    {negozio.bio}
+                                </p>
+                            )}
+
+                            {(waHref || negozio.telefono || negozio.email_contatto) && (
+                                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                                    {waHref && (
+                                        <a
+                                            href={waHref}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-2 rounded-xl bg-[#FF6A00] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#e55f00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                        >
+                                            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                                            {sm.contactWhatsApp}
+                                        </a>
+                                    )}
+                                    {negozio.telefono && (
+                                        <a
+                                            href={`tel:${negozio.telefono.replace(/\s/g, "")}`}
+                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/50 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                        >
+                                            <Phone className="h-4 w-4" aria-hidden="true" />
+                                            {sm.contactCall}
+                                        </a>
+                                    )}
+                                    {negozio.email_contatto && (
+                                        <a
+                                            href={`mailto:${negozio.email_contatto}`}
+                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/50 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                        >
+                                            <Mail className="h-4 w-4" aria-hidden="true" />
+                                            {sm.contactEmail}
+                                        </a>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </section>
+
+                {/* Griglia prodotti */}
+                <section className="mt-10">
+                    {prodotti.length === 0 ? (
+                        <div className="rounded-2xl border border-white/10 bg-[#101726] p-12 text-center">
+                            <Package className="mx-auto h-10 w-10 text-slate-500" aria-hidden="true" />
+                            <p className="mt-3 text-sm text-slate-300">{sm.publicEmptyProducts}</p>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {prodotti.map((p, idx) => (
+                                <AnnuncioCard key={p.id} a={p} index={idx} />
+                            ))}
+                        </div>
+                    )}
+                </section>
+            </div>
+        </div>
+    );
+}

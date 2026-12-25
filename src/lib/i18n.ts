@@ -283,6 +283,14 @@ export interface TranslationSchema {
     reject: string;
     accept: string;
   };
+  shopPopup: {
+    badge: string;
+    title: string;
+    body: string;
+    cta: string;
+    dismiss: string;
+    closeAria: string;
+  };
   footer: {
     tagline: string;
     navigation: string;
@@ -611,6 +619,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       manage: "Gestisci",
       reject: "Rifiuta non necessari",
       accept: "Accetta tutti",
+    },
+    shopPopup: {
+      badge: "Gratis",
+      title: "Apri il tuo negozio gratis",
+      body: "Privati e artigiani possono creare la propria vetrina su CasaLavoroPRO e vendere prodotti e materiali in pochi clic.",
+      cta: "Apri il negozio",
+      dismiss: "Non ora",
+      closeAria: "Chiudi",
     },
     footer: {
       tagline:
@@ -1227,6 +1243,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       reject: "Rechazar no necesarias",
       accept: "Aceptar todas",
     },
+    shopPopup: {
+      badge: "Gratis",
+      title: "Abre tu tienda gratis",
+      body: "Particulares y profesionales pueden crear su propio escaparate en CasaLavoroPRO y vender productos y materiales en pocos clics.",
+      cta: "Abrir la tienda",
+      dismiss: "Ahora no",
+      closeAria: "Cerrar",
+    },
     footer: {
       tagline:
         "La plataforma que conecta a particulares con empresas cualificadas del sector hogar. Presupuestos gratuitos, contacto directo sin comisiones.",
@@ -1836,6 +1860,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       reject: "Reject non-essential",
       accept: "Accept all",
     },
+    shopPopup: {
+      badge: "Free",
+      title: "Open your free shop",
+      body: "Private sellers and tradespeople can create their own storefront on CasaLavoroPRO and sell products and materials in just a few clicks.",
+      cta: "Open shop",
+      dismiss: "Not now",
+      closeAria: "Close",
+    },
     footer: {
       tagline:
         "The marketplace connecting homeowners with qualified home-service businesses. Free quotes, direct contact, zero commissions.",
@@ -2443,6 +2475,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       manage: "Gerir",
       reject: "Rejeitar não essenciais",
       accept: "Aceitar todos",
+    },
+    shopPopup: {
+      badge: "Grátis",
+      title: "Abre a tua loja grátis",
+      body: "Particulares e artesãos podem criar a sua própria montra no CasaLavoroPRO e vender produtos e materiais em poucos cliques.",
+      cta: "Abrir loja",
+      dismiss: "Agora não",
+      closeAria: "Fechar",
     },
     footer: {
       tagline:
@@ -3052,6 +3092,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       reject: "Refuser les non essentiels",
       accept: "Tout accepter",
     },
+    shopPopup: {
+      badge: "Gratuit",
+      title: "Ouvrez votre boutique gratuitement",
+      body: "Particuliers et artisans peuvent créer leur propre vitrine sur CasaLavoroPRO et vendre produits et matériaux en quelques clics.",
+      cta: "Ouvrir la boutique",
+      dismiss: "Pas maintenant",
+      closeAria: "Fermer",
+    },
     footer: {
       tagline:
         "La plateforme qui met en relation directe les particuliers et les entreprises qualifiées du bâtiment. Devis gratuits, contact direct sans commission.",
@@ -3659,6 +3707,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       manage: "Verwalten",
       reject: "Nicht notwendige ablehnen",
       accept: "Alle akzeptieren",
+    },
+    shopPopup: {
+      badge: "Kostenlos",
+      title: "Eröffnen Sie Ihren kostenlosen Shop",
+      body: "Privatpersonen und Handwerker können auf CasaLavoroPRO ihr eigenes Schaufenster erstellen und Produkte sowie Materialien mit wenigen Klicks verkaufen.",
+      cta: "Shop eröffnen",
+      dismiss: "Nicht jetzt",
+      closeAria: "Schließen",
     },
     footer: {
       tagline:

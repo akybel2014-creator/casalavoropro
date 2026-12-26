@@ -7,6 +7,7 @@ import {
   serverEnv,
 } from "../../server/env.ts";
 import { getMediaHealthStatus } from "../../server/media.ts";
+import { INDEXNOW_ENDPOINT, isValidIndexNowKey, submitIndexNowUrls } from "../../server/indexnow.ts";
 import {
   generateTemporaryPassword,
   isValidEmail,
@@ -1949,6 +1950,31 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           to: result.to,
           message: `Email di prova inviata da info@mail.casalavoropro.com a ${result.to}.`,
         });
+      }
+
+      if (method === "GET" && path === "/admin/indexnow/status") {
+        const origin = serverEnv.publicAppUrl;
+        let host = "casalavoropro.com";
+        try {
+          host = new URL(origin).host;
+        } catch {
+          host = "casalavoropro.com";
+        }
+        return jsonRes({
+          configured: isValidIndexNowKey(serverEnv.indexNowKey),
+          host,
+          endpoint: INDEXNOW_ENDPOINT,
+        });
+      }
+
+      if (method === "POST" && path === "/admin/indexnow/ping") {
+        const body = await readJsonBody(req);
+        const result = await submitIndexNowUrls({
+          key: serverEnv.indexNowKey,
+          origin: serverEnv.publicAppUrl,
+          urls: body?.urls,
+        });
+        return jsonRes(result, result.configured ? (result.ok ? 200 : 502) : 200);
       }
 
       if (method === "POST" && path === "/admin/aziende/geocode-missing") {

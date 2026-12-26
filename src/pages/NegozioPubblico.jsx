@@ -67,6 +67,77 @@ export default function NegozioPubblico() {
         };
     }, [slug]);
 
+    useEffect(() => {
+        if (typeof document === "undefined") return undefined;
+
+        const existingShopScript = document.head.querySelector('script[data-seo-shop="true"]');
+        if (existingShopScript) existingShopScript.remove();
+
+        const robotsMeta = document.head.querySelector('meta[name="robots"]');
+        const prevRobots = robotsMeta ? robotsMeta.getAttribute("content") : null;
+
+        if (!loading && (!negozio || error === "not_found")) {
+            if (robotsMeta) robotsMeta.setAttribute("content", "noindex, nofollow");
+            return () => {
+                if (robotsMeta && prevRobots) robotsMeta.setAttribute("content", prevRobots);
+            };
+        }
+
+        if (!negozio) return undefined;
+
+        const canonicalUrl = `${window.location.origin}${localizePath(`/negozio/${negozio.slug || slug || ""}`)}`;
+        const zone = [negozio.citta, negozio.provincia ? `(${negozio.provincia})` : ""].filter(Boolean).join(" ");
+        const pageTitle = `${negozio.nome} | CasaLavoroPRO`;
+        const pageDesc = (
+            negozio.bio ||
+            `Scopri i prodotti e le attrezzature di ${negozio.nome}${zone ? ` a ${zone}` : ""} su CasaLavoroPRO.`
+        ).slice(0, 160);
+
+        document.title = pageTitle;
+        const setMeta = (selector, value) => {
+            const el = document.head.querySelector(selector);
+            if (el) el.setAttribute("content", value);
+        };
+        const canonicalEl = document.head.querySelector('link[rel="canonical"]');
+        if (canonicalEl) canonicalEl.setAttribute("href", canonicalUrl);
+        if (robotsMeta) robotsMeta.setAttribute("content", "index, follow");
+        setMeta('meta[name="description"]', pageDesc);
+        setMeta('meta[property="og:url"]', canonicalUrl);
+        setMeta('meta[property="og:title"]', pageTitle);
+        setMeta('meta[property="og:description"]', pageDesc);
+        setMeta('meta[name="twitter:title"]', pageTitle);
+        setMeta('meta[name="twitter:description"]', pageDesc);
+
+        const shopJsonLd = {
+            "@context": "https://schema.org",
+            "@type": "Store",
+            name: negozio.nome,
+            url: canonicalUrl,
+            description: pageDesc,
+            ...(negozio.logo_url ? { image: resolveFotoPath(negozio.logo_url) } : {}),
+            ...(negozio.citta || negozio.provincia
+                ? {
+                      address: {
+                          "@type": "PostalAddress",
+                          ...(negozio.citta ? { addressLocality: negozio.citta } : {}),
+                          ...(negozio.provincia ? { addressRegion: negozio.provincia } : {}),
+                          addressCountry: "IT",
+                      },
+                  }
+                : {}),
+        };
+
+        const script = document.createElement("script");
+        script.type = "application/ld+json";
+        script.setAttribute("data-seo-shop", "true");
+        script.textContent = JSON.stringify(shopJsonLd).replace(/</g, "\\u003c");
+        document.head.appendChild(script);
+
+        return () => {
+            script.remove();
+        };
+    }, [loading, negozio, error, slug, localizePath]);
+
     if (loading) {
         return (
             <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 flex items-center justify-center text-slate-300">

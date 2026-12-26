@@ -6,6 +6,7 @@ import cookieParser from "cookie-parser";
 import { createServer as createViteServer } from "vite";
 import { apiRouter } from "./server/routes.ts";
 import { serverEnv } from "./server/env.ts";
+import { matchIndexNowKeyFile } from "./server/indexnow.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,6 +67,17 @@ async function startServer() {
       return res.sendFile(publicFile);
     }
     return next();
+  });
+
+  // Serve IndexNow verification file dynamically from env (no hardcoded key in public/)
+  app.get(/^\/[A-Za-z0-9-]{8,128}\.txt$/, (req, res, next) => {
+    const matchedKey = matchIndexNowKeyFile(req.path, serverEnv.indexNowKey);
+    if (!matchedKey) {
+      return next();
+    }
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    return res.status(200).send(matchedKey);
   });
 
   // Mount API routes before SPA/SSR catch-all

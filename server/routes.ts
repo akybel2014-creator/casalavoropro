@@ -122,6 +122,7 @@ import {
   withNeonTransaction,
 } from "./db.ts";
 import { getAdminImportKey, serverEnv } from "./env.ts";
+import { INDEXNOW_ENDPOINT, isValidIndexNowKey, submitIndexNowUrls } from "./indexnow.ts";
 import {
   generateTemporaryPassword,
   isValidEmail,
@@ -12962,6 +12963,36 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
       negozio_provincia: shop.provincia,
     }));
   res.json({ negozio: mapNegozioRow(shop, false), prodotti });
+});
+
+// ============================================================
+// IndexNow (solo admin — non espone mai la chiave segreta)
+// ============================================================
+
+apiRouter.get("/admin/indexnow/status", requireAdminAccess, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const origin = serverEnv.publicAppUrl;
+  let host = "casalavoropro.com";
+  try {
+    host = new URL(origin).host;
+  } catch {
+    host = "casalavoropro.com";
+  }
+  res.json({
+    configured: isValidIndexNowKey(serverEnv.indexNowKey),
+    host,
+    endpoint: INDEXNOW_ENDPOINT,
+  });
+});
+
+apiRouter.post("/admin/indexnow/ping", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const result = await submitIndexNowUrls({
+    key: serverEnv.indexNowKey,
+    origin: serverEnv.publicAppUrl,
+    urls: req.body?.urls,
+  });
+  res.status(result.configured ? (result.ok ? 200 : 502) : 200).json(result);
 });
 
 apiRouter.use((_req, res) => {

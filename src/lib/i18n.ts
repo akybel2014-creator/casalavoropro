@@ -882,6 +882,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
           description:
             "Crea gratuitamente il tuo account privato o aziendale su CasaLavoroPRO e entra in contatto diretto in tutta Italia.",
         },
+        "/categorie": {
+          title: "Categorie Servizi e Artigiani in Italia | CasaLavoroPRO",
+          description: "Esplora tutte le categorie di artigiani, tecnici, imprese edili e servizi per la casa disponibili su CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Negozio e Vetrina Prodotti | CasaLavoroPRO",
+          description: "Scopri la vetrina del venditore, gli attrezzi e i materiali disponibili su CasaLavoroPRO.",
+        },
         "/login": {
           title: "Accedi al tuo Account | CasaLavoroPRO",
           description: "Accedi alla tua area personale o aziendale su CasaLavoroPRO.",
@@ -1564,6 +1572,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
           title: "Regístrate Gratis — Particulares y Empresas | CasaLavoroPRO",
           description: "Crea gratis tu cuenta de particular o empresa en CasaLavoroPRO.",
         },
+        "/categorie": {
+          title: "Categorías de Servicios y Profesionales | CasaLavoroPRO",
+          description: "Explora todas las categorías de profesionales, técnicos y empresas de reformas disponibles en CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Tienda y Escaparate de Productos | CasaLavoroPRO",
+          description: "Descubre la tienda del vendedor, sus herramientas y materiales disponibles en CasaLavoroPRO.",
+        },
         "/login": {
           title: "Iniciar sesión | CasaLavoroPRO",
           description: "Accede a tu área privada o de empresa en CasaLavoroPRO.",
@@ -2244,6 +2260,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
         "/registrati": {
           title: "Sign Up Free — Homeowners & Businesses | CasaLavoroPRO",
           description: "Create your free homeowner or company account on CasaLavoroPRO.",
+        },
+        "/categorie": {
+          title: "Service Categories & Home Pros | CasaLavoroPRO",
+          description: "Browse all categories of tradespeople, technicians, builders, and home services on CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Seller Shop & Product Storefront | CasaLavoroPRO",
+          description: "Explore the seller storefront, tools, and materials available on CasaLavoroPRO.",
         },
         "/login": {
           title: "Log in to Your Account | CasaLavoroPRO",
@@ -2926,6 +2950,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
           title: "Registe-se Grátis — Particulares e Empresas | CasaLavoroPRO",
           description: "Crie gratuitamente a sua conta particular ou empresarial no CasaLavoroPRO.",
         },
+        "/categorie": {
+          title: "Categorias de Serviços e Profissionais | CasaLavoroPRO",
+          description: "Explore todas as categorias de profissionais, técnicos e empresas de obras disponíveis no CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Loja e Montra de Produtos | CasaLavoroPRO",
+          description: "Descubra a loja do vendedor, ferramentas e materiais disponíveis no CasaLavoroPRO.",
+        },
         "/login": {
           title: "Entrar na sua Conta | CasaLavoroPRO",
           description: "Aceda à sua área privada ou empresarial no CasaLavoroPRO.",
@@ -3607,6 +3639,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
           title: "Inscription Gratuite — Particuliers et Entreprises | CasaLavoroPRO",
           description: "Créez gratuitement votre compte particulier ou entreprise sur CasaLavoroPRO.",
         },
+        "/categorie": {
+          title: "Catégories de Services et Artisans | CasaLavoroPRO",
+          description: "Découvrez toutes les catégories d'artisans, techniciens et entreprises du bâtiment sur CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Boutique et Vitrine Produits | CasaLavoroPRO",
+          description: "Découvrez la boutique du vendeur, ses outils et matériaux disponibles sur CasaLavoroPRO.",
+        },
         "/login": {
           title: "Connexion à votre Compte | CasaLavoroPRO",
           description: "Accédez à votre espace particulier ou entreprise sur CasaLavoroPRO.",
@@ -4287,6 +4327,14 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
         "/registrati": {
           title: "Kostenlos registrieren — Privat & Betriebe | CasaLavoroPRO",
           description: "Erstellen Sie Ihr kostenloses Privat- oder Firmenkonto auf CasaLavoroPRO.",
+        },
+        "/categorie": {
+          title: "Kategorien für Handwerker & Services | CasaLavoroPRO",
+          description: "Entdecken Sie alle Kategorien für Handwerker, Techniker und Bauunternehmen auf CasaLavoroPRO.",
+        },
+        "/negozio": {
+          title: "Shop & Produktvitrine | CasaLavoroPRO",
+          description: "Entdecken Sie den Shop des Verkäufers sowie verfügbare Werkzeuge und Materialien auf CasaLavoroPRO.",
         },
         "/login": {
           title: "Anmelden | CasaLavoroPRO",

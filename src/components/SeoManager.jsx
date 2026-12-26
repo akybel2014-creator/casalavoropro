@@ -62,12 +62,33 @@ export default function SeoManager() {
       cleanPath.startsWith("/area-privato") ||
       cleanPath.startsWith("/admin") ||
       cleanPath.startsWith("/payment") ||
+      cleanPath.startsWith("/nuova-richiesta") ||
+      cleanPath.startsWith("/r/") ||
+      cleanPath === "/login" ||
       cleanPath === "/cambia-password" ||
       cleanPath === "/imposta-password" ||
-      cleanPath === "/reset-password";
+      cleanPath === "/reset-password" ||
+      cleanPath.startsWith("/recensione");
 
-    const fallbackEntry = t.seo.routes["/"];
-    const routeEntry = t.seo.routes[cleanPath] || fallbackEntry;
+    const routes = t.seo.routes;
+    const fallbackEntry = routes["/"];
+    let routeEntry = routes[cleanPath];
+    if (!routeEntry) {
+      if (cleanPath.startsWith("/negozio/")) {
+        routeEntry = routes["/negozio"] || routes["/marketplace"];
+      } else if (cleanPath.startsWith("/blog/")) {
+        routeEntry = routes["/blog"];
+      } else if (cleanPath.startsWith("/aziende/")) {
+        routeEntry = routes["/aziende"];
+      } else if (cleanPath.startsWith("/noleggio/")) {
+        routeEntry = routes["/noleggio"];
+      } else if (cleanPath.startsWith("/marketplace/")) {
+        routeEntry = routes["/marketplace"];
+      } else if (cleanPath.startsWith("/ristrutturazioni/")) {
+        routeEntry = routes["/ristrutturazioni"];
+      }
+    }
+    routeEntry = routeEntry || fallbackEntry;
 
     if (document.documentElement.getAttribute("lang") !== lang) {
       document.documentElement.setAttribute("lang", lang);

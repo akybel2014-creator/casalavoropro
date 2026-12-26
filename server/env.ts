@@ -112,6 +112,9 @@ export const serverEnv = {
   get whatsappPhoneNumberId(): string {
     return readEnv("WHATSAPP_PHONE_NUMBER_ID");
   },
+  get indexNowKey(): string {
+    return readEnv("INDEXNOW_KEY");
+  },
   get publicAppUrl(): string {
     const raw = readEnv("PUBLIC_APP_URL");
     if (!raw) return "https://casalavoropro.com";

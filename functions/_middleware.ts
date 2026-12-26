@@ -6,6 +6,7 @@ import {
   localizePath,
   SUPPORTED_LANGS,
 } from "../src/lib/i18n.ts";
+import { matchIndexNowKeyFile } from "../server/indexnow.ts";
 
 const SITE_ORIGIN = "https://casalavoropro.com";
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.svg`;
@@ -43,6 +44,7 @@ const STATIC_SKIP_EXACT = new Set([
   "/sitemap.xml",
   "/robots.txt",
   "/llms.txt",
+  "/googleb26d6fda145af511.html",
   "/sw.js",
   "/manifest.webmanifest",
   "/favicon.svg",
@@ -166,6 +168,9 @@ function isPrivateRoute(cleanPath: string): boolean {
     cleanPath.startsWith("/area-privato") ||
     cleanPath.startsWith("/admin") ||
     cleanPath.startsWith("/payment") ||
+    cleanPath.startsWith("/nuova-richiesta") ||
+    cleanPath.startsWith("/r/") ||
+    cleanPath === "/login" ||
     cleanPath === "/cambia-password" ||
     cleanPath === "/imposta-password" ||
     cleanPath === "/reset-password" ||
@@ -178,6 +183,9 @@ function resolveRouteSeoMeta(lang: AppLang, cleanPath: string): { title: string;
   const routes = t.seo.routes;
   if (routes[cleanPath]) {
     return routes[cleanPath];
+  }
+  if (cleanPath.startsWith("/negozio/")) {
+    return routes["/negozio"] || routes["/marketplace"] || routes["/"];
   }
   if (cleanPath.startsWith("/blog/") && routes["/blog"]) {
     return routes["/blog"];
@@ -229,49 +237,77 @@ export function buildEdgeSeoContext(pathname: string): EdgeSeoContext {
   const websiteHomeUrl = `${SITE_ORIGIN}${localizePath("/", lang)}`;
   const searchTargetTemplate = `${SITE_ORIGIN}${localizePath("/aziende", lang)}?q={search_term_string}`;
 
+  const isCollectionPage =
+    cleanPath === "/marketplace" ||
+    cleanPath === "/noleggio" ||
+    cleanPath === "/aziende" ||
+    cleanPath === "/categorie" ||
+    cleanPath === "/blog";
+  const isShopPage = cleanPath.startsWith("/negozio/");
+  const pageNode: Record<string, unknown> = {
+    "@type": isShopPage ? "Store" : isCollectionPage ? "CollectionPage" : "WebPage",
+    "@id": `${canonicalUrl}#webpage`,
+    url: canonicalUrl,
+    name: routeMeta.title,
+    description: routeMeta.description,
+    inLanguage: schemaCfg.inLanguage,
+    isPartOf: { "@id": `${SITE_ORIGIN}/#website` },
+  };
+  if (isShopPage) {
+    delete pageNode.inLanguage;
+    delete pageNode.isPartOf;
+    pageNode["@id"] = `${canonicalUrl}#store`;
+    pageNode.mainEntityOfPage = canonicalUrl;
+  }
+
+  const graphNodes: Record<string, unknown>[] = [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_ORIGIN}/#organization`,
+      name: "CasaLavoroPRO",
+      url: `${SITE_ORIGIN}/`,
+      logo: `${SITE_ORIGIN}/pwa-512x512.png`,
+      description: schemaCfg.orgDescription,
+      areaServed: schemaCfg.areaServed,
+      sameAs: [
+        "https://www.facebook.com/share/1FJHmFrYxj/",
+        "https://www.facebook.com/share/g/1AL3hQKWZr/",
+        "https://www.instagram.com/casalavoropro/",
+        "https://www.tiktok.com/@casalavoropro",
+      ],
+      contactPoint: {
+        "@type": "ContactPoint",
+        email: "info@casalavoropro.com",
+        contactType: "customer support",
+        availableLanguage: schemaCfg.availableLanguage,
+      },
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_ORIGIN}/#website`,
+      url: websiteHomeUrl,
+      name: "CasaLavoroPRO",
+      inLanguage: schemaCfg.inLanguage,
+      publisher: {
+        "@id": `${SITE_ORIGIN}/#organization`,
+      },
+      potentialAction: {
+        "@type": "SearchAction",
+        target: {
+          "@type": "EntryPoint",
+          urlTemplate: searchTargetTemplate,
+        },
+        "query-input": "required name=search_term_string",
+      },
+    },
+  ];
+  if (!isPrivateRoute(cleanPath) && cleanPath !== "/") {
+    graphNodes.push(pageNode);
+  }
+
   const jsonLdPayload = {
     "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "Organization",
-        "@id": `${SITE_ORIGIN}/#organization`,
-        name: "CasaLavoroPRO",
-        url: `${SITE_ORIGIN}/`,
-        logo: `${SITE_ORIGIN}/pwa-512x512.png`,
-        description: schemaCfg.orgDescription,
-        areaServed: schemaCfg.areaServed,
-        sameAs: [
-          "https://www.facebook.com/share/1FJHmFrYxj/",
-          "https://www.facebook.com/share/g/1AL3hQKWZr/",
-          "https://www.instagram.com/casalavoropro/",
-          "https://www.tiktok.com/@casalavoropro",
-        ],
-        contactPoint: {
-          "@type": "ContactPoint",
-          email: "info@casalavoropro.com",
-          contactType: "customer support",
-          availableLanguage: schemaCfg.availableLanguage,
-        },
-      },
-      {
-        "@type": "WebSite",
-        "@id": `${SITE_ORIGIN}/#website`,
-        url: websiteHomeUrl,
-        name: "CasaLavoroPRO",
-        inLanguage: schemaCfg.inLanguage,
-        publisher: {
-          "@id": `${SITE_ORIGIN}/#organization`,
-        },
-        potentialAction: {
-          "@type": "SearchAction",
-          target: {
-            "@type": "EntryPoint",
-            urlTemplate: searchTargetTemplate,
-          },
-          "query-input": "required name=search_term_string",
-        },
-      },
-    ],
+    "@graph": graphNodes,
   };
 
   // Escape '<' so </script> can never break out of <script type="application/ld+json">
@@ -311,11 +347,29 @@ interface HtmlRewriterLike {
 
 interface CfPagesContext {
   request: Request;
+  env?: {
+    INDEXNOW_KEY?: string;
+    [key: string]: unknown;
+  };
   next: () => Promise<Response>;
 }
 
 export async function onRequest(context: CfPagesContext): Promise<Response> {
   const url = new URL(context.request.url);
+  const method = context.request.method.toUpperCase();
+  if (method === "GET" || method === "HEAD") {
+    const matchedKey = matchIndexNowKeyFile(url.pathname, String(context.env?.INDEXNOW_KEY || ""));
+    if (matchedKey) {
+      return new Response(method === "HEAD" ? null : matchedKey, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    }
+  }
+
   if (shouldBypassEdgeSeo(url.pathname, context.request.method)) {
     return context.next();
   }

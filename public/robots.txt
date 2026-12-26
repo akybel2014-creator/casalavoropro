@@ -3,29 +3,16 @@ Allow: /
 Disallow: /dashboard
 Disallow: /dashboard/
 Disallow: /area-privato
+Disallow: /area-privato/
+Disallow: /admin
 Disallow: /admin/
+Disallow: /payment
 Disallow: /payment/
+Disallow: /nuova-richiesta
+Disallow: /cambia-password
+Disallow: /imposta-password
+Disallow: /reset-password
+Disallow: /r/
 Disallow: /api/
-
-User-agent: Googlebot
-Allow: /
-
-User-agent: Google-Extended
-Allow: /
-
-User-agent: GPTBot
-Allow: /
-
-User-agent: OAI-SearchBot
-Allow: /
-
-User-agent: ChatGPT-User
-Allow: /
-
-User-agent: PerplexityBot
-Allow: /
-
-User-agent: ClaudeBot
-Allow: /
 
 Sitemap: https://casalavoropro.com/sitemap.xml

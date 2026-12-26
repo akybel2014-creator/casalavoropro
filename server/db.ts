@@ -49,6 +49,8 @@ import {
   getAnnuncioCategoryFilterTermsCore,
   getLegacySubcategoryCompatSqlCore,
   hasAllRequiredSchemaColumns,
+  hasOptionalShopColumns,
+  hasOptionalTableColumn,
   isAllowedImportTable,
   isCompanyProfiloRow,
   isImportedOrUnclaimedRow,
@@ -166,6 +168,8 @@ export {
   getLegacySubcategoryCompatSqlCore,
   getNeonConnectionString,
   hasAllRequiredSchemaColumns,
+  hasOptionalShopColumns,
+  hasOptionalTableColumn,
   isAllowedImportTable,
   isCompanyProfiloRow,
   isImportedOrUnclaimedRow,
@@ -286,7 +290,7 @@ export function getPool(): Pool | null {
 }
 
 async function refreshSchemaMeta(p: Pool): Promise<NeonSchemaMeta> {
-  const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
+  const tables = Array.from(new Set([...Object.keys(REQUIRED_SCHEMA_COLUMNS), "negozi"]));
   const { rows } = await executeWithTimeout(
     () =>
       p.query(
@@ -348,6 +352,25 @@ export async function neonQuery<T extends QueryResultRow = any>(
   }
 }
 
+export async function neonQueryRaw<T extends QueryResultRow = any>(
+  text: string,
+  params: any[] = []
+): Promise<QueryResult<T>> {
+  if (Date.now() < quotaBlockedUntilMs) {
+    throw createQuotaCooldownError();
+  }
+  const p = getPool();
+  if (!p) {
+    throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
+  }
+  try {
+    return await executeWithTimeout(() => p.query<T>(text, params), NEON_QUERY_TIMEOUT_MS, "Neon raw query");
+  } catch (err: any) {
+    recordQuotaErrorIfNeeded(err);
+    throw err;
+  }
+}
+
 export async function withNeonTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   if (Date.now() < quotaBlockedUntilMs) {
     throw createQuotaCooldownError();
@@ -391,8 +414,15 @@ export async function ensureNeonSchema(): Promise<void> {
           throw err;
         }
         const code = String(err?.code || "").toUpperCase();
-        // Ignora errori DDL innocui/idempotenti su tabelle legacy pre-esistenti (colonna/tabella/indice già esistenti)
+        // Ignora errori DDL innocui/idempotenti su tabelle legacy pre-esistenti o privilegi ristretti
         if (code === "42701" || code === "42P07" || code === "42710" || code === "42P16" || code === "23505") {
+          continue;
+        }
+        if (code === "42501" || code === "55P03" || code === "57014") {
+          console.warn("[Neon Schema] Statement DDL saltato (non bloccante):", {
+            code,
+            message: String(err?.message || "").slice(0, 180),
+          });
           continue;
         }
         throw err;

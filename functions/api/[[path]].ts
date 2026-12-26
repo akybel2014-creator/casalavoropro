@@ -56,6 +56,7 @@ import {
   geocodeAddressNominatimCore,
   getAnnuncioCategoryFilterTermsCore,
   hasAllRequiredSchemaColumns,
+  hasOptionalShopColumns,
   hashPasswordCore,
   haversineKmCore,
   isAllowedImportTable,
@@ -184,7 +185,7 @@ function getSqlClient() {
 }
 
 async function fetchEdgeSchemaMeta(sql: any, conn: string): Promise<NeonSchemaMeta> {
-  const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
+  const tables = Array.from(new Set([...Object.keys(REQUIRED_SCHEMA_COLUMNS), "negozi"]));
   const res = await executeWithTimeout<{ rows: any[] }>(
     (signal) =>
       sql.query(
@@ -310,6 +311,27 @@ async function edgeQuery(text: string, params: any[] = []): Promise<{ rows: any[
         "Neon edge query retry"
       );
     }
+    throw err;
+  }
+}
+
+async function edgeQueryRaw(text: string, params: any[] = []): Promise<{ rows: any[]; rowCount?: number; [key: string]: any }> {
+  if (Date.now() < quotaBlockedUntilEdgeMs) {
+    throw createQuotaCooldownErrorEdge();
+  }
+  const client = getSqlClient();
+  if (!client) {
+    throw new Error("Database Neon non configurato (variabile NEON_DATABASE_URL / DATABASE_URL mancante).");
+  }
+  const { sql } = client;
+  try {
+    return await executeWithTimeout(
+      (signal) => sql.query(text, params, signal ? { fetchOptions: { signal } } : undefined),
+      NEON_QUERY_TIMEOUT_MS,
+      "Neon edge raw query"
+    );
+  } catch (err: any) {
+    recordQuotaErrorEdgeIfNeeded(err);
     throw err;
   }
 }
@@ -6225,10 +6247,19 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         params.push(prezzoMax);
       }
 
-      const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
+      const schemaMeta = await getEdgeSchemaMeta().catch((metaErr: any) => {
+        console.warn("[GET /api/annunci Edge] schema meta non disponibile, uso fallback compatibile:", {
+          tipo: tipo || "all",
+          code: String(metaErr?.code || metaErr?.pgCode || ""),
+          message: String(metaErr?.message || "").slice(0, 180),
+        });
+        return null;
+      });
+      const includeShops = hasOptionalShopColumns(schemaMeta);
       const mercSelectCreated = resolveSelectCreatedAtExpr(schemaMeta, "mercatino", "m");
       const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
-      const mercSelect = `
+      const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
+      const buildMercSelect = (withShops: boolean) => `
         SELECT
           m.id::text AS id,
           m.tipo::text AS tipo,
@@ -6279,21 +6310,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           COALESCE(m.azienda_nome, '')::text AS azienda_nome,
           COALESCE(m.azienda_verified, FALSE) AS azienda_verified,
           COALESCE(m.venditore_privato, FALSE) AS venditore_privato,
-          COALESCE(m.quantita, 1)::int AS quantita,
-          COALESCE(NULLIF(BTRIM(m.consegna), ''), 'ritiro')::text AS consegna,
-          neg.slug::text AS negozio_slug,
-          neg.nome::text AS negozio_nome,
-          neg.logo_url::text AS negozio_logo_url,
-          COALESCE(NULLIF(BTRIM(neg.tipo_venditore), ''), CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END)::text AS negozio_tipo_venditore,
-          neg.citta::text AS negozio_citta,
-          neg.provincia::text AS negozio_provincia,
+          ${withShops ? "COALESCE(m.quantita, 1)::int" : "1::int"} AS quantita,
+          ${withShops ? "COALESCE(NULLIF(BTRIM(m.consegna), ''), 'ritiro')::text" : "'ritiro'::text"} AS consegna,
+          ${withShops ? "neg.slug::text" : "NULL::text"} AS negozio_slug,
+          ${withShops ? "neg.nome::text" : "NULL::text"} AS negozio_nome,
+          ${withShops ? "neg.logo_url::text" : "NULL::text"} AS negozio_logo_url,
+          ${
+            withShops
+              ? "COALESCE(NULLIF(BTRIM(neg.tipo_venditore), ''), CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END)::text"
+              : "CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END::text"
+          } AS negozio_tipo_venditore,
+          ${withShops ? "neg.citta::text" : "NULL::text"} AS negozio_citta,
+          ${withShops ? "neg.provincia::text" : "NULL::text"} AS negozio_provincia,
           COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
           COALESCE(m.rating, 0)::numeric AS rating,
           COALESCE(m.recensioni, 0)::int AS recensioni,
           ${mercSelectCreated}
         FROM mercatino m
         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
-        LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
+        ${withShops ? "LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE" : ""}
         WHERE ${mercConditions.join(" AND ")}
       `;
 
@@ -6368,18 +6403,104 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       `;
 
       const whereOuter = outerConditions.length > 0 ? `WHERE ${outerConditions.join(" AND ")}` : "";
-      const sql = `
+      const queryParams = [...params, limit + 1, offset];
+      const buildCombinedSql = (withShops: boolean, withMarketplace: boolean) => `
         SELECT * FROM (
-          ${mercSelect}
-          ${includeMarketplaceProducts ? prodottiSelect : ""}
+          ${buildMercSelect(withShops)}
+          ${withMarketplace ? prodottiSelect : ""}
         ) combined
         ${whereOuter}
         ORDER BY created_at DESC
-        LIMIT $${pIdx++} OFFSET $${pIdx++}
+        LIMIT $${pIdx} OFFSET $${pIdx + 1}
       `;
-      params.push(limit + 1, offset);
 
-      const { rows } = await edgeQuery(sql, params);
+      const logAnnunciErr = (branch: string, err: any) => {
+        console.error("[GET /api/annunci Edge] Errore query:", {
+          route: "GET /api/annunci",
+          tipo: tipo || "all",
+          branch,
+          status: isNeonQuotaErrorCore(err) ? 402 : 500,
+          code: String(err?.code || err?.pgCode || err?.sourceError?.code || ""),
+          message: String(err?.message || "").slice(0, 220),
+        });
+      };
+
+      const attempts: Array<{ branch: string; sql: string; args: any[] }> = [
+        {
+          branch: includeShops ? "primary_with_shops" : "primary_legacy_no_shops",
+          sql: buildCombinedSql(includeShops, includeMarketplaceProducts),
+          args: queryParams,
+        },
+      ];
+      if (includeShops) {
+        attempts.push({
+          branch: "fallback_no_shops",
+          sql: buildCombinedSql(false, includeMarketplaceProducts),
+          args: queryParams,
+        });
+      }
+      if (includeMarketplaceProducts) {
+        attempts.push({
+          branch: "fallback_mercatino_only",
+          sql: buildCombinedSql(false, false),
+          args: queryParams,
+        });
+      }
+
+      const directWhere: string[] = [...mercConditions];
+      const directParams: any[] = [];
+      let dIdx = 1;
+      if (categoria && categoria !== "Tutti") {
+        const catTerms = getAnnuncioCategoryFilterTermsCore(categoria).map((t) => `%${t}%`);
+        directWhere.push(`COALESCE(m.categoria, '') ILIKE ANY($${dIdx++}::text[])`);
+        directParams.push(catTerms);
+      }
+      if (zona) {
+        directWhere.push(`(COALESCE(m.comune, '') ILIKE $${dIdx} OR COALESCE(m.zona, '') ILIKE $${dIdx})`);
+        directParams.push(`%${zona}%`);
+        dIdx++;
+      }
+      if (q) {
+        directWhere.push(`(COALESCE(m.titolo, '') ILIKE $${dIdx} OR COALESCE(m.descrizione, '') ILIKE $${dIdx})`);
+        directParams.push(`%${q}%`);
+        dIdx++;
+      }
+      if (aziendaIdFilter) {
+        directWhere.push(`COALESCE(m.azienda_id::text, '') = $${dIdx++}`);
+        directParams.push(aziendaIdFilter);
+      }
+      if (tipoVenditoreFilter === "privato") {
+        directWhere.push(`COALESCE(m.venditore_privato, FALSE) = TRUE`);
+      } else if (tipoVenditoreFilter === "artigiano") {
+        directWhere.push(`COALESCE(m.venditore_privato, FALSE) = FALSE`);
+      }
+      directParams.push(limit + 1, offset);
+      attempts.push({
+        branch: "fallback_direct_mercatino",
+        sql: `SELECT m.* FROM mercatino m WHERE ${directWhere.join(" AND ")} ORDER BY ${mercOrderCreated} DESC LIMIT $${dIdx} OFFSET $${dIdx + 1}`,
+        args: directParams,
+      });
+
+      let rows: any[] | null = null;
+      let lastErr: any = null;
+      for (const attempt of attempts) {
+        try {
+          const result = await edgeQueryRaw(attempt.sql, attempt.args);
+          rows = result.rows;
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          logAnnunciErr(attempt.branch, err);
+          if (isNeonQuotaErrorCore(err)) {
+            break;
+          }
+        }
+      }
+
+      if (!rows) {
+        throw lastErr || new Error("Errore nel caricamento del catalogo da Neon.");
+      }
+
       const hasMore = rows.length > limit;
       const items = rows
         .slice(0, limit)

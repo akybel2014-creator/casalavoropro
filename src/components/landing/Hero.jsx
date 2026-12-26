@@ -19,7 +19,7 @@ const LINE_EASE = [0.22, 1, 0.36, 1];
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
 const APP_GESTIONALE_STANDBY = true;
 const APP_GESTIONALE_STANDBY_MESSAGE =
-    "App Gestionale in standby: accesso momentaneamente sospeso perché la registrazione di nuovi utenti non è ancora attiva.";
+    "App Gestionale in standby: accesso momentaneamente sospeso perché la registrazione di nuove aziende non è ancora attiva.";
 const HERO_IMG = "https://images.pexels.com/photos/6473978/pexels-photo-6473978.jpeg?auto=compress&cs=tinysrgb&w=1200";
 const CATS = [
     "Idraulica & Termoidraulica",

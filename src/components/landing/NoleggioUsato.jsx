@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Recycle, ShieldCheck, Clock, Tag, ArrowRight, BadgeCheck, ArrowUpRight } from "lucide-react";
@@ -37,27 +37,74 @@ function BlockHeader({ eyebrow, title, text, perks, to, linkLabel }) {
     );
 }
 
-function Grid({ items, error, onRetry, emptyText }) {
+const CACHE_KEYS = {
+    noleggio: "clpro_home_noleggio_cache_v1",
+    usato: "clpro_home_usato_cache_v1",
+};
+
+function readListingCache(key) {
+    try {
+        const raw = window.sessionStorage.getItem(key);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.slice(0, 4) : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeListingCache(key, list) {
+    try {
+        if (Array.isArray(list) && list.length > 0) {
+            window.sessionStorage.setItem(key, JSON.stringify(list.slice(0, 4)));
+        } else {
+            window.sessionStorage.removeItem(key);
+        }
+    } catch {
+        // ignora errori storage (modalità privata / quota piena)
+    }
+}
+
+function Grid({ items, error, isCached, fallbackCategories, basePath, onRetry, emptyText }) {
     if (items === null && !error) {
         return <p className="mt-10 text-sm text-slate-500">Caricamento annunci…</p>;
     }
     const listaSicura = Array.isArray(items) ? items : [];
     if (listaSicura.length === 0 && error) {
+        const cats = Array.isArray(fallbackCategories) ? fallbackCategories.slice(0, 6) : [];
         return (
             <div
                 role="status"
                 aria-live="polite"
-                className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-brand/30 bg-brand/5 p-6 text-sm text-slate-200"
+                className="mt-10 rounded-2xl border border-brand/30 bg-brand/5 p-6 text-sm text-slate-200 space-y-4"
             >
-                <p>{error}</p>
-                <Button
-                    type="button"
-                    variant="outline"
-                    onClick={onRetry}
-                    className="rounded-full border-brand/40 bg-transparent text-brand hover:bg-brand hover:text-white shrink-0"
-                >
-                    Riprova
-                </Button>
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+                    <p>{error}</p>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={onRetry}
+                        className="rounded-full border-brand/40 bg-transparent text-brand hover:bg-brand hover:text-white shrink-0"
+                    >
+                        Riprova
+                    </Button>
+                </div>
+                {cats.length > 0 && (
+                    <div className="pt-3 border-t border-white/10">
+                        <p className="text-xs text-slate-400 mb-2">Esplora comunque le categorie del catalogo:</p>
+                        <div className="flex flex-wrap gap-2">
+                            {cats.map((cat) => (
+                                <Link
+                                    key={cat}
+                                    to={`${basePath}?categoria=${encodeURIComponent(cat)}`}
+                                    className="inline-flex items-center rounded-full border border-white/15 bg-navy/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-brand hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                                >
+                                    {cat}
+                                </Link>
+                            ))}
+                        </div>
+                    </div>
+                )}
             </div>
         );
     }
@@ -71,9 +118,24 @@ function Grid({ items, error, onRetry, emptyText }) {
     return (
         <div className="mt-10">
             {error && (
-                <p role="status" aria-live="polite" className="mb-4 text-xs text-amber-300">
-                    {error}
-                </p>
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+                >
+                    <span>
+                        {isCached
+                            ? `${error} Mostriamo gli ultimi annunci salvati in sessione.`
+                            : error}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={onRetry}
+                        className="font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+                    >
+                        Riprova
+                    </button>
+                </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
                 {listaSicura.map((a, i) => (
@@ -100,13 +162,48 @@ export default function NoleggioUsato() {
     const [usato, setUsato] = useState(null);
     const [noleggioError, setNoleggioError] = useState(null);
     const [usatoError, setUsatoError] = useState(null);
+    const [noleggioCached, setNoleggioCached] = useState(false);
+    const [usatoCached, setUsatoCached] = useState(false);
+    const [metaCategories, setMetaCategories] = useState([]);
+    const hasItemsRef = useRef({ noleggio: false, usato: false });
+
+    const loadMetaFallback = useCallback((isAlive = () => true) => {
+        api.get("/annunci/meta")
+            .then(({ data }) => {
+                if (!isAlive()) return;
+                const rawCats = Array.isArray(data?.categorie) ? data.categorie : [];
+                const cleanCats = rawCats
+                    .map((c) => (typeof c === "string" ? c.trim() : String(c?.nome || c?.label || "").trim()))
+                    .filter(Boolean);
+                if (cleanCats.length > 0) {
+                    setMetaCategories(cleanCats);
+                }
+            })
+            .catch((metaErr) => {
+                console.warn("[NoleggioUsato] Fallback /annunci/meta non disponibile:", {
+                    status: metaErr?.response?.status ?? null,
+                    detail: metaErr?.message ?? "unknown",
+                });
+            });
+    }, []);
 
     const loadListings = useCallback((isAlive = () => true) => {
+        let metaRequested = false;
+        const triggerMetaFallback = () => {
+            if (metaRequested) return;
+            metaRequested = true;
+            loadMetaFallback(isAlive);
+        };
+
         api.get("/annunci?tipo=noleggio&limit=4")
             .then(({ data }) => {
                 if (!isAlive()) return;
-                setNoleggio(extractApiList(data).slice(0, 4));
+                const list = extractApiList(data).slice(0, 4);
+                hasItemsRef.current.noleggio = list.length > 0;
+                setNoleggio(list);
                 setNoleggioError(null);
+                setNoleggioCached(false);
+                writeListingCache(CACHE_KEYS.noleggio, list);
             })
             .catch((err) => {
                 console.warn("[NoleggioUsato] Errore caricamento noleggio:", {
@@ -115,14 +212,27 @@ export default function NoleggioUsato() {
                 });
                 if (!isAlive()) return;
                 setNoleggioError(formatListingLoadError(err));
-                setNoleggio((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : []));
+                if (hasItemsRef.current.noleggio) return;
+                const cached = readListingCache(CACHE_KEYS.noleggio);
+                if (cached.length > 0) {
+                    hasItemsRef.current.noleggio = true;
+                    setNoleggioCached(true);
+                    setNoleggio(cached);
+                } else {
+                    setNoleggio([]);
+                    triggerMetaFallback();
+                }
             });
 
         api.get("/annunci?tipo=usato&limit=4")
             .then(({ data }) => {
                 if (!isAlive()) return;
-                setUsato(extractApiList(data).slice(0, 4));
+                const list = extractApiList(data).slice(0, 4);
+                hasItemsRef.current.usato = list.length > 0;
+                setUsato(list);
                 setUsatoError(null);
+                setUsatoCached(false);
+                writeListingCache(CACHE_KEYS.usato, list);
             })
             .catch((err) => {
                 console.warn("[NoleggioUsato] Errore caricamento marketplace:", {
@@ -131,9 +241,18 @@ export default function NoleggioUsato() {
                 });
                 if (!isAlive()) return;
                 setUsatoError(formatListingLoadError(err));
-                setUsato((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : []));
+                if (hasItemsRef.current.usato) return;
+                const cached = readListingCache(CACHE_KEYS.usato);
+                if (cached.length > 0) {
+                    hasItemsRef.current.usato = true;
+                    setUsatoCached(true);
+                    setUsato(cached);
+                } else {
+                    setUsato([]);
+                    triggerMetaFallback();
+                }
             });
-    }, []);
+    }, [loadMetaFallback]);
 
     useEffect(() => {
         let alive = true;
@@ -186,6 +305,9 @@ export default function NoleggioUsato() {
                     <Grid
                         items={noleggio}
                         error={noleggioError}
+                        isCached={noleggioCached}
+                        fallbackCategories={metaCategories}
+                        basePath="/noleggio"
                         onRetry={() => loadListings()}
                         emptyText="Nessun mezzo a noleggio pubblicato al momento."
                     />
@@ -208,6 +330,9 @@ export default function NoleggioUsato() {
                     <Grid
                         items={usato}
                         error={usatoError}
+                        isCached={usatoCached}
+                        fallbackCategories={metaCategories}
+                        basePath="/marketplace"
                         onRetry={() => loadListings()}
                         emptyText="Nessun articolo usato pubblicato al momento."
                     />

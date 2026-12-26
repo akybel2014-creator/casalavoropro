@@ -2633,7 +2633,7 @@ export const NEON_SCHEMA_STATEMENTS: readonly string[] = [
 function wrapStatementsInSafeEdgeBlock(tag: string, statements: readonly string[], extraInnerBlocks: string[] = []): string {
   const inner = statements.map(
     (s) =>
-      `  BEGIN\n    ${s};\n  EXCEPTION WHEN duplicate_column OR duplicate_table OR duplicate_object OR invalid_table_definition OR unique_violation THEN NULL;\n  END;`
+      `  BEGIN\n    ${s};\n  EXCEPTION WHEN duplicate_column OR duplicate_table OR duplicate_object OR invalid_table_definition OR unique_violation OR undefined_table OR insufficient_privilege OR lock_not_available OR query_canceled THEN NULL;\n  END;`
   );
   return `DO $${tag}$
 BEGIN
@@ -4060,33 +4060,15 @@ export const REQUIRED_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "categoria_id",
     "categoria_slug",
     "categoria_path",
-    "quantita",
-    "consegna",
     "created_by_admin",
     "created_at",
-  ],
-  negozi: [
-    "id",
-    "owner_id",
-    "slug",
-    "nome",
-    "bio",
-    "logo_url",
-    "citta",
-    "provincia",
-    "tipo_venditore",
-    "telefono",
-    "email_contatto",
-    "attivo",
-    "created_at",
-    "updated_at",
   ],
   statistiche_sito: ["id", "count", "metadata", "updated_at"],
   recensioni: ["id", "richiesta_id", "azienda_id", "client_id", "client_name", "voto", "commento", "created_at"],
   offerte_lavoro: ["id", "titolo", "azienda_id", "owner_id", "attivo", "created_at"],
-  preferiti: ["user_id", "azienda_id", "created_at"],
-  preferiti_annunci: ["user_id", "annuncio_id", "created_at"],
-  password_reset_tokens: ["token", "email", "used", "expires_at", "created_at"],
+  preferiti: ["user_id", "azienda_id"],
+  preferiti_annunci: ["user_id", "annuncio_id"],
+  password_reset_tokens: ["token", "email", "used", "expires_at"],
   company_reviews: [
     "id",
     "azienda_id",
@@ -4257,6 +4239,27 @@ export function hasAllRequiredSchemaColumns(meta: NeonSchemaMeta): boolean {
     }
   }
   return true;
+}
+
+export function hasOptionalShopColumns(meta: NeonSchemaMeta | null | undefined): boolean {
+  if (!meta) return false;
+  return Boolean(
+    meta.negozi?.owner_id &&
+      meta.negozi?.slug &&
+      meta.negozi?.nome &&
+      meta.negozi?.tipo_venditore &&
+      meta.negozi?.attivo &&
+      meta.mercatino?.quantita &&
+      meta.mercatino?.consegna
+  );
+}
+
+export function hasOptionalTableColumn(
+  meta: NeonSchemaMeta | null | undefined,
+  table: string,
+  col: string
+): boolean {
+  return Boolean(meta?.[table]?.[col]);
 }
 
 export function resolveOrderCreatedAtExpr(

@@ -18,6 +18,8 @@ import PlatformReviewBox from "@/components/landing/PlatformReviewBox";
 const LINE_EASE = [0.22, 1, 0.36, 1];
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
 const APP_GESTIONALE_STANDBY = true;
+const ENABLE_GESTIONALE_STANDBY_BANNER =
+    String(import.meta.env.VITE_ENABLE_GESTIONALE_STANDBY_BANNER || "").trim().toLowerCase() === "true";
 const APP_GESTIONALE_STANDBY_MESSAGE =
     "App Gestionale in standby: accesso momentaneamente sospeso perché la registrazione di nuove aziende non è ancora attiva.";
 const HERO_IMG = "https://images.pexels.com/photos/6473978/pexels-photo-6473978.jpeg?auto=compress&cs=tinysrgb&w=1200";
@@ -424,55 +426,57 @@ export default function Hero() {
 
             <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-32 pb-16 sm:pb-24">
                 {/* Pulsante App Gestionale Mobile centrato sotto il menu di navigazione */}
-                <motion.div
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.6 }}
-                    className="mb-8 sm:mb-10 flex flex-col items-center justify-center gap-2"
-                    data-testid="hero-app-download-wrapper"
-                >
-                    {APP_GESTIONALE_STANDBY ? (
-                        <>
-                            <span title={APP_GESTIONALE_STANDBY_MESSAGE} className="inline-block cursor-not-allowed">
-                                <button
-                                    type="button"
-                                    disabled
-                                    aria-disabled="true"
-                                    title={APP_GESTIONALE_STANDBY_MESSAGE}
-                                    data-testid="hero-app-download-button"
-                                    className={appButtonClassName}
+                {(!APP_GESTIONALE_STANDBY || ENABLE_GESTIONALE_STANDBY_BANNER) && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.6 }}
+                        className="mb-8 sm:mb-10 flex flex-col items-center justify-center gap-2"
+                        data-testid="hero-app-download-wrapper"
+                    >
+                        {APP_GESTIONALE_STANDBY ? (
+                            <>
+                                <span title={APP_GESTIONALE_STANDBY_MESSAGE} className="inline-block cursor-not-allowed">
+                                    <button
+                                        type="button"
+                                        disabled
+                                        aria-disabled="true"
+                                        title={APP_GESTIONALE_STANDBY_MESSAGE}
+                                        data-testid="hero-app-download-button"
+                                        className={appButtonClassName}
+                                    >
+                                        {appButtonContent}
+                                    </button>
+                                </span>
+                                <p
+                                    className="text-xs text-slate-400 text-center max-w-md"
+                                    data-testid="hero-app-standby-note"
                                 >
-                                    {appButtonContent}
-                                </button>
-                            </span>
-                            <p
-                                className="text-xs text-slate-400 text-center max-w-md"
-                                data-testid="hero-app-standby-note"
+                                    {t.hero.appStandbyNote}
+                                </p>
+                            </>
+                        ) : isCompanyUser ? (
+                            <a
+                                href={APP_GESTIONALE_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid="hero-app-download-button"
+                                className={appButtonClassName}
                             >
-                                {t.hero.appStandbyNote}
-                            </p>
-                        </>
-                    ) : isCompanyUser ? (
-                        <a
-                            href={APP_GESTIONALE_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            data-testid="hero-app-download-button"
-                            className={appButtonClassName}
-                        >
-                            {appButtonContent}
-                        </a>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={handleAppInstallClick}
-                            data-testid="hero-app-download-button"
-                            className={appButtonClassName}
-                        >
-                            {appButtonContent}
-                        </button>
-                    )}
-                </motion.div>
+                                {appButtonContent}
+                            </a>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={handleAppInstallClick}
+                                data-testid="hero-app-download-button"
+                                className={appButtonClassName}
+                            >
+                                {appButtonContent}
+                            </button>
+                        )}
+                    </motion.div>
+                )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
                     {/* Colonna sinistra: testo + ricerca */}

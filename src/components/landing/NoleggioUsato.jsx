@@ -37,42 +37,101 @@ function BlockHeader({ eyebrow, title, text, perks, to, linkLabel }) {
     );
 }
 
-function Grid({ items, emptyText }) {
-    if (items === null) return <p className="mt-10 text-sm text-slate-500">Caricamento annunci…</p>;
+function Grid({ items, error, onRetry, emptyText }) {
+    if (items === null && !error) {
+        return <p className="mt-10 text-sm text-slate-500">Caricamento annunci…</p>;
+    }
     const listaSicura = Array.isArray(items) ? items : [];
-    if (listaSicura.length === 0) return <p className="mt-10 text-sm text-slate-500 border border-dashed border-white/10 rounded-2xl p-8 text-center">{emptyText}</p>;
+    if (listaSicura.length === 0 && error) {
+        return (
+            <div
+                role="status"
+                aria-live="polite"
+                className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-brand/30 bg-brand/5 p-6 text-sm text-slate-200"
+            >
+                <p>{error}</p>
+                <Button
+                    type="button"
+                    variant="outline"
+                    onClick={onRetry}
+                    className="rounded-full border-brand/40 bg-transparent text-brand hover:bg-brand hover:text-white shrink-0"
+                >
+                    Riprova
+                </Button>
+            </div>
+        );
+    }
+    if (listaSicura.length === 0) {
+        return (
+            <p className="mt-10 text-sm text-slate-500 border border-dashed border-white/10 rounded-2xl p-8 text-center">
+                {emptyText}
+            </p>
+        );
+    }
     return (
-        <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-            {listaSicura.map((a, i) => (
-                <AnnuncioCard key={a?.id || i} a={a} index={i} />
-            ))}
+        <div className="mt-10">
+            {error && (
+                <p role="status" aria-live="polite" className="mb-4 text-xs text-amber-300">
+                    {error}
+                </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                {listaSicura.map((a, i) => (
+                    <AnnuncioCard key={a?.id || i} a={a} index={i} />
+                ))}
+            </div>
         </div>
     );
+}
+
+function formatListingLoadError(err) {
+    const status = err?.response?.status;
+    if (status === 402) {
+        return "Catalogo temporaneamente non disponibile per limite richieste database. Riprova tra poco.";
+    }
+    if (status >= 500) {
+        return "Errore temporaneo nel caricamento degli annunci. Riprova tra qualche istante.";
+    }
+    return "Impossibile caricare gli annunci in questo momento. Verifica la connessione e riprova.";
 }
 
 export default function NoleggioUsato() {
     const [noleggio, setNoleggio] = useState(null);
     const [usato, setUsato] = useState(null);
+    const [noleggioError, setNoleggioError] = useState(null);
+    const [usatoError, setUsatoError] = useState(null);
 
     const loadListings = useCallback((isAlive = () => true) => {
         api.get("/annunci?tipo=noleggio&limit=4")
             .then(({ data }) => {
-                if (isAlive()) {
-                    setNoleggio(extractApiList(data).slice(0, 4));
-                }
+                if (!isAlive()) return;
+                setNoleggio(extractApiList(data).slice(0, 4));
+                setNoleggioError(null);
             })
-            .catch(() => {
-                if (isAlive()) setNoleggio([]);
+            .catch((err) => {
+                console.warn("[NoleggioUsato] Errore caricamento noleggio:", {
+                    status: err?.response?.status ?? null,
+                    detail: err?.response?.data?.detail ?? err?.message ?? "unknown",
+                });
+                if (!isAlive()) return;
+                setNoleggioError(formatListingLoadError(err));
+                setNoleggio((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : []));
             });
 
         api.get("/annunci?tipo=usato&limit=4")
             .then(({ data }) => {
-                if (isAlive()) {
-                    setUsato(extractApiList(data).slice(0, 4));
-                }
+                if (!isAlive()) return;
+                setUsato(extractApiList(data).slice(0, 4));
+                setUsatoError(null);
             })
-            .catch(() => {
-                if (isAlive()) setUsato([]);
+            .catch((err) => {
+                console.warn("[NoleggioUsato] Errore caricamento marketplace:", {
+                    status: err?.response?.status ?? null,
+                    detail: err?.response?.data?.detail ?? err?.message ?? "unknown",
+                });
+                if (!isAlive()) return;
+                setUsatoError(formatListingLoadError(err));
+                setUsato((prev) => (Array.isArray(prev) && prev.length > 0 ? prev : []));
             });
     }, []);
 
@@ -124,7 +183,12 @@ export default function NoleggioUsato() {
                         ]}
                         to="/noleggio" linkLabel="Vedi tutti i mezzi a noleggio"
                     />
-                    <Grid items={noleggio} emptyText="Nessun mezzo a noleggio pubblicato al momento." />
+                    <Grid
+                        items={noleggio}
+                        error={noleggioError}
+                        onRetry={() => loadListings()}
+                        emptyText="Nessun mezzo a noleggio pubblicato al momento."
+                    />
                 </div>
             </section>
 
@@ -141,7 +205,12 @@ export default function NoleggioUsato() {
                         ]}
                         to="/marketplace" linkLabel="Vedi tutto il Marketplace"
                     />
-                    <Grid items={usato} emptyText="Nessun articolo usato pubblicato al momento." />
+                    <Grid
+                        items={usato}
+                        error={usatoError}
+                        onRetry={() => loadListings()}
+                        emptyText="Nessun articolo usato pubblicato al momento."
+                    />
                     <motion.div {...fade} className="mt-10 flex flex-col sm:flex-row sm:items-center gap-4 rounded-2xl border border-brand/30 bg-brand/5 p-6">
                         <p className="flex-1 text-sm text-slate-300">
                             <span className="font-semibold text-white">Sei un'azienda iscritta?</span> Pubblica dalla tua dashboard i mezzi a noleggio e gli utensili usati: raggiungi privati e imprese della tua provincia.

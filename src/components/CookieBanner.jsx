@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/context/LanguageContext";
@@ -16,6 +16,7 @@ function hasStoredConsent() {
 export default function CookieBanner() {
     const [mounted, setMounted] = useState(false);
     const [closing, setClosing] = useState(false);
+    const closeTimerRef = useRef(null);
     const { t, localizePath } = useLanguage();
 
     useEffect(() => {
@@ -26,17 +27,40 @@ export default function CookieBanner() {
         return undefined;
     }, []);
 
-    const saveConsent = (choice) => {
+    useEffect(() => {
+        return () => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    const saveConsent = useCallback((choice) => {
+        if (closeTimerRef.current) return;
         try {
             localStorage.setItem(STORAGE_KEY, choice);
         } catch {
             // Ignora errori localStorage in ambienti restrittivi
         }
         setClosing(true);
-        setTimeout(() => {
+        closeTimerRef.current = setTimeout(() => {
+            closeTimerRef.current = null;
             setMounted(false);
         }, 300);
-    };
+    }, []);
+
+    useEffect(() => {
+        if (!mounted || closing) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                saveConsent("necessary");
+            }
+        };
+        document.addEventListener("keydown", onKeyDown);
+        return () => document.removeEventListener("keydown", onKeyDown);
+    }, [closing, mounted, saveConsent]);
 
     if (!mounted) return null;
 
@@ -63,7 +87,7 @@ export default function CookieBanner() {
                         <Link
                             to={localizePath("/privacy-policy")}
                             data-testid="cookie-banner-privacy-link"
-                            className="text-brand font-medium hover:underline"
+                            className="rounded-sm text-brand font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                             {t.cookie.privacyLink}
                         </Link>
@@ -71,7 +95,7 @@ export default function CookieBanner() {
                         <Link
                             to={localizePath("/cookie-policy")}
                             data-testid="cookie-banner-policy-link"
-                            className="text-slate-200 underline underline-offset-2 decoration-white/30 hover:text-brand transition-colors"
+                            className="rounded-sm text-slate-200 underline underline-offset-2 decoration-white/30 hover:text-brand transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                             {t.cookie.policyLink}
                         </Link>
@@ -85,7 +109,7 @@ export default function CookieBanner() {
                         variant="ghost"
                         asChild
                         data-testid="cookie-banner-manage-button"
-                        className="rounded-full text-slate-300 hover:text-white hover:bg-white/10 text-xs sm:text-sm px-4"
+                        className="rounded-full text-slate-300 hover:text-white hover:bg-white/10 text-xs sm:text-sm px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                     >
                         <Link to={localizePath("/cookie-policy")}>{t.cookie.manage}</Link>
                     </Button>
@@ -94,7 +118,7 @@ export default function CookieBanner() {
                         variant="outline"
                         data-testid="cookie-banner-necessary-button"
                         onClick={() => saveConsent("necessary")}
-                        className="rounded-full border-white/20 bg-navy/60 text-slate-200 hover:bg-white/10 hover:text-white hover:border-white/30 text-xs sm:text-sm font-semibold px-5"
+                        className="rounded-full border-white/20 bg-navy/60 text-slate-200 hover:bg-white/10 hover:text-white hover:border-white/30 text-xs sm:text-sm font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                     >
                         {t.cookie.reject}
                     </Button>
@@ -102,7 +126,7 @@ export default function CookieBanner() {
                         type="button"
                         data-testid="cookie-banner-accept-button"
                         onClick={() => saveConsent("accepted")}
-                        className="rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25 text-xs sm:text-sm px-6"
+                        className="rounded-full bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25 text-xs sm:text-sm px-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                     >
                         {t.cookie.accept}
                     </Button>

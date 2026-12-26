@@ -10,6 +10,9 @@ const OPEN_DELAY_MS = 2000;
 const RETRY_WHILE_TYPING_MS = 1500;
 const ALLOWED_PATHS = new Set(["/", "/marketplace"]);
 
+export const isShopPopupEnabled =
+    String(import.meta.env.VITE_ENABLE_SHOP_POPUP || "").trim().toLowerCase() === "true";
+
 const FOCUSABLE_SELECTOR =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -54,6 +57,10 @@ export default function FreeShopPopup() {
     }, []);
 
     useEffect(() => {
+        if (!isShopPopupEnabled) {
+            setOpen(false);
+            return;
+        }
         if (loading) return;
         if (user?.role === "admin") return;
 
@@ -143,7 +150,7 @@ export default function FreeShopPopup() {
         return () => document.removeEventListener("keydown", handleKeyDown);
     }, [dismiss, open]);
 
-    if (!open) return null;
+    if (!isShopPopupEnabled || !open) return null;
 
     return (
         <div

@@ -7,7 +7,7 @@ import { PREFIX_LANGS } from "@/lib/i18n";
 import Header, { scrollToSection } from "@/components/site/Header";
 import Footer from "@/components/site/Footer";
 import CookieBanner from "@/components/CookieBanner";
-import FreeShopPopup from "@/components/FreeShopPopup";
+import FreeShopPopup, { isShopPopupEnabled } from "@/components/FreeShopPopup";
 import SeoManager from "@/components/SeoManager";
 import Home from "@/pages/Home";
 import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
@@ -109,7 +109,7 @@ function PublicLayout() {
                 <Outlet />
             </main>
             <Footer />
-            <FreeShopPopup />
+            {isShopPopupEnabled && <FreeShopPopup />}
         </div>
     );
 }

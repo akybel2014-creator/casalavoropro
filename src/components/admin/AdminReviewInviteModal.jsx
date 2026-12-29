@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
     Ban,
@@ -9,6 +9,7 @@ import {
     Loader2,
     MessageCircle,
     RefreshCw,
+    RotateCcw,
     Sparkles,
     X,
 } from "lucide-react";
@@ -27,6 +28,8 @@ const STATUS_LABELS = {
 };
 
 const CANONICAL_SITE_ORIGIN = "https://casalavoropro.com";
+const LINK_PLACEHOLDER_TOKEN = "{link}";
+const SAMPLE_REVIEW_URL = `${CANONICAL_SITE_ORIGIN}/recensione/esempio-token`;
 
 function stripPreviewOrigin(raw) {
     return String(raw || "").replace(/https?:\/\/[a-z0-9.-]*pages\.dev/gi, CANONICAL_SITE_ORIGIN);
@@ -46,26 +49,68 @@ function getSafeExternalUrl(raw) {
     }
 }
 
+function buildDefaultInviteMessage({ locale, companyName, recipientName }) {
+    const azienda = String(companyName || "la nostra azienda").trim();
+    const nome = String(recipientName || "").trim();
+    const greetingSuffix = nome ? ` ${nome}` : "";
+
+    switch (locale) {
+        case "es":
+            return `Hola${greetingSuffix}, gracias por confiar en ${azienda}. Puedes dejarnos una breve resena directamente en este enlace (sin registro):\n${LINK_PLACEHOLDER_TOKEN}\n\nGracias por tu tiempo.`;
+        case "en":
+            return `Hello${greetingSuffix}, thank you for choosing ${azienda}. You can leave a short review directly at this link (no sign-up required):\n${LINK_PLACEHOLDER_TOKEN}\n\nThank you for your time.`;
+        case "pt":
+            return `Ola${greetingSuffix}, obrigado por escolher ${azienda}. Pode deixar uma breve avaliacao diretamente neste link (sem registo):\n${LINK_PLACEHOLDER_TOKEN}\n\nObrigado pelo seu tempo.`;
+        case "fr":
+            return `Bonjour${greetingSuffix}, merci d'avoir choisi ${azienda}. Vous pouvez nous laisser un court avis directement via ce lien (sans inscription):\n${LINK_PLACEHOLDER_TOKEN}\n\nMerci pour votre temps.`;
+        case "de":
+            return `Hallo${greetingSuffix}, vielen Dank, dass Sie sich fuer ${azienda} entschieden haben. Sie koennen uns direkt ueber diesen Link eine kurze Bewertung hinterlassen (ohne Anmeldung):\n${LINK_PLACEHOLDER_TOKEN}\n\nVielen Dank fuer Ihre Zeit.`;
+        case "it":
+        default:
+            return `Ciao${greetingSuffix}, grazie per aver scelto ${azienda}. Puoi lasciarci una breve recensione direttamente da questo link (senza registrazione):\n${LINK_PLACEHOLDER_TOKEN}\n\nGrazie per il tuo tempo.`;
+    }
+}
+
+function composeInviteMessage(templateText, reviewUrl) {
+    const cleanUrl = stripPreviewOrigin(reviewUrl).trim();
+    const rawTemplate = stripPreviewOrigin(templateText).trim();
+    if (!rawTemplate) return cleanUrl;
+    if (!cleanUrl) return rawTemplate;
+    if (/\{\{\s*link\s*\}\}|\{\s*link\s*\}/i.test(rawTemplate)) {
+        return rawTemplate.replace(/\{\{\s*link\s*\}\}|\{\s*link\s*\}/gi, cleanUrl);
+    }
+    if (rawTemplate.includes(cleanUrl)) {
+        return rawTemplate;
+    }
+    return `${rawTemplate}\n\n${cleanUrl}`;
+}
+
+function extractWhatsAppBase(phoneRaw, serverWhatsappUrl) {
+    const cleanedServer = stripPreviewOrigin(serverWhatsappUrl);
+    if (cleanedServer.includes("wa.me/")) {
+        const prefix = cleanedServer.split("?")[0];
+        if (prefix && prefix !== "https://wa.me/") {
+            return prefix;
+        }
+    }
+    const digits = String(phoneRaw || "").replace(/\D+/g, "");
+    if (!digits) return "https://wa.me/";
+    const normalized = digits.length === 10 && digits.startsWith("3") ? `39${digits}` : digits;
+    return `https://wa.me/${normalized}`;
+}
+
 function normalizeInviteShareResult(data) {
     if (!data || typeof data !== "object") return data;
     const reviewUrl = stripPreviewOrigin(data.review_url);
     const whatsappMessage = stripPreviewOrigin(data.whatsapp_message);
     const encoded = encodeURIComponent(whatsappMessage);
-    let whatsappUrl = stripPreviewOrigin(data.whatsapp_url);
-    let whatsappShareAnyUrl = stripPreviewOrigin(data.whatsapp_share_any_url);
-    if (whatsappUrl.includes("wa.me/")) {
-        const prefix = whatsappUrl.split("?")[0];
-        whatsappUrl = `${prefix}?text=${encoded}`;
-    } else {
-        whatsappUrl = `https://wa.me/?text=${encoded}`;
-    }
-    whatsappShareAnyUrl = `https://wa.me/?text=${encoded}`;
+    const waBase = extractWhatsAppBase("", data.whatsapp_url);
     return {
         ...data,
         review_url: reviewUrl,
         whatsapp_message: whatsappMessage,
-        whatsapp_url: whatsappUrl,
-        whatsapp_share_any_url: whatsappShareAnyUrl,
+        whatsapp_url: `${waBase}?text=${encoded}`,
+        whatsapp_share_any_url: `https://wa.me/?text=${encoded}`,
     };
 }
 
@@ -81,6 +126,8 @@ export default function AdminReviewInviteModal({
     const [expiresInDays, setExpiresInDays] = useState("30");
     const [maxUses, setMaxUses] = useState("1");
     const [consentVerified, setConsentVerified] = useState(true);
+    const [customMessage, setCustomMessage] = useState("");
+    const [hasCustomEdit, setHasCustomEdit] = useState(false);
 
     const [creating, setCreating] = useState(false);
     const [createdResult, setCreatedResult] = useState(null);
@@ -91,6 +138,7 @@ export default function AdminReviewInviteModal({
     const [revokingId, setRevokingId] = useState(null);
 
     const companyId = String(company?.id || "").trim();
+    const companyName = String(company?.nome || "").trim();
 
     const loadInvites = useCallback(async () => {
         if (!companyId) return;
@@ -117,10 +165,50 @@ export default function AdminReviewInviteModal({
         setCreatedResult(null);
         setRecipientName("");
         setPhone(String(company?.whatsapp || company?.telefono || "").trim());
+        setHasCustomEdit(false);
+        setCustomMessage(
+            buildDefaultInviteMessage({
+                locale: "it",
+                companyName: company?.nome || "",
+                recipientName: "",
+            })
+        );
         loadInvites();
     }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    useEffect(() => {
+        if (hasCustomEdit) return;
+        setCustomMessage(
+            buildDefaultInviteMessage({
+                locale,
+                companyName,
+                recipientName,
+            })
+        );
+    }, [locale, companyName, recipientName, hasCustomEdit]);
+
+    const previewReviewUrl = createdResult?.review_url || SAMPLE_REVIEW_URL;
+    const composedPreviewMessage = useMemo(
+        () => composeInviteMessage(customMessage, previewReviewUrl),
+        [customMessage, previewReviewUrl]
+    );
+    const composedFinalMessage = useMemo(
+        () => (createdResult?.review_url ? composeInviteMessage(customMessage, createdResult.review_url) : ""),
+        [customMessage, createdResult?.review_url]
+    );
+
     if (!company) return null;
+
+    const handleResetDefaultMessage = () => {
+        setHasCustomEdit(false);
+        setCustomMessage(
+            buildDefaultInviteMessage({
+                locale,
+                companyName,
+                recipientName,
+            })
+        );
+    };
 
     const handleCopy = async (text, label) => {
         try {
@@ -183,8 +271,11 @@ export default function AdminReviewInviteModal({
     };
 
     const safeReviewUrl = getSafeExternalUrl(createdResult?.review_url);
-    const safeWhatsappUrl = getSafeExternalUrl(createdResult?.whatsapp_url);
-    const safeWhatsappShareAnyUrl = getSafeExternalUrl(createdResult?.whatsapp_share_any_url);
+    const activeMessageForShare = createdResult?.review_url ? composedFinalMessage : composedPreviewMessage;
+    const encodedActiveMessage = encodeURIComponent(activeMessageForShare);
+    const waBase = extractWhatsAppBase(phone, createdResult?.whatsapp_url);
+    const safeWhatsappUrl = getSafeExternalUrl(`${waBase}?text=${encodedActiveMessage}`);
+    const safeWhatsappShareAnyUrl = getSafeExternalUrl(`https://wa.me/?text=${encodedActiveMessage}`);
 
     return (
         <div
@@ -293,6 +384,66 @@ export default function AdminReviewInviteModal({
                             </div>
                         </div>
 
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <Label htmlFor="ri-custom-message" className="text-slate-300 text-xs">
+                                    Messaggio di invito personalizzato
+                                </Label>
+                                <button
+                                    type="button"
+                                    onClick={handleResetDefaultMessage}
+                                    data-testid="admin-review-invite-reset-message"
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-brand transition-colors"
+                                >
+                                    <RotateCcw className="h-3 w-3" />
+                                    Ripristina predefinito
+                                </button>
+                            </div>
+                            <Textarea
+                                id="ri-custom-message"
+                                rows={4}
+                                maxLength={1200}
+                                value={customMessage}
+                                onChange={(e) => {
+                                    setHasCustomEdit(true);
+                                    setCustomMessage(e.target.value);
+                                }}
+                                placeholder="Scrivi il messaggio per il cliente. Usa {link} dove vuoi inserire il link recensione."
+                                data-testid="admin-review-invite-custom-message"
+                                className="bg-navy border-white/15 text-slate-100 text-xs"
+                            />
+                            <p className="text-[11px] text-slate-400">
+                                Usa <span className="font-mono text-slate-200">{LINK_PLACEHOLDER_TOKEN}</span> nel testo per posizionare il link <span className="font-mono text-slate-300">/recensione/:token</span>; se lo ometti viene aggiunto in fondo automaticamente.
+                            </p>
+                        </div>
+
+                        {!createdResult && (
+                            <div
+                                className="rounded-2xl border border-white/10 bg-navy/60 p-3.5 space-y-2"
+                                data-testid="admin-review-invite-draft-preview"
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                        Anteprima messaggio (con link di esempio)
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => handleCopy(composedPreviewMessage, "Messaggio di anteprima")}
+                                        data-testid="admin-review-invite-copy-draft"
+                                        className="h-7 px-2 text-[11px] text-slate-300 hover:text-white gap-1"
+                                    >
+                                        <Copy className="h-3 w-3" />
+                                        Copia anteprima
+                                    </Button>
+                                </div>
+                                <p className="text-xs text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+                                    {composedPreviewMessage}
+                                </p>
+                            </div>
+                        )}
+
                         <label className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-navy/60 px-3.5 py-2.5 text-xs text-slate-300 cursor-pointer">
                             <input
                                 type="checkbox"
@@ -316,7 +467,7 @@ export default function AdminReviewInviteModal({
                             ) : (
                                 <Sparkles className="h-4 w-4" />
                             )}
-                            {creating ? "Generazione…" : "Genera link e testo WhatsApp"}
+                            {creating ? "Generazione…" : "Genera link e messaggio"}
                         </Button>
                     </form>
 
@@ -344,12 +495,12 @@ export default function AdminReviewInviteModal({
 
                             <div className="space-y-1.5">
                                 <Label className="text-[11px] uppercase tracking-wider text-slate-300">
-                                    Testo pronto per WhatsApp
+                                    Anteprima messaggio completo con link
                                 </Label>
                                 <Textarea
                                     readOnly
                                     rows={4}
-                                    value={createdResult.whatsapp_message || ""}
+                                    value={composedFinalMessage}
                                     data-testid="admin-review-invite-message"
                                     className="bg-navy border-white/15 text-slate-100 text-xs"
                                 />
@@ -381,18 +532,19 @@ export default function AdminReviewInviteModal({
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        onClick={() => handleCopy(createdResult.whatsapp_message, "Testo WhatsApp")}
+                                        onClick={() => handleCopy(composedFinalMessage, "Messaggio")}
                                         data-testid="admin-review-invite-copy-message"
                                         className="rounded-xl border-white/15 bg-navy-800 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 gap-1.5"
                                     >
                                         <Copy className="h-3.5 w-3.5 text-emerald-300" />
-                                        Copia testo WhatsApp
+                                        Copia messaggio
                                     </Button>
                                     {safeWhatsappUrl && (
                                         <a
                                             href={safeWhatsappUrl}
                                             target="_blank"
                                             rel="noopener noreferrer"
+                                            data-testid="admin-review-invite-whatsapp-link"
                                             className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 h-8 gap-1.5 transition-colors"
                                         >
                                             <MessageCircle className="h-3.5 w-3.5" />
@@ -413,7 +565,7 @@ export default function AdminReviewInviteModal({
                                         )}
                                 </div>
                                 <p className="text-[11px] text-slate-400 pt-0.5">
-                                    Per un test sicuro, apri il link senza inviare il modulo e poi clicca <span className="text-slate-200 font-medium">Revoca</span> in &ldquo;Inviti generati&rdquo; per invalidarlo subito.
+                                    Ogni modifica al campo messaggio qui sopra aggiorna subito questa anteprima, il pulsante Copia messaggio e il link WhatsApp. Per un test sicuro, apri il link senza inviare il modulo e poi clicca <span className="text-slate-200 font-medium">Revoca</span> in &ldquo;Inviti generati&rdquo;.
                                 </p>
                             </div>
                         </div>

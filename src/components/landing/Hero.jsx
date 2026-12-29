@@ -211,9 +211,7 @@ export default function Hero() {
     const totalRecensioni = heroStats ? heroStats.totalRecensioni : aziende.reduce((s, a) => s + (a.recensioni || 0), 0);
     const rated = aziende.filter((a) => (a.rating || 0) > 0);
     const avgRating = heroStats
-        ? heroStats.totalRecensioni > 0 && heroStats.avgRating && heroStats.avgRating > 0
-            ? heroStats.avgRating
-            : 4.8
+        ? Number(heroStats.avgRating) || 4.8
         : rated.length
             ? rated.reduce((s, a) => s + (a.rating || 0), 0) / rated.length
             : 4.8;
@@ -671,7 +669,7 @@ export default function Hero() {
                                     {[1, 2, 3, 4, 5].map((n) => (
                                         <Star key={n} className={`h-4 w-4 ${n <= Math.round(avgRating) ? "text-brand fill-current" : "text-slate-600"}`} />
                                     ))}
-                                    <span className="ml-1.5 text-sm font-bold text-white">{Number(avgRating).toFixed(1)}</span>
+                                    <span className="ml-1.5 text-sm font-bold text-white">{avgRating.toFixed(1)}</span>
                                 </div>
                                 <p className="text-xs text-slate-400">
                                     {verifiedCount === 1 ? t.hero.verifiedSingular : `${verifiedCount} ${t.hero.verifiedPlural}`}{` · ${totalRecensioni} ${totalRecensioni === 1 ? t.hero.reviewSingular : t.hero.reviewPlural}`}

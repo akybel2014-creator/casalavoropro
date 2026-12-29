@@ -8,11 +8,11 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /payment
 Disallow: /payment/
-Disallow: /nuova-richiesta
+Disallow: /api/
+Disallow: /reset-password
 Disallow: /cambia-password
 Disallow: /imposta-password
-Disallow: /reset-password
+Disallow: /nuova-richiesta
 Disallow: /r/
-Disallow: /api/
 
 Sitemap: https://casalavoropro.com/sitemap.xml

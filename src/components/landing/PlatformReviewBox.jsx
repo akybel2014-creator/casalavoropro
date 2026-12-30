@@ -4,16 +4,13 @@ import { toast } from "sonner";
 import { Loader2, Lock, LogIn, MessageSquarePlus, ShieldCheck, Star, UserPlus } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { formatRelativePeriod } from "@/components/ReviewCard";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 export default function PlatformReviewBox() {
     const { user, loading: authLoading } = useAuth();
-    const [reviews, setReviews] = useState([]);
     const [total, setTotal] = useState(0);
     const [averageRating, setAverageRating] = useState(0);
-    const [loadingReviews, setLoadingReviews] = useState(true);
 
     const [formOpen, setFormOpen] = useState(false);
     const [rating, setRating] = useState(null);
@@ -25,18 +22,13 @@ export default function PlatformReviewBox() {
         api.get("/platform-reviews?limit=6")
             .then(({ data }) => {
                 if (!alive) return;
-                setReviews(Array.isArray(data?.items) ? data.items : []);
                 setTotal(Number(data?.total ?? 0));
                 setAverageRating(Number(data?.average_rating ?? 0));
             })
             .catch(() => {
                 if (!alive) return;
-                setReviews([]);
                 setTotal(0);
                 setAverageRating(0);
-            })
-            .finally(() => {
-                if (alive) setLoadingReviews(false);
             });
         return () => {
             alive = false;
@@ -70,10 +62,6 @@ export default function PlatformReviewBox() {
                 comment: cleanComment,
             });
             if (data?.item) {
-                setReviews((prev) => {
-                    const nextList = [data.item, ...prev].slice(0, 6);
-                    return nextList;
-                });
                 const nextTotal = total + 1;
                 const nextAvg =
                     nextTotal > 0
@@ -234,48 +222,6 @@ export default function PlatformReviewBox() {
                         </Button>
                     </div>
                 </form>
-            )}
-
-            {!loadingReviews && reviews.length > 0 && (
-                <div
-                    className="mt-5 pt-4 border-t border-white/10 grid grid-cols-1 md:grid-cols-3 gap-3.5"
-                    data-testid="platform-reviews-list"
-                >
-                    {reviews.slice(0, 3).map((item) => (
-                        <article
-                            key={item.id}
-                            data-testid={`platform-review-card-${item.id}`}
-                            className="rounded-xl border border-white/10 bg-navy/75 p-4 flex flex-col justify-between gap-2.5"
-                        >
-                            <div>
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-0.5">
-                                        {[1, 2, 3, 4, 5].map((s) => (
-                                            <Star
-                                                key={s}
-                                                className={`h-3.5 w-3.5 ${
-                                                    s <= Number(item.rating || 0)
-                                                        ? "text-brand fill-current"
-                                                        : "text-slate-600"
-                                                }`}
-                                            />
-                                        ))}
-                                    </div>
-                                    <span className="text-[11px] text-slate-400">
-                                        {formatRelativePeriod(item.created_at)}
-                                    </span>
-                                </div>
-                                <p className="mt-2 text-xs sm:text-sm text-slate-200 leading-relaxed max-h-[110px] overflow-y-auto pr-1.5 review-scroll whitespace-pre-line">
-                                    {item.comment}
-                                </p>
-                            </div>
-                            <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-semibold text-white truncate">{item.author_name}</span>
-                                <span className="text-brand shrink-0">{item.author_label}</span>
-                            </div>
-                        </article>
-                    ))}
-                </div>
             )}
         </div>
     );

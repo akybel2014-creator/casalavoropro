@@ -54,7 +54,7 @@ export default function Header() {
 
     const navItems = NAV_ITEMS;
     const primaryNavItems = navItems.filter((item) => item.primary);
-    const secondaryNavItems = navItems.filter((item) => !item.primary);
+    const secondaryNavItems = navItems.filter((item) => !item.primary && item.key !== "free");
 
     useEffect(() => {
         if (authLoading || !user?.id) {
@@ -151,9 +151,11 @@ export default function Header() {
     return (
         <header
             className={`fixed top-0 inset-x-0 z-50 overflow-x-clip transition-all duration-300 border-b ${
-                scrolled
-                    ? "bg-navy/85 backdrop-blur-xl border-white/10 shadow-2xl"
-                    : "bg-navy/40 backdrop-blur-md border-white/5"
+                open
+                    ? "bg-navy border-white/15 shadow-2xl"
+                    : scrolled
+                      ? "bg-navy/90 backdrop-blur-xl border-white/10 shadow-2xl"
+                      : "bg-navy/75 backdrop-blur-md border-white/10"
             }`}
         >
             <LaunchBanner />
@@ -164,7 +166,7 @@ export default function Header() {
                             <Logo />
                         </Link>
 
-                        <nav className="hidden xl:flex items-center gap-1.5 2xl:gap-2.5 min-w-0">
+                        <nav className="hidden xl:flex items-center gap-1 2xl:gap-2.5 min-w-0">
                             {primaryNavItems.map((item) => {
                                 const isActive = !item.to.includes("#") && strippedPath === item.to;
                                 const label = t.nav[item.key];
@@ -175,10 +177,10 @@ export default function Header() {
                                         href={href}
                                         data-testid={item.id}
                                         onClick={(e) => onNavClick(e, item.to)}
-                                        className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                                        className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/70 ${
                                             isActive
-                                                ? "text-brand bg-brand/10"
-                                                : "text-slate-300 hover:text-white hover:bg-white/5"
+                                                ? "text-brand bg-brand/15"
+                                                : "text-slate-200 hover:text-white hover:bg-white/10 active:bg-brand/15 active:text-brand"
                                         }`}
                                     >
                                         {label}
@@ -186,17 +188,16 @@ export default function Header() {
                                 );
                             })}
                         </nav>
-
-                        <Link
-                            to={localizePath("/gratuito")}
-                            data-testid="header-free-badge"
-                            className="hidden sm:inline-flex items-center rounded-full border border-brand/50 bg-brand/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-brand hover:bg-brand/25 transition-colors whitespace-nowrap shrink-0"
-                        >
-                            100% GRATUITO
-                        </Link>
                     </div>
 
                     <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
+                        <Link
+                            to={localizePath("/gratuito")}
+                            data-testid="header-free-badge"
+                            className="inline-flex items-center rounded-full border border-brand/50 bg-brand/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-brand hover:bg-brand/25 active:bg-brand/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors whitespace-nowrap shrink-0"
+                        >
+                            100% GRATUITO
+                        </Link>
                         <LanguageSwitcher compact testId="header-language-switcher" />
                         {user ? (
                             <>
@@ -251,38 +252,96 @@ export default function Header() {
                     </div>
 
                     <div className="xl:hidden flex items-center gap-2 shrink-0">
+                        <Link
+                            to={localizePath("/gratuito")}
+                            data-testid="header-free-badge-tablet"
+                            className="hidden sm:inline-flex items-center rounded-full border border-brand/50 bg-brand/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-brand hover:bg-brand/25 active:bg-brand/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors whitespace-nowrap shrink-0"
+                        >
+                            100% GRATUITO
+                        </Link>
                         <LanguageSwitcher compact testId="header-language-switcher-mobile" />
                         <button
+                            type="button"
                             data-testid="header-mobile-toggle"
-                            className="p-2 text-slate-200 rounded-lg hover:bg-white/10"
+                            aria-expanded={open}
+                            aria-controls="header-mobile-drawer"
                             aria-label={t.auth.openMenu}
                             onClick={() => setOpen((v) => !v)}
+                            className={`p-2 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                                open
+                                    ? "border-brand/60 bg-brand/15 text-brand"
+                                    : "border-white/15 bg-navy-700 text-slate-100 hover:bg-white/10 hover:text-white hover:border-brand/50 active:bg-brand/15 active:text-brand"
+                            }`}
                         >
-                            {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+                            {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
                         </button>
                     </div>
                 </div>
             </div>
 
-            <div className="border-t border-white/10 bg-navy/35">
+            <div className={`border-t border-white/10 ${open ? "bg-navy-700/80" : "bg-navy-700/50"}`}>
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <nav
-                        aria-label="Navigazione secondaria"
-                        data-testid="header-secondary-nav"
-                        className="flex flex-wrap items-center gap-x-2 sm:gap-x-4 gap-y-1 py-1.5"
-                    >
-                        {secondaryNavItems.map((item) => {
+                    <div className="flex items-center justify-between xl:justify-start gap-3 2xl:gap-4 min-w-0">
+                        <div
+                            className="hidden xl:block shrink-0 invisible select-none pointer-events-none h-0 overflow-hidden"
+                            aria-hidden="true"
+                        >
+                            <Logo />
+                        </div>
+                        <nav
+                            aria-label="Navigazione secondaria"
+                            data-testid="header-secondary-nav"
+                            className="flex flex-wrap items-center gap-x-1 2xl:gap-x-2.5 gap-y-1 py-1.5 min-w-0"
+                        >
+                            {secondaryNavItems.map((item) => {
+                                const isActive = !item.to.includes("#") && strippedPath === item.to;
+                                return (
+                                    <a
+                                        key={item.id}
+                                        href={localizePath(item.to)}
+                                        data-testid={item.id}
+                                        onClick={(e) => onNavClick(e, item.to)}
+                                        className={`px-2 py-1 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/70 ${
+                                            isActive
+                                                ? "text-brand bg-brand/15"
+                                                : "text-slate-200 hover:text-white hover:bg-white/10 active:bg-brand/15 active:text-brand"
+                                        }`}
+                                    >
+                                        {t.nav[item.key]}
+                                    </a>
+                                );
+                            })}
+                        </nav>
+                        <Link
+                            to={localizePath("/gratuito")}
+                            data-testid="header-free-badge-mobile"
+                            className="sm:hidden inline-flex items-center rounded-full border border-brand/50 bg-brand/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand hover:bg-brand/25 active:bg-brand/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand transition-colors whitespace-nowrap shrink-0"
+                        >
+                            100% GRATUITO
+                        </Link>
+                    </div>
+                </div>
+            </div>
+
+            {open && (
+                <div
+                    id="header-mobile-drawer"
+                    data-testid="header-mobile-drawer"
+                    className="xl:hidden relative z-50 border-t border-white/15 bg-navy text-slate-100 shadow-2xl px-4 pb-6 pt-3 max-h-[calc(100dvh-132px)] overflow-y-auto overscroll-contain"
+                >
+                    <nav aria-label="Menu mobile" className="flex flex-col gap-0.5">
+                        {navItems.map((item) => {
                             const isActive = !item.to.includes("#") && strippedPath === item.to;
                             return (
                                 <a
                                     key={item.id}
                                     href={localizePath(item.to)}
-                                    data-testid={item.id}
+                                    data-testid={`${item.id}-mobile`}
                                     onClick={(e) => onNavClick(e, item.to)}
-                                    className={`px-2 py-1 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                                    className={`px-3 py-3 text-base font-medium rounded-lg border-b border-white/10 last:border-b-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                                         isActive
-                                            ? "text-brand bg-brand/10"
-                                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                                            ? "bg-brand/15 text-brand border-l-2 border-l-brand border-b-white/10"
+                                            : "text-slate-100 hover:bg-white/10 hover:text-white active:bg-brand/15 active:text-brand"
                                     }`}
                                 >
                                     {t.nav[item.key]}
@@ -290,31 +349,16 @@ export default function Header() {
                             );
                         })}
                     </nav>
-                </div>
-            </div>
-
-            {open && (
-                <div className="xl:hidden relative z-50 border-t border-white/10 bg-navy/95 backdrop-blur-xl px-4 pb-6 pt-3">
-                    <nav className="flex flex-col">
-                        {navItems.map((item) => (
-                            <a
-                                key={item.id}
-                                href={localizePath(item.to)}
-                                data-testid={`${item.id}-mobile`}
-                                onClick={(e) => onNavClick(e, item.to)}
-                                className="px-3 py-3 text-base font-medium text-slate-200 hover:text-white border-b border-white/5"
-                            >
-                                {t.nav[item.key]}
-                            </a>
-                        ))}
-                    </nav>
-                    <div className="mt-4 flex gap-3">
+                    <div className="mt-4 pt-4 border-t border-white/10 flex gap-3">
                         {user ? (
                             <>
                                 <Button
-                                    className="flex-1 rounded-full bg-brand hover:bg-brand-dark text-white"
+                                    className="flex-1 rounded-full bg-gradient-to-r from-brand-dark via-brand to-brand-amber hover:brightness-110 active:brightness-95 text-white font-semibold shadow-lg shadow-brand/25 focus-visible:ring-2 focus-visible:ring-brand"
                                     data-testid="header-dashboard-button-mobile"
-                                    onClick={() => navigate(localizePath(dashboardPathFor(user.role)))}
+                                    onClick={() => {
+                                        setOpen(false);
+                                        navigate(localizePath(dashboardPathFor(user.role)));
+                                    }}
                                 >
                                     {user.role === "admin"
                                         ? t.auth.dashboardAdmin
@@ -322,7 +366,7 @@ export default function Header() {
                                           ? t.auth.dashboardCompany
                                           : t.auth.dashboardPrivate}
                                     {unread > 0 && (
-                                        <span data-testid="unread-badge-header-mobile" className="ml-1 inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-white/20 text-white text-[11px] font-bold">
+                                        <span data-testid="unread-badge-header-mobile" className="ml-1 inline-flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-navy text-white border border-white/25 text-[11px] font-bold">
                                             {unread}
                                         </span>
                                     )}
@@ -330,18 +374,36 @@ export default function Header() {
                                 <Button
                                     variant="outline"
                                     data-testid="header-logout-button-mobile"
-                                    className="rounded-full border-white/20 text-white hover:bg-white/10 px-5"
-                                    onClick={() => logout()}
+                                    className="rounded-full border-white/25 bg-navy-700 text-slate-100 hover:bg-white/10 hover:text-white hover:border-white/40 active:bg-white/15 focus-visible:ring-2 focus-visible:ring-brand px-5"
+                                    onClick={() => {
+                                        setOpen(false);
+                                        logout();
+                                    }}
                                 >
                                     <LogOut className="h-4 w-4 mr-2" /> {t.auth.logout}
                                 </Button>
                             </>
                         ) : (
                             <>
-                                <Button variant="outline" className="flex-1 rounded-full border-white/20 text-white hover:bg-white/10" onClick={() => navigate(localizePath("/login"))}>
+                                <Button
+                                    variant="outline"
+                                    data-testid="header-login-button-mobile"
+                                    className="flex-1 rounded-full border-white/25 bg-navy-700 text-slate-100 hover:bg-white/10 hover:text-white hover:border-white/40 active:bg-white/15 focus-visible:ring-2 focus-visible:ring-brand"
+                                    onClick={() => {
+                                        setOpen(false);
+                                        navigate(localizePath("/login"));
+                                    }}
+                                >
                                     {t.auth.login}
                                 </Button>
-                                <Button className="flex-1 rounded-full bg-brand hover:bg-brand-dark text-white" onClick={() => navigate(localizePath("/registrati"))}>
+                                <Button
+                                    data-testid="header-register-button-mobile"
+                                    className="flex-1 rounded-full bg-gradient-to-r from-brand-dark via-brand to-brand-amber hover:brightness-110 active:brightness-95 text-white font-semibold shadow-lg shadow-brand/25 focus-visible:ring-2 focus-visible:ring-brand"
+                                    onClick={() => {
+                                        setOpen(false);
+                                        navigate(localizePath("/registrati"));
+                                    }}
+                                >
                                     {t.auth.register}
                                 </Button>
                             </>

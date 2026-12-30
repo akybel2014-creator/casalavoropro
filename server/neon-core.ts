@@ -345,6 +345,69 @@ export const SERVICE_CATEGORY_CATALOG_CORE: ReadonlyArray<{
     ],
   },
   {
+    slug: "progettazione-e-direzione-lavori",
+    name: "Progettazione e direzione lavori",
+    subcategories: [
+      "Architetti",
+      "Ingegneri civili e strutturali",
+      "Ingegneri edili",
+      "Geometri",
+      "Periti edili",
+      "Interior designer / Arredatori d'interni",
+      "Progettisti del verde / Paesaggisti",
+    ],
+  },
+  {
+    slug: "catasto-rilievi-e-pratiche",
+    name: "Catasto, rilievi e pratiche",
+    subcategories: [
+      "Pratiche edilizie e CILA / SCIA / Permessi",
+      "Catasto e volture catastali",
+      "Rilievi topografici e laser scanner",
+      "Droni per ispezioni e rilievi",
+      "Frazionamenti e riconfinazioni",
+      "Stime immobiliari e perizie di parte",
+      "Consulenze tecniche (CTP)",
+      "Accatastamenti e planimetrie",
+    ],
+  },
+  {
+    slug: "impianti-energia-e-certificazioni",
+    name: "Impianti, energia e certificazioni",
+    subcategories: [
+      "Certificazioni energetiche (APE)",
+      "Termotecnici / Ingegneri energetici",
+      "Diagnosi energetiche e riqualificazione",
+      "Progettazione impianti elettrici",
+      "Progettazione impianti idrici e termoidraulici",
+      "Collaudi e verifiche impianti",
+      "Consulenti fotovoltaico e comunità energetiche",
+    ],
+  },
+  {
+    slug: "sicurezza-acustica-e-norme",
+    name: "Sicurezza, acustica e norme",
+    subcategories: [
+      "Coordinatori della sicurezza (CSP / CSE)",
+      "Piani di sicurezza e cantieri (PSC / POS)",
+      "Tecnici competenti in acustica",
+      "Prevenzione incendi e pratiche VV.F.",
+      "Geologi e indagini geognostiche",
+      "Collaudatori statici e strutturali",
+      "Direzione lavori e contabilità di cantiere",
+    ],
+  },
+  {
+    slug: "consulenza-operativa-e-bonus",
+    name: "Consulenza operativa e bonus",
+    subcategories: [
+      "Pratiche detrazioni e bonus edilizi",
+      "Computi metrici e capitolati",
+      "Gestione appalti e verifica fornitori",
+      "Due diligence tecnico-immobiliare",
+    ],
+  },
+  {
     slug: "architetti",
     name: "Architetti",
     subcategories: [
@@ -827,6 +890,108 @@ export const CATEGORY_SYNONYMS_SERVER: Record<string, string[]> = {
     "Formazione",
     "Formazione professionale",
     "Corsi di sicurezza",
+  ],
+  "Progettazione e direzione lavori": [
+    "Progettazione e direzione lavori",
+    "Architetti",
+    "Architetto",
+    "Ingegneri civili e strutturali",
+    "Ingegnere civile",
+    "Ingegnere strutturale",
+    "Ingegneri edili",
+    "Ingegnere edile",
+    "Geometri",
+    "Geometra",
+    "Periti edili",
+    "Perito edile",
+    "Interior designer / Arredatori d'interni",
+    "Interior designer",
+    "Arredatore d'interni",
+    "Progettisti del verde / Paesaggisti",
+    "Paesaggista",
+    "Tecnici & Pratiche Edilizie",
+  ],
+  "Catasto, rilievi e pratiche": [
+    "Catasto, rilievi e pratiche",
+    "Pratiche edilizie e CILA / SCIA / Permessi",
+    "Pratiche edilizie",
+    "CILA",
+    "SCIA",
+    "Catasto e volture catastali",
+    "Catasto",
+    "Volture catastali",
+    "Rilievi topografici e laser scanner",
+    "Topografo",
+    "Droni per ispezioni e rilievi",
+    "Frazionamenti e riconfinazioni",
+    "Stime immobiliari e perizie di parte",
+    "Consulenze tecniche (CTP)",
+    "CTP",
+    "Accatastamenti e planimetrie",
+    "DOCFA",
+    "Tecnici & Pratiche Edilizie",
+  ],
+  "Impianti, energia e certificazioni": [
+    "Impianti, energia e certificazioni",
+    "Impianti: progettazione, energia e certificazioni",
+    "Certificazioni energetiche (APE)",
+    "APE",
+    "Termotecnici / Ingegneri energetici",
+    "Termotecnico",
+    "Ingegnere energetico",
+    "Diagnosi energetiche e riqualificazione",
+    "Progettazione impianti elettrici",
+    "Progettazione impianti idrici e termoidraulici",
+    "Collaudi e verifiche impianti",
+    "Consulenti fotovoltaico e comunità energetiche",
+    "Comunità energetiche",
+    "Tecnici & Pratiche Edilizie",
+  ],
+  "Sicurezza, acustica e norme": [
+    "Sicurezza, acustica e norme",
+    "Coordinatori della sicurezza (CSP / CSE)",
+    "CSP",
+    "CSE",
+    "Piani di sicurezza e cantieri (PSC / POS)",
+    "PSC",
+    "POS",
+    "Tecnici competenti in acustica",
+    "Prevenzione incendi e pratiche VV.F.",
+    "VV.F.",
+    "Geologi e indagini geognostiche",
+    "Geologo",
+    "Collaudatori statici e strutturali",
+    "Direzione lavori e contabilità di cantiere",
+    "Direzione lavori",
+    "Tecnici & Pratiche Edilizie",
+  ],
+  "Consulenza operativa e bonus": [
+    "Consulenza operativa e bonus",
+    "Pratiche detrazioni e bonus edilizi",
+    "Bonus edilizi",
+    "Detrazioni fiscali",
+    "ENEA",
+    "Computi metrici e capitolati",
+    "Computo metrico",
+    "Gestione appalti e verifica fornitori",
+    "Due diligence tecnico-immobiliare",
+    "Due diligence immobiliare",
+    "Tecnici & Pratiche Edilizie",
+  ],
+  "Legale e Avvocati": [
+    "Legale e Avvocati",
+    "Avvocato",
+    "Studio legale",
+    "Avvocato civilista",
+    "Avvocato penalista",
+    "Avvocato del lavoro",
+    "Avvocato amministrativista",
+    "Avvocato tributarista / fiscale",
+    "Diritto immobiliare e locazioni",
+    "Diritto condominiale",
+    "Recupero crediti e contrattualistica",
+    "Risarcimento danni e infortunistica",
+    "Consulenza legale per imprese e appalti",
   ],
   Architetti: ["Architetti", "Architetto", "Studio di architettura", "Architetto / Interior Designer"],
   Geometri: ["Geometri", "Geometra", "Studio geometra", "Pratiche edilizie"],
@@ -2253,7 +2418,7 @@ const SOTTOCATEGORIE_SERVIZI_SEED_SQL = (() => {
   });
   return `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
 VALUES ${rows.join(", ")}
-ON CONFLICT (slug) DO NOTHING`;
+ON CONFLICT DO NOTHING`;
 })();
 
 const CATEGORIE_PRODOTTI_SEED_SQL = (() => {
@@ -3472,23 +3637,45 @@ export function filterAndSortAziendeCore(
   const sottocategoria = String(opts.sottocategoria || "").trim();
   const zonaLow = String(opts.zona || "").trim().toLowerCase();
   const qLow = String(opts.q || "").trim().toLowerCase();
-  const subNorm = normCategoryLookupKey(sottocategoria);
-  const catFilterNorms = categoria
-    ? new Set(expandCategorySynonymsServer(categoria).map(normCategoryLookupKey))
+
+  // Support pipe-separated (|) multi-macro / multi-subcategory filters because Italian category names contain commas
+  const rawCatTokens = categoria
+    ? categoria
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const rawSubTokens = sottocategoria
+    ? sottocategoria
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const catFilterNorms = rawCatTokens.length > 0
+    ? new Set(
+        rawCatTokens.flatMap((tok) => expandCategorySynonymsServer(tok).map(normCategoryLookupKey)).filter(Boolean)
+      )
     : null;
-  const isAltriFilter = catFilterNorms?.has("altri servizi");
+  const subFilterNorms = rawSubTokens.length > 0
+    ? new Set(
+        rawSubTokens.flatMap((tok) => expandCategorySynonymsServer(tok).map(normCategoryLookupKey)).filter(Boolean)
+      )
+    : null;
+  const isAltriFilter = Boolean(catFilterNorms?.has("altri servizi"));
 
   const filtered = (items || []).filter((a) => {
     if (!a || a.suspended || a.attivo === false) return false;
     const cats = normalizeTextArray(a.categorie);
     const subcats = normalizeTextArray(a.sottocategorie);
     const zones = normalizeTextArray(a.zone);
+    const allCatAndSub = [...cats, ...subcats];
 
     if (catFilterNorms) {
-      if (cats.length === 0) {
+      if (allCatAndSub.length === 0) {
         if (!isAltriFilter) return false;
       } else {
-        const matchesCat = cats.some((c) => {
+        const matchesCat = allCatAndSub.some((c) => {
           const cNorm = normCategoryLookupKey(c);
           if (catFilterNorms.has(cNorm)) return true;
           const mappedCanon = HOME_CATEGORY_SYNONYM_MAP[cNorm];
@@ -3499,8 +3686,9 @@ export function filterAndSortAziendeCore(
       }
     }
 
-    if (subNorm) {
-      if (!subcats.some((s) => normCategoryLookupKey(s) === subNorm)) return false;
+    if (subFilterNorms) {
+      const matchesSub = allCatAndSub.some((s) => subFilterNorms.has(normCategoryLookupKey(s)));
+      if (!matchesSub) return false;
     }
 
     const addrAll = [a.indirizzo, a.indirizzo_2, a.indirizzo_3].filter(Boolean).join(" ").toLowerCase();

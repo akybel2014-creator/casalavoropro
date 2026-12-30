@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Search, MapPin, Star, ArrowRight, SearchX, Siren, Navigation, LayoutGrid, Map as MapIcon } from "lucide-react";
+import { Search, MapPin, Star, ArrowRight, SearchX, Siren, Navigation, LayoutGrid, Map as MapIcon, SlidersHorizontal, X } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { getSubcategoriesFor } from "@/lib/serviceCategories";
-import { useServiceCategories } from "@/lib/useCategories";
+import { useServiceCategoryMeta } from "@/lib/useCategories";
+import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 import LocationPicker from "@/components/LocationPicker";
 import MapView from "@/components/MapView";
 import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/components/AziendaUi";
@@ -18,13 +18,22 @@ export { AziendaAvatar, VerifiedBadge };
 
 const RAGGI = [10, 25, 50, 100];
 
+const splitPipeParam = (raw) =>
+    String(raw || "")
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
 export default function Aziende() {
     const { t, localizePath } = useLanguage();
     const [params, setParams] = useSearchParams();
     const [q, setQ] = useState(params.get("q") || "");
     const [zona, setZona] = useState(params.get("zona") || "");
-    const [categoria, setCategoria] = useState(params.get("categoria") || "");
-    const [sottocategoria, setSottocategoria] = useState(params.get("sottocategoria") || "");
+    const [selectedCats, setSelectedCats] = useState(() => splitPipeParam(params.get("categoria")));
+    const [selectedSubs, setSelectedSubs] = useState(() => splitPipeParam(params.get("sottocategoria")));
+    const [showCategoryPanel, setShowCategoryPanel] = useState(
+        () => splitPipeParam(params.get("categoria")).length > 0 || splitPipeParam(params.get("sottocategoria")).length > 0
+    );
     const [verificate, setVerificate] = useState(params.get("verificate") === "true");
     const [emergenze, setEmergenze] = useState(params.get("emergenze") === "true");
     const [geo, setGeo] = useState(null);
@@ -33,17 +42,66 @@ export default function Aziende() {
     const [items, setItems] = useState(null);
     const [error, setError] = useState("");
     const { isPreferita, toggle: togglePreferita, canSave } = usePreferiti();
-    const { categories: serviceCategories } = useServiceCategories();
-    const availableSubcategories = useMemo(() => getSubcategoriesFor(categoria), [categoria]);
+    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
+    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
 
     useEffect(() => {
         setQ(params.get("q") || "");
         setZona(params.get("zona") || "");
-        setCategoria(params.get("categoria") || "");
-        setSottocategoria(params.get("sottocategoria") || "");
+        const nextCats = splitPipeParam(params.get("categoria"));
+        const nextSubs = splitPipeParam(params.get("sottocategoria"));
+        setSelectedCats(nextCats);
+        setSelectedSubs(nextSubs);
         setVerificate(params.get("verificate") === "true");
         setEmergenze(params.get("emergenze") === "true");
     }, [params]);
+
+    const addCat = (c) => {
+        const clean = String(c || "").trim();
+        if (!clean) return;
+        setSelectedCats((prev) => (prev.some((x) => x.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]));
+    };
+
+    const removeCat = (c) => {
+        const targetLow = String(c || "").trim().toLowerCase();
+        setSelectedCats((prev) => {
+            const next = prev.filter((x) => x !== c);
+            const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+            if (removedGroup) {
+                const stillSelectedSubs = new Set();
+                for (const remainingCat of next) {
+                    const remLow = String(remainingCat || "").trim().toLowerCase();
+                    const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                    if (grp) {
+                        for (const item of grp.items || []) {
+                            stillSelectedSubs.add(String(item || "").trim().toLowerCase());
+                        }
+                    }
+                }
+                const removedSubSet = new Set(
+                    (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                );
+                setSelectedSubs((subs) =>
+                    subs.filter((s) => {
+                        const sLow = String(s || "").trim().toLowerCase();
+                        return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                    })
+                );
+            }
+            return next;
+        });
+    };
+
+    const addSub = (s) => {
+        const clean = String(s || "").trim();
+        if (!clean) return;
+        setSelectedSubs((prev) => (prev.some((x) => x.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]));
+    };
+
+    const removeSub = (s) => {
+        const target = String(s || "").trim().toLowerCase();
+        setSelectedSubs((prev) => prev.filter((x) => String(x || "").trim().toLowerCase() !== target));
+    };
 
     const fetchItems = useMemo(() => {
         return async () => {
@@ -52,8 +110,8 @@ export default function Aziende() {
                 const query = new URLSearchParams();
                 if (q) query.set("q", q);
                 if (zona) query.set("zona", zona);
-                if (categoria) query.set("categoria", categoria);
-                if (sottocategoria) query.set("sottocategoria", sottocategoria);
+                if (selectedCats.length > 0) query.set("categoria", selectedCats.join(" | "));
+                if (selectedSubs.length > 0) query.set("sottocategoria", selectedSubs.join(" | "));
                 if (verificate) query.set("verificate", "true");
                 if (emergenze) query.set("emergenze", "true");
                 if (geo) {
@@ -68,7 +126,7 @@ export default function Aziende() {
                 setError(formatApiError(e));
             }
         };
-    }, [q, zona, categoria, sottocategoria, verificate, emergenze, geo, radius]);
+    }, [q, zona, selectedCats, selectedSubs, verificate, emergenze, geo, radius]);
 
     useEffect(() => {
         fetchItems();
@@ -79,12 +137,14 @@ export default function Aziende() {
         const query = new URLSearchParams();
         if (q) query.set("q", q);
         if (zona) query.set("zona", zona);
-        if (categoria) query.set("categoria", categoria);
-        if (sottocategoria) query.set("sottocategoria", sottocategoria);
+        if (selectedCats.length > 0) query.set("categoria", selectedCats.join(" | "));
+        if (selectedSubs.length > 0) query.set("sottocategoria", selectedSubs.join(" | "));
         if (verificate) query.set("verificate", "true");
         if (emergenze) query.set("emergenze", "true");
         setParams(query);
     };
+
+    const totalCategoryFilters = selectedCats.length + selectedSubs.length;
 
     return (
         <div className="bg-navy min-h-screen">
@@ -114,39 +174,24 @@ export default function Aziende() {
                                 className="border-0 bg-transparent h-auto p-0 focus-visible:ring-0 text-white placeholder:text-slate-500"
                             />
                         </label>
-                        <Select
-                            value={categoria || "all"}
-                            onValueChange={(v) => {
-                                setCategoria(v === "all" ? "" : v);
-                                setSottocategoria("");
-                            }}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            data-testid="directory-category-select"
+                            onClick={() => setShowCategoryPanel((v) => !v)}
+                            className={`rounded-xl border px-4 gap-2 text-sm ${
+                                showCategoryPanel || totalCategoryFilters > 0
+                                    ? "border-brand/60 bg-brand/15 text-white hover:bg-brand/20"
+                                    : "border-white/10 bg-navy/80 text-slate-200 hover:bg-white/5"
+                            }`}
                         >
-                            <SelectTrigger data-testid="directory-category-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
-                                <SelectValue placeholder={t.directory.categoryPlaceholder} />
-                            </SelectTrigger>
-                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
-                                <SelectItem value="all">{t.directory.allCategories}</SelectItem>
-                                {serviceCategories.map((c) => (
-                                    <SelectItem key={c} value={c}>{t.categories.service[c] || c}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        {availableSubcategories.length > 0 && (
-                            <Select
-                                value={sottocategoria || "all"}
-                                onValueChange={(v) => setSottocategoria(v === "all" ? "" : v)}
-                            >
-                                <SelectTrigger data-testid="directory-subcategory-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
-                                    <SelectValue placeholder={t.directory.subcategoryPlaceholder} />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                    <SelectItem value="all">{t.directory.allSubcategories}</SelectItem>
-                                    {availableSubcategories.map((sub) => (
-                                        <SelectItem key={sub} value={sub}>{sub}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
+                            <SlidersHorizontal className="h-4 w-4 text-brand" />
+                            <span>
+                                {totalCategoryFilters > 0
+                                    ? `Categorie (${totalCategoryFilters})`
+                                    : t.directory.categoryPlaceholder}
+                            </span>
+                        </Button>
                         <Button type="submit" className="rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold px-6">
                             {t.directory.filterButton}
                         </Button>
@@ -171,6 +216,99 @@ export default function Aziende() {
                             <Siren className="h-4 w-4" /> {t.directory.emergencies247}
                         </label>
                     </form>
+
+                    {!showCategoryPanel && totalCategoryFilters > 0 && (
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5" data-testid="directory-active-category-chips">
+                            {selectedCats.map((cat) => (
+                                <span
+                                    key={`cat-${cat}`}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/15 px-3 py-1 text-xs font-medium text-white"
+                                >
+                                    {t.categories.service[cat] || cat}
+                                    <button
+                                        type="button"
+                                        onClick={() => removeCat(cat)}
+                                        aria-label={`Rimuovi ${cat}`}
+                                        className="rounded-full p-0.5 text-brand hover:text-white hover:bg-brand/30"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                </span>
+                            ))}
+                            {selectedSubs.map((sub) => (
+                                <span
+                                    key={`sub-${sub}`}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-3 py-1 text-xs font-medium text-slate-100"
+                                >
+                                    {sub}
+                                    <button
+                                        type="button"
+                                        onClick={() => removeSub(sub)}
+                                        aria-label={`Rimuovi ${sub}`}
+                                        className="rounded-full p-0.5 text-slate-400 hover:text-white hover:bg-white/15"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                </span>
+                            ))}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedCats([]);
+                                    setSelectedSubs([]);
+                                }}
+                                className="text-xs text-slate-400 hover:text-white underline px-2 py-1"
+                            >
+                                Azzera categorie
+                            </button>
+                        </div>
+                    )}
+
+                    {showCategoryPanel && (
+                        <div className="mt-3 rounded-2xl border border-white/10 bg-navy-700/60 p-4 space-y-3" data-testid="directory-category-panel">
+                            <RegisterCategorySelector
+                                label="Filtra per macrocategorie e sottocategorie"
+                                macroGroupsOverride={liveMacroGroups}
+                                multiMacroMode
+                                selectedCategories={selectedCats}
+                                selectedSubcategories={selectedSubs}
+                                onAddCategory={addCat}
+                                onRemoveCategory={removeCat}
+                                onAddSubcategory={addSub}
+                                onRemoveSubcategory={removeSub}
+                                sourceLabel={
+                                    isLiveNeonCategories
+                                        ? "Catalogo attivo sincronizzato con Neon"
+                                        : "Catalogo locale di fallback"
+                                }
+                                testIdPrefix="directory"
+                            />
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                                {totalCategoryFilters > 0 && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => {
+                                            setSelectedCats([]);
+                                            setSelectedSubs([]);
+                                        }}
+                                        className="text-xs text-slate-300 hover:text-white"
+                                    >
+                                        Azzera selezione
+                                    </Button>
+                                )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => setShowCategoryPanel(false)}
+                                    className="rounded-lg bg-brand hover:bg-brand-dark text-white text-xs font-semibold"
+                                >
+                                    Chiudi filtri categorie
+                                </Button>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3" data-testid="directory-nearby-controls">
                         <div className="sm:w-96">

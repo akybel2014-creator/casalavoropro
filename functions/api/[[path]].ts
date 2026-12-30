@@ -725,13 +725,26 @@ function resolveImageMimeEdge(mime?: string, filename?: string): string | null {
   return null;
 }
 
-function matchesAziendaCategoryEdge(azCats: string[], reqCategoria: string): boolean {
-  if (!azCats || azCats.length === 0) return true;
-  const reqNorm = String(reqCategoria || "").trim().toLowerCase();
-  if (!reqNorm) return true;
-  const allowed = new Set<string>(expandCategorySynonymsServer(reqCategoria).map((x) => x.toLowerCase()));
-  for (const c of azCats) {
-    const cl = String(c || "").trim().toLowerCase();
+function matchesAziendaCategoryEdge(
+  azCats: string[],
+  reqCategoria: string,
+  azSubcats: string[] = [],
+  reqSubcategoria = ""
+): boolean {
+  const combinedAz = [...(azCats || []), ...(azSubcats || [])].map((c) => String(c || "").trim()).filter(Boolean);
+  if (combinedAz.length === 0) return true;
+  const reqTokens = [
+    ...String(reqCategoria || "").split("|"),
+    ...String(reqSubcategoria || "").split("|"),
+  ]
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (reqTokens.length === 0) return true;
+  const allowed = new Set<string>(
+    reqTokens.flatMap((tok) => expandCategorySynonymsServer(tok).map((x) => x.toLowerCase()))
+  );
+  for (const c of combinedAz) {
+    const cl = c.toLowerCase();
     if (allowed.has(cl)) return true;
     const mapped = expandCategorySynonymsServer(c);
     if (mapped.some((m) => allowed.has(m.toLowerCase()))) return true;
@@ -7899,10 +7912,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         [docId, user.id, user.name, titolo, categoria, sottocategoria, zona, String(body.budget || ""), descrizione, urgente, JSON.stringify(fotoList), createdAt]
       );
       const azRes = await edgeQuery(
-        `SELECT owner_id, categorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
+        `SELECT owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
       );
       const targetOwnerIds = azRes.rows
-        .filter((a: any) => matchesAziendaCategoryEdge(normalizeTextArray(a.categorie), categoria))
+        .filter((a: any) =>
+          matchesAziendaCategoryEdge(
+            normalizeTextArray(a.categorie),
+            categoria,
+            normalizeTextArray(a.sottocategorie),
+            sottocategoria
+          )
+        )
         .map((a: any) => String(a.owner_id));
       await notifyManyEdge(
         targetOwnerIds,
@@ -8023,6 +8043,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         if (!resolved.mapped) return jsonRes([]);
         const azId = String(resolved.mapped.id);
         const azCats = Array.isArray(resolved.mapped.categorie) ? resolved.mapped.categorie : [];
+        const azSubcats = Array.isArray(resolved.mapped.sottocategorie) ? resolved.mapped.sottocategorie : [];
         const [reqRes, rispRes] = await Promise.all([
           edgeQuery(
             `SELECT rq.id, rq.client_id, rq.client_name, rq.titolo, rq.categoria, rq.sottocategoria, rq.zona, rq.budget, rq.descrizione, rq.urgente, rq.stato, rq.risposte_count, rq.risposta_accettata, rq.foto, rq.created_at,
@@ -8041,7 +8062,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const out = reqRes.rows
           .map((r: any) => mapRichiestaRow(r))
           .filter((r: any): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
-          .filter((r: any) => respondedMap.has(r.id) || (!suspendedByReq.get(r.id) && r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria)))
+          .filter((r: any) => respondedMap.has(r.id) || (!suspendedByReq.get(r.id) && r.stato !== "chiusa" && matchesAziendaCategoryEdge(azCats, r.categoria, azSubcats, r.sottocategoria || "")))
           .map((r: any) => ({ ...r, client_verified: Boolean(verifiedByReq.get(r.id)), risposto: respondedMap.has(r.id), risposta_id: respondedMap.get(r.id) || null }));
         return jsonRes(out);
       } catch {

@@ -13,6 +13,20 @@ const normKey = (val) =>
         .replace(/\s+/g, " ")
         .trim();
 
+const isOtherEntry = (val) => {
+    const k = normKey(val);
+    return k === "altro" || k === "altre" || k.startsWith("altro ") || k.startsWith("altre ") || k === "altri servizi" || k === "altre categorie";
+};
+
+const compareItKeepOtherLast = (a, b) => {
+    const aLabel = typeof a === "string" ? a : a?.label || "";
+    const bLabel = typeof b === "string" ? b : b?.label || "";
+    const aOther = isOtherEntry(aLabel) || a?.id === "altre-categorie";
+    const bOther = isOtherEntry(bLabel) || b?.id === "altre-categorie";
+    if (aOther !== bOther) return aOther ? 1 : -1;
+    return String(aLabel).localeCompare(String(bLabel), "it", { sensitivity: "base" });
+};
+
 function buildMacroGroups(serviceCategories = []) {
     const knownKeys = new Set();
     const groups = SERVICE_MACRO_CATEGORIES.map((group) => {
@@ -24,7 +38,7 @@ function buildMacroGroups(serviceCategories = []) {
             knownKeys.add(key);
             uniqueItems.push(clean);
         }
-        uniqueItems.sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
+        uniqueItems.sort(compareItKeepOtherLast);
         return { ...group, items: uniqueItems };
     });
 
@@ -38,7 +52,7 @@ function buildMacroGroups(serviceCategories = []) {
         extraItems.push(clean);
     }
     if (extraItems.length > 0) {
-        extraItems.sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" }));
+        extraItems.sort(compareItKeepOtherLast);
         groups.push({
             id: "altre-categorie",
             label: "Altre categorie del portale",
@@ -46,6 +60,7 @@ function buildMacroGroups(serviceCategories = []) {
         });
     }
 
+    groups.sort(compareItKeepOtherLast);
     return groups;
 }
 
@@ -71,19 +86,32 @@ export default function RegisterCategorySelector({
 
     const macroGroups = useMemo(() => {
         if (Array.isArray(macroGroupsOverride) && macroGroupsOverride.length > 0) {
-            return macroGroupsOverride.map((group) => {
-                const items = Array.isArray(group.items)
-                    ? [...new Set(group.items.map((x) => String(x || "").trim()).filter(Boolean))]
-                    : [];
-                return {
-                    id: String(group.id || group.slug || group.label).trim(),
-                    label: String(group.label || group.nome || "").trim(),
-                    items,
-                };
-            }).filter((g) => g.id && g.label);
+            return macroGroupsOverride
+                .map((group) => {
+                    const items = Array.isArray(group.items)
+                        ? [...new Set(group.items.map((x) => String(x || "").trim()).filter(Boolean))].sort(compareItKeepOtherLast)
+                        : [];
+                    return {
+                        id: String(group.id || group.slug || group.label).trim(),
+                        label: String(group.label || group.nome || "").trim(),
+                        items,
+                    };
+                })
+                .filter((g) => g.id && g.label)
+                .sort(compareItKeepOtherLast);
         }
         return buildMacroGroups(serviceCategories);
     }, [macroGroupsOverride, serviceCategories]);
+
+    const sortedSelectedCategories = useMemo(
+        () => [...(Array.isArray(selectedCategories) ? selectedCategories : [])].sort(compareItKeepOtherLast),
+        [selectedCategories]
+    );
+
+    const sortedSelectedSubcategories = useMemo(
+        () => [...(Array.isArray(selectedSubcategories) ? selectedSubcategories : [])].sort(compareItKeepOtherLast),
+        [selectedSubcategories]
+    );
 
     const activeMacro = useMemo(
         () => macroGroups.find((g) => g.id === selectedMacroId) || null,
@@ -229,16 +257,20 @@ export default function RegisterCategorySelector({
                         {multiMacroMode && (
                             <Button
                                 type="button"
-                                variant="outline"
                                 onClick={handleAddMacro}
                                 disabled={!canAddMacro}
                                 data-testid={`${testIdPrefix}-macrocategory-add-button`}
-                                className="h-10 px-3 shrink-0 rounded-md border-white/15 bg-navy/70 text-slate-200 hover:text-white hover:bg-white/10 text-xs font-semibold disabled:opacity-45"
+                                className="h-10 px-4 shrink-0 whitespace-nowrap rounded-md border border-brand/60 bg-brand/15 hover:bg-brand text-white text-sm font-semibold transition-colors disabled:opacity-45 disabled:hover:bg-brand/15"
                             >
-                                + Macro
+                                + Aggiungi macro
                             </Button>
                         )}
                     </div>
+                    {multiMacroMode && (
+                        <p className="text-[11px] text-slate-400">
+                            Aggiungi la macrocategoria o scegli una o più sottocategorie qui sotto
+                        </p>
+                    )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -326,7 +358,7 @@ export default function RegisterCategorySelector({
                             </p>
                         ) : (
                             <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-categories-selected`}>
-                                {selectedCategories.map((cat) => (
+                                {sortedSelectedCategories.map((cat) => (
                                     <span
                                         key={cat}
                                         className="inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/15 px-3 py-1 text-xs font-medium text-white"
@@ -347,18 +379,18 @@ export default function RegisterCategorySelector({
                         )}
                     </div>
 
-                    {multiMacroMode && selectedSubcategories.length > 0 && (
+                    {multiMacroMode && sortedSelectedSubcategories.length > 0 && (
                         <div className="pt-2 border-t border-white/10 space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-medium text-slate-300">
                                     Sottocategorie selezionate
                                 </span>
                                 <span className="text-[11px] text-slate-400">
-                                    {selectedSubcategories.length}
+                                    {sortedSelectedSubcategories.length}
                                 </span>
                             </div>
                             <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-subcategories-selected`}>
-                                {selectedSubcategories.map((sub) => (
+                                {sortedSelectedSubcategories.map((sub) => (
                                     <span
                                         key={sub}
                                         className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-3 py-1 text-xs font-medium text-slate-100"

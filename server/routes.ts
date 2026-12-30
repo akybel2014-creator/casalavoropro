@@ -664,13 +664,26 @@ async function notifyPersistent(userId: string, titolo: string, testo: string, l
   }
 }
 
-function matchesAziendaCategory(azCats: string[], reqCategoria: string): boolean {
-  if (!azCats || azCats.length === 0) return true;
-  const reqNorm = String(reqCategoria || "").trim().toLowerCase();
-  if (!reqNorm) return true;
-  const allowed = new Set<string>(expandCategorySynonymsServer(reqCategoria).map((x) => x.toLowerCase()));
-  for (const c of azCats) {
-    const cl = String(c || "").trim().toLowerCase();
+function matchesAziendaCategory(
+  azCats: string[],
+  reqCategoria: string,
+  azSubcats: string[] = [],
+  reqSubcategoria = ""
+): boolean {
+  const combinedAz = [...(azCats || []), ...(azSubcats || [])].map((c) => String(c || "").trim()).filter(Boolean);
+  if (combinedAz.length === 0) return true;
+  const reqTokens = [
+    ...String(reqCategoria || "").split("|"),
+    ...String(reqSubcategoria || "").split("|"),
+  ]
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (reqTokens.length === 0) return true;
+  const allowed = new Set<string>(
+    reqTokens.flatMap((tok) => expandCategorySynonymsServer(tok).map((x) => x.toLowerCase()))
+  );
+  for (const c of combinedAz) {
+    const cl = c.toLowerCase();
     if (allowed.has(cl)) return true;
     const mapped = expandCategorySynonymsServer(c);
     if (mapped.some((m) => allowed.has(m.toLowerCase()))) return true;
@@ -3410,10 +3423,17 @@ apiRouter.post("/richieste", requireRoles("privato"), upload.array("files", 6), 
         ]
       );
       const azRes = await neonQuery(
-        `SELECT owner_id, categorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
+        `SELECT owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
       );
       for (const a of azRes.rows) {
-        if (matchesAziendaCategory(normalizeTextArray(a.categorie), doc.categoria)) {
+        if (
+          matchesAziendaCategory(
+            normalizeTextArray(a.categorie),
+            doc.categoria,
+            normalizeTextArray(a.sottocategorie),
+            doc.sottocategoria || ""
+          )
+        ) {
           await notifyPersistent(
             String(a.owner_id),
             doc.urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
@@ -3424,7 +3444,7 @@ apiRouter.post("/richieste", requireRoles("privato"), upload.array("files", 6), 
       }
     } else {
       for (const a of db.aziende) {
-        if (matchesAziendaCategory(a.categorie, doc.categoria)) {
+        if (matchesAziendaCategory(a.categorie, doc.categoria, a.sottocategorie || [], doc.sottocategoria || "")) {
           notify(
             a.owner_id,
             doc.urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
@@ -3695,7 +3715,12 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
           if (respondedMap.has(r.id)) return true;
           if (suspendedByReq.get(r.id)) return false;
           if (r.stato === "chiusa") return false;
-          return matchesAziendaCategory(azCats, r.categoria);
+          return matchesAziendaCategory(
+            azCats,
+            r.categoria,
+            Array.isArray(resolved.mapped.sottocategorie) ? resolved.mapped.sottocategorie : [],
+            r.sottocategoria || ""
+          );
         })
         .map((r) => ({
           ...r,
@@ -3729,7 +3754,7 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
         return false;
       }
       if (r.stato === "chiusa") return false;
-      return matchesAziendaCategory(az.categorie, r.categoria);
+      return matchesAziendaCategory(az.categorie, r.categoria, az.sottocategorie || [], r.sottocategoria || "");
     })
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map((r) => {

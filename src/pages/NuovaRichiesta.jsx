@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Siren, Camera, ImagePlus, X, Loader2, AlertCircle } from "lucide-react";
@@ -6,15 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
 import { api, formatApiError } from "@/lib/api";
 import { prepareWorkPhotoFile } from "@/lib/img";
-import {
-    getSubcategoriesFor,
-    resolveCanonicalCategory,
-} from "@/lib/serviceCategories";
-import { useServiceCategories } from "@/lib/useCategories";
+import { resolveCanonicalCategory } from "@/lib/serviceCategories";
+import { useServiceCategoryMeta } from "@/lib/useCategories";
+import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 
 const MAX_WORK_PHOTOS = 6;
 
@@ -24,29 +21,33 @@ export default function NuovaRichiesta() {
     const { user } = useAuth();
     const fileInputRef = useRef(null);
 
-    const initialCat = resolveCanonicalCategory(params.get("categoria") || "");
-    const initialSub = params.get("sottocategoria") || "";
+    const splitPipe = (raw) =>
+        String(raw || "")
+            .split("|")
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+    const initialCats = splitPipe(params.get("categoria")).map((c) => resolveCanonicalCategory(c) || c).filter(Boolean);
+    const initialSubs = splitPipe(params.get("sottocategoria"));
 
     const [form, setForm] = useState({
         titolo: params.get("titolo") || "",
-        categoria: initialCat,
-        sottocategoria: initialSub,
         zona: params.get("zona") || "",
         budget: "",
         descrizione: params.get("descrizione") || "",
         urgente: params.get("urgente") === "true",
     });
+    const [categorie, setCategorie] = useState(initialCats);
+    const [sottocategorie, setSottocategorie] = useState(initialSubs);
+    const pendingSelectionRef = useRef({ macro: "", sub: "" });
     const [photos, setPhotos] = useState([]);
     const [photoBusy, setPhotoBusy] = useState(false);
     const [photoError, setPhotoError] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
-    const { categories: serviceCategories } = useServiceCategories();
-    const subcategories = useMemo(
-        () => getSubcategoriesFor(form.categoria),
-        [form.categoria]
-    );
+    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
+    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
 
     // Ripristino dati salvati da ricerca homepage o sessione precedente
     useEffect(() => {
@@ -58,10 +59,17 @@ export default function NuovaRichiesta() {
                     setForm((f) => ({
                         ...f,
                         titolo: saved.cosa ? `Richiesta: ${saved.cosa}` : (saved.descrizione?.slice(0, 50) || f.titolo),
-                        categoria: saved.cosa ? (resolveCanonicalCategory(saved.cosa) || f.categoria) : f.categoria,
                         zona: saved.dove || f.zona,
                         descrizione: saved.descrizione || f.descrizione,
                     }));
+                    if (saved.cosa) {
+                        const resolved = resolveCanonicalCategory(saved.cosa);
+                        if (resolved) {
+                            setCategorie((prev) =>
+                                prev.some((x) => x.toLowerCase() === resolved.toLowerCase()) ? prev : [...prev, resolved]
+                            );
+                        }
+                    }
 
                     if (saved.foto_base64 && Array.isArray(saved.foto_base64)) {
                         const restored = saved.foto_base64.slice(0, MAX_WORK_PHOTOS).map((item, idx) => ({
@@ -85,12 +93,51 @@ export default function NuovaRichiesta() {
     const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
     const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 
-    const handleCategoryChange = (nextCat) => {
-        setForm((f) => {
-            const nextSubs = getSubcategoriesFor(nextCat);
-            const keepSub = nextSubs.includes(f.sottocategoria) ? f.sottocategoria : "";
-            return { ...f, categoria: nextCat, sottocategoria: keepSub };
+    const addCat = (c) => {
+        const clean = String(c || "").trim();
+        if (!clean) return;
+        setCategorie((cs) => (cs.some((x) => x.toLowerCase() === clean.toLowerCase()) ? cs : [...cs, clean]));
+    };
+
+    const removeCat = (c) => {
+        const targetLow = String(c || "").trim().toLowerCase();
+        setCategorie((cs) => {
+            const next = cs.filter((x) => x !== c);
+            const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+            if (removedGroup) {
+                const stillSelectedSubs = new Set();
+                for (const remainingCat of next) {
+                    const remLow = String(remainingCat || "").trim().toLowerCase();
+                    const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                    if (grp) {
+                        for (const item of grp.items || []) {
+                            stillSelectedSubs.add(String(item || "").trim().toLowerCase());
+                        }
+                    }
+                }
+                const removedSubSet = new Set(
+                    (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                );
+                setSottocategorie((subs) =>
+                    subs.filter((s) => {
+                        const sLow = String(s || "").trim().toLowerCase();
+                        return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                    })
+                );
+            }
+            return next;
         });
+    };
+
+    const addSub = (s) => {
+        const clean = String(s || "").trim();
+        if (!clean) return;
+        setSottocategorie((subs) => (subs.some((x) => x.toLowerCase() === clean.toLowerCase()) ? subs : [...subs, clean]));
+    };
+
+    const removeSub = (s) => {
+        const target = String(s || "").trim().toLowerCase();
+        setSottocategorie((subs) => subs.filter((x) => String(x || "").trim().toLowerCase() !== target));
     };
 
     const handleFileChange = async (e) => {
@@ -156,13 +203,35 @@ export default function NuovaRichiesta() {
 
     const submit = async (e) => {
         e.preventDefault();
-        setBusy(true);
         setError("");
+
+        let finalCategorie = categorie;
+        let finalSottocategorie = sottocategorie;
+        if (finalCategorie.length === 0) {
+            const pendingMacro = String(pendingSelectionRef.current?.macro || "").trim();
+            const pendingSub = String(pendingSelectionRef.current?.sub || "").trim();
+            if (pendingMacro) {
+                finalCategorie = [pendingMacro];
+                setCategorie(finalCategorie);
+            }
+            if (pendingSub && !finalSottocategorie.some((x) => x.toLowerCase() === pendingSub.toLowerCase())) {
+                finalSottocategorie = [...finalSottocategorie, pendingSub];
+                setSottocategorie(finalSottocategorie);
+            }
+        }
+        if (finalCategorie.length === 0) {
+            const msg = "Seleziona almeno una macrocategoria prima di inviare la richiesta.";
+            setError(msg);
+            toast.error(msg);
+            return;
+        }
+
+        setBusy(true);
         try {
             const fd = new FormData();
             fd.append("titolo", form.titolo);
-            fd.append("categoria", form.categoria || "Edilizia & Muratura");
-            fd.append("sottocategoria", form.sottocategoria || "");
+            fd.append("categoria", finalCategorie.join(" | "));
+            fd.append("sottocategoria", finalSottocategorie.join(" | "));
             fd.append("zona", form.zona);
             fd.append("budget", form.budget || "");
             fd.append("descrizione", form.descrizione);
@@ -209,39 +278,26 @@ export default function NuovaRichiesta() {
                             placeholder="Es. Sostituzione caldaia in appartamento" className={inputCls} />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <Label className="text-slate-300">Categoria</Label>
-                            <Select value={form.categoria} onValueChange={handleCategoryChange}>
-                                <SelectTrigger data-testid="richiesta-categoria-select" className={`w-full rounded-xl ${inputCls}`}>
-                                    <SelectValue placeholder="Scegli categoria" />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-64">
-                                    {serviceCategories.map((c) => (
-                                        <SelectItem key={c} value={c}>{c}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2">
-                            <Label className="text-slate-300">Sottocategoria (opzionale)</Label>
-                            <Select
-                                value={form.sottocategoria || "__none__"}
-                                onValueChange={(v) => setForm((f) => ({ ...f, sottocategoria: v === "__none__" ? "" : v }))}
-                                disabled={subcategories.length === 0}
-                            >
-                                <SelectTrigger data-testid="richiesta-sottocategoria-select" className={`w-full rounded-xl ${inputCls}`}>
-                                    <SelectValue placeholder={subcategories.length > 0 ? "Scegli sottocategoria" : "Seleziona prima la categoria"} />
-                                </SelectTrigger>
-                                <SelectContent className="bg-navy-700 border-white/10 text-white max-h-64">
-                                    <SelectItem value="__none__">Tutte / Non specificata</SelectItem>
-                                    {subcategories.map((sub) => (
-                                        <SelectItem key={sub} value={sub}>{sub}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
+                    <RegisterCategorySelector
+                        label="Macrocategorie e sottocategorie richieste"
+                        macroGroupsOverride={liveMacroGroups}
+                        multiMacroMode
+                        selectedCategories={categorie}
+                        selectedSubcategories={sottocategorie}
+                        onAddCategory={addCat}
+                        onRemoveCategory={removeCat}
+                        onAddSubcategory={addSub}
+                        onRemoveSubcategory={removeSub}
+                        onPendingSelectionChange={(sel) => {
+                            pendingSelectionRef.current = sel;
+                        }}
+                        sourceLabel={
+                            isLiveNeonCategories
+                                ? "Catalogo attivo sincronizzato con Neon"
+                                : "Catalogo locale di fallback"
+                        }
+                        testIdPrefix="richiesta"
+                    />
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div className="space-y-2">

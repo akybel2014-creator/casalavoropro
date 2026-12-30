@@ -129,6 +129,69 @@ export const SERVICE_CATEGORY_CATALOG = [
         name: CORSI_FORMAZIONE_CATEGORY,
         subcategories: [...CORSI_FORMAZIONE_OPTIONS],
     },
+    {
+        id: "progettazione-e-direzione-lavori",
+        name: "Progettazione e direzione lavori",
+        subcategories: [
+            "Architetti",
+            "Ingegneri civili e strutturali",
+            "Ingegneri edili",
+            "Geometri",
+            "Periti edili",
+            "Interior designer / Arredatori d'interni",
+            "Progettisti del verde / Paesaggisti",
+        ],
+    },
+    {
+        id: "catasto-rilievi-e-pratiche",
+        name: "Catasto, rilievi e pratiche",
+        subcategories: [
+            "Pratiche edilizie e CILA / SCIA / Permessi",
+            "Catasto e volture catastali",
+            "Rilievi topografici e laser scanner",
+            "Droni per ispezioni e rilievi",
+            "Frazionamenti e riconfinazioni",
+            "Stime immobiliari e perizie di parte",
+            "Consulenze tecniche (CTP)",
+            "Accatastamenti e planimetrie",
+        ],
+    },
+    {
+        id: "impianti-energia-e-certificazioni",
+        name: "Impianti, energia e certificazioni",
+        subcategories: [
+            "Certificazioni energetiche (APE)",
+            "Termotecnici / Ingegneri energetici",
+            "Diagnosi energetiche e riqualificazione",
+            "Progettazione impianti elettrici",
+            "Progettazione impianti idrici e termoidraulici",
+            "Collaudi e verifiche impianti",
+            "Consulenti fotovoltaico e comunità energetiche",
+        ],
+    },
+    {
+        id: "sicurezza-acustica-e-norme",
+        name: "Sicurezza, acustica e norme",
+        subcategories: [
+            "Coordinatori della sicurezza (CSP / CSE)",
+            "Piani di sicurezza e cantieri (PSC / POS)",
+            "Tecnici competenti in acustica",
+            "Prevenzione incendi e pratiche VV.F.",
+            "Geologi e indagini geognostiche",
+            "Collaudatori statici e strutturali",
+            "Direzione lavori e contabilità di cantiere",
+        ],
+    },
+    {
+        id: "consulenza-operativa-e-bonus",
+        name: "Consulenza operativa e bonus",
+        subcategories: [
+            "Pratiche detrazioni e bonus edilizi",
+            "Computi metrici e capitolati",
+            "Gestione appalti e verifica fornitori",
+            "Due diligence tecnico-immobiliare",
+        ],
+    },
     // Progettazione e direzione lavori
     {
         id: "architetti",
@@ -586,8 +649,8 @@ export const SERVICE_MACRO_CATEGORIES = [
         ],
     },
     {
-        id: "impianti-progettazione-energia",
-        label: "Impianti: progettazione, energia e certificazioni",
+        id: "impianti-energia-e-certificazioni",
+        label: "Impianti, energia e certificazioni",
         items: [
             "Certificazioni energetiche (APE)",
             "Collaudi e verifiche impianti",

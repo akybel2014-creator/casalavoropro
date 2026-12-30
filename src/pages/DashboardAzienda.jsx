@@ -16,7 +16,7 @@ import {
     hasCorsiCategorySelected,
     isCorsiCategory,
 } from "@/lib/serviceCategories";
-import { useServiceCategories } from "@/lib/useCategories";
+import { useServiceCategoryMeta } from "@/lib/useCategories";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 import { prepareWorkPhotoFile } from "@/lib/img";
@@ -120,7 +120,8 @@ function RispondiDialog({ richiesta, onDone }) {
 
 export default function DashboardAzienda() {
     const { user, azienda, refreshMe } = useAuth();
-    const { categories: serviceCategories } = useServiceCategories();
+    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
+    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
     const [mine, setMine] = useState(azienda);
     const [feed, setFeed] = useState(null);
     const [preferiti, setPreferiti] = useState(null);
@@ -339,10 +340,53 @@ export default function DashboardAzienda() {
 
     const removeCat = (c) =>
         setMine((m) => {
+            const targetLow = String(c || "").trim().toLowerCase();
             const nextCats = (m?.categorie || []).filter((x) => x !== c);
-            const nextSubs = filterSubcategoriesOnCategoryToggle(nextCats, c, m?.sottocategorie || []);
+            let nextSubs = m?.sottocategorie || [];
+            if (isLiveNeonCategories) {
+                const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+                if (removedGroup) {
+                    const stillSelectedSubs = new Set();
+                    for (const remainingCat of nextCats) {
+                        const remLow = String(remainingCat || "").trim().toLowerCase();
+                        const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                        if (grp) {
+                            for (const item of grp.items || []) {
+                                stillSelectedSubs.add(String(item || "").trim().toLowerCase());
+                            }
+                        }
+                    }
+                    const removedSubSet = new Set(
+                        (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                    );
+                    nextSubs = nextSubs.filter((s) => {
+                        const sLow = String(s || "").trim().toLowerCase();
+                        return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                    });
+                }
+            } else {
+                nextSubs = filterSubcategoriesOnCategoryToggle(nextCats, c, nextSubs);
+            }
             return { ...m, categorie: nextCats, sottocategorie: nextSubs };
         });
+
+    const addSub = (s) => {
+        const clean = String(s || "").trim();
+        if (!clean) return;
+        setMine((m) => {
+            const cur = m?.sottocategorie || [];
+            if (cur.some((x) => x.toLowerCase() === clean.toLowerCase())) return m;
+            return { ...m, sottocategorie: [...cur, clean] };
+        });
+    };
+
+    const removeSub = (s) => {
+        const target = String(s || "").trim().toLowerCase();
+        setMine((m) => ({
+            ...m,
+            sottocategorie: (m?.sottocategorie || []).filter((x) => String(x || "").trim().toLowerCase() !== target),
+        }));
+    };
 
     const toggleSub = (s) =>
         setMine((m) => ({
@@ -371,7 +415,9 @@ export default function DashboardAzienda() {
     };
 
     const profileHasCorsi = hasCorsiCategorySelected(mine?.categorie || []);
-    const availableSubcategories = getSubcategoriesForList((mine?.categorie || []).filter((c) => !isCorsiCategory(c)));
+    const availableSubcategories = isLiveNeonCategories
+        ? []
+        : getSubcategoriesForList((mine?.categorie || []).filter((c) => !isCorsiCategory(c)));
 
     const VER_STYLES = {
         none: ["bg-white/5 text-slate-400", "Non richiesta"],
@@ -543,10 +589,14 @@ export default function DashboardAzienda() {
                                     </div>
                                     <RegisterCategorySelector
                                         label="Categorie"
-                                        serviceCategories={serviceCategories}
+                                        macroGroupsOverride={liveMacroGroups}
+                                        multiMacroMode={isLiveNeonCategories}
                                         selectedCategories={mine.categorie || []}
+                                        selectedSubcategories={mine.sottocategorie || []}
                                         onAddCategory={addCat}
                                         onRemoveCategory={removeCat}
+                                        onAddSubcategory={addSub}
+                                        onRemoveSubcategory={removeSub}
                                         testIdPrefix="profile"
                                     />
                                     {availableSubcategories.length > 0 && (

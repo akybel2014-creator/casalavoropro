@@ -126,6 +126,7 @@ import {
   handleAdminCreateCategory,
   handleAdminDeleteCategory,
   handleAdminGetCategories,
+  handleAdminSyncServiceCategories,
   handleAdminUpdateCategory,
 } from "../../server/admin-categories.ts";
 import {
@@ -1450,6 +1451,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
 
       if (method === "GET" && path === "/admin/categories") {
         const resCat = await handleAdminGetCategories(edgeQuery, url.searchParams.get("scope") || "all");
+        return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
+      }
+      if (method === "POST" && path === "/admin/categories/sync") {
+        const resCat = await handleAdminSyncServiceCategories(edgeQuery);
+        if (resCat.status >= 200 && resCat.status < 300) {
+          invalidateCategorieCache();
+        }
         return jsonRes(resCat.body, resCat.status, new Headers({ "Cache-Control": "no-store" }));
       }
       if (method === "POST" && path === "/admin/categories") {

@@ -52,30 +52,55 @@ function buildMacroGroups(serviceCategories = []) {
 export default function RegisterCategorySelector({
     label = "Categorie di lavoro",
     serviceCategories = [],
+    macroGroupsOverride = null,
+    multiMacroMode = false,
     selectedCategories = [],
+    selectedSubcategories = [],
     onAddCategory,
     onRemoveCategory,
+    onAddSubcategory,
+    onRemoveSubcategory,
     onPendingChange,
+    onPendingSelectionChange,
+    sourceLabel = "",
     testIdPrefix = "register",
 }) {
     const [selectedMacroId, setSelectedMacroId] = useState("");
     const [selectedCategoryValue, setSelectedCategoryValue] = useState("");
     const [quickFilter, setQuickFilter] = useState("");
 
-    const macroGroups = useMemo(
-        () => buildMacroGroups(serviceCategories),
-        [serviceCategories]
-    );
+    const macroGroups = useMemo(() => {
+        if (Array.isArray(macroGroupsOverride) && macroGroupsOverride.length > 0) {
+            return macroGroupsOverride.map((group) => {
+                const items = Array.isArray(group.items)
+                    ? [...new Set(group.items.map((x) => String(x || "").trim()).filter(Boolean))]
+                    : [];
+                return {
+                    id: String(group.id || group.slug || group.label).trim(),
+                    label: String(group.label || group.nome || "").trim(),
+                    items,
+                };
+            }).filter((g) => g.id && g.label);
+        }
+        return buildMacroGroups(serviceCategories);
+    }, [macroGroupsOverride, serviceCategories]);
 
     const activeMacro = useMemo(
         () => macroGroups.find((g) => g.id === selectedMacroId) || null,
         [macroGroups, selectedMacroId]
     );
 
-    const selectedNormSet = useMemo(
+    const selectedCatNormSet = useMemo(
         () => new Set((Array.isArray(selectedCategories) ? selectedCategories : []).map((c) => normKey(c))),
         [selectedCategories]
     );
+
+    const selectedSubNormSet = useMemo(
+        () => new Set((Array.isArray(selectedSubcategories) ? selectedSubcategories : []).map((s) => normKey(s))),
+        [selectedSubcategories]
+    );
+
+    const itemTargetSet = multiMacroMode ? selectedSubNormSet : selectedCatNormSet;
 
     const filteredItems = useMemo(() => {
         if (!activeMacro) return [];
@@ -89,9 +114,9 @@ export default function RegisterCategorySelector({
         if (selectedCategoryValue && filteredItems.includes(selectedCategoryValue)) {
             return selectedCategoryValue;
         }
-        const firstAvailable = filteredItems.find((item) => !selectedNormSet.has(normKey(item)));
+        const firstAvailable = filteredItems.find((item) => !itemTargetSet.has(normKey(item)));
         return firstAvailable || filteredItems[0];
-    }, [filteredItems, selectedCategoryValue, selectedNormSet]);
+    }, [filteredItems, selectedCategoryValue, itemTargetSet]);
 
     const handleMacroChange = (e) => {
         const nextId = e.target.value;
@@ -100,34 +125,79 @@ export default function RegisterCategorySelector({
         setSelectedCategoryValue("");
     };
 
+    const handleAddMacro = () => {
+        if (!activeMacro) return;
+        const macroName = String(activeMacro.label || "").trim();
+        if (!macroName) return;
+        if (!selectedCatNormSet.has(normKey(macroName))) {
+            onAddCategory?.(macroName);
+        }
+    };
+
     const handleAdd = () => {
         const candidate = String(effectiveSelectedValue || "").trim();
         if (!candidate) return;
-        if (!selectedNormSet.has(normKey(candidate))) {
+        if (multiMacroMode) {
+            const macroName = String(activeMacro?.label || "").trim();
+            if (macroName && !selectedCatNormSet.has(normKey(macroName))) {
+                onAddCategory?.(macroName);
+            }
+            if (!selectedSubNormSet.has(normKey(candidate))) {
+                onAddSubcategory?.(candidate);
+            }
+        } else if (!selectedCatNormSet.has(normKey(candidate))) {
             onAddCategory?.(candidate);
         }
         setSelectedCategoryValue("");
     };
 
+    const canAddMacro =
+        multiMacroMode &&
+        Boolean(activeMacro) &&
+        !selectedCatNormSet.has(normKey(activeMacro?.label));
+
     const canAdd =
         Boolean(selectedMacroId) &&
         Boolean(effectiveSelectedValue) &&
-        !selectedNormSet.has(normKey(effectiveSelectedValue));
+        !itemTargetSet.has(normKey(effectiveSelectedValue));
 
     useEffect(() => {
-        if (!onPendingChange) return;
-        onPendingChange(canAdd ? String(effectiveSelectedValue || "").trim() : "");
-    }, [canAdd, effectiveSelectedValue, onPendingChange]);
+        if (onPendingChange) {
+            if (multiMacroMode) {
+                onPendingChange(canAddMacro ? String(activeMacro?.label || "").trim() : "");
+            } else {
+                onPendingChange(canAdd ? String(effectiveSelectedValue || "").trim() : "");
+            }
+        }
+        if (onPendingSelectionChange) {
+            onPendingSelectionChange({
+                macro: activeMacro ? String(activeMacro.label || "").trim() : "",
+                sub: canAdd ? String(effectiveSelectedValue || "").trim() : "",
+            });
+        }
+    }, [
+        multiMacroMode,
+        activeMacro,
+        canAddMacro,
+        canAdd,
+        effectiveSelectedValue,
+        onPendingChange,
+        onPendingSelectionChange,
+    ]);
 
     const selectCls =
         "h-10 w-full rounded-md border border-white/10 bg-navy/70 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-brand/60 focus:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
 
     return (
         <div className="space-y-3" data-testid={`${testIdPrefix}-categories`}>
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <Label className="text-slate-300">{label}</Label>
                 <span className="text-[11px] text-slate-400">
-                    Puoi aggiungere più voci anche da macrocategorie diverse
+                    {sourceLabel
+                        ? sourceLabel
+                        : multiMacroMode
+                          ? "Puoi selezionare più macrocategorie e più sottocategorie"
+                          : "Puoi aggiungere più voci anche da macrocategorie diverse"}
                 </span>
             </div>
 
@@ -136,27 +206,44 @@ export default function RegisterCategorySelector({
                     <Label htmlFor={`${testIdPrefix}-macrocategory-select`} className="text-xs text-slate-300">
                         Macrocategoria
                     </Label>
-                    <select
-                        id={`${testIdPrefix}-macrocategory-select`}
-                        data-testid={`${testIdPrefix}-macrocategory-select`}
-                        value={selectedMacroId}
-                        onChange={handleMacroChange}
-                        className={selectCls}
-                    >
-                        <option value="" className="bg-navy-700 text-slate-400">
-                            Seleziona una macrocategoria...
-                        </option>
-                        {macroGroups.map((group) => (
-                            <option key={group.id} value={group.id} className="bg-navy-700 text-white">
-                                {group.label}
+                    <div className="flex flex-col sm:flex-row gap-2">
+                        <select
+                            id={`${testIdPrefix}-macrocategory-select`}
+                            data-testid={`${testIdPrefix}-macrocategory-select`}
+                            value={selectedMacroId}
+                            onChange={handleMacroChange}
+                            className={selectCls}
+                        >
+                            <option value="" className="bg-navy-700 text-slate-400">
+                                Seleziona una macrocategoria...
                             </option>
-                        ))}
-                    </select>
+                            {macroGroups.map((group) => {
+                                const alreadyAdded = multiMacroMode && selectedCatNormSet.has(normKey(group.label));
+                                return (
+                                    <option key={group.id} value={group.id} className="bg-navy-700 text-white">
+                                        {alreadyAdded ? `${group.label} (aggiunta)` : group.label}
+                                    </option>
+                                );
+                            })}
+                        </select>
+                        {multiMacroMode && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={handleAddMacro}
+                                disabled={!canAddMacro}
+                                data-testid={`${testIdPrefix}-macrocategory-add-button`}
+                                className="h-10 px-3 shrink-0 rounded-md border-white/15 bg-navy/70 text-slate-200 hover:text-white hover:bg-white/10 text-xs font-semibold disabled:opacity-45"
+                            >
+                                + Macro
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 <div className="space-y-1.5">
                     <Label htmlFor={`${testIdPrefix}-category-select`} className="text-xs text-slate-300">
-                        Categoria / Specializzazione
+                        {multiMacroMode ? "Sottocategoria / Specializzazione" : "Categoria / Specializzazione"}
                     </Label>
                     <Input
                         type="text"
@@ -189,11 +276,13 @@ export default function RegisterCategorySelector({
                                 </option>
                             ) : filteredItems.length === 0 ? (
                                 <option value="" className="bg-navy-700 text-slate-400">
-                                    Nessuna voce trovata per il filtro inserito
+                                    {activeMacro.items.length === 0
+                                        ? "Nessuna sottocategoria attiva (puoi aggiungere la macrocategoria)"
+                                        : "Nessuna voce trovata per il filtro inserito"}
                                 </option>
                             ) : (
                                 filteredItems.map((item) => {
-                                    const alreadyAdded = selectedNormSet.has(normKey(item));
+                                    const alreadyAdded = itemTargetSet.has(normKey(item));
                                     return (
                                         <option
                                             key={item}
@@ -219,36 +308,74 @@ export default function RegisterCategorySelector({
                     </div>
                 </div>
 
-                <div className="pt-2 border-t border-white/10 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-slate-300">Categorie selezionate</span>
-                        <span className="text-[11px] text-slate-400">
-                            {selectedCategories.length}
-                        </span>
-                    </div>
-                    {selectedCategories.length === 0 ? (
-                        <p className="text-xs text-slate-500" data-testid={`${testIdPrefix}-categories-empty`}>
-                            Nessuna categoria selezionata. Scegli una macrocategoria e aggiungi una o più specializzazioni.
-                        </p>
-                    ) : (
-                        <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-categories-selected`}>
-                            {selectedCategories.map((cat) => (
-                                <span
-                                    key={cat}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/15 px-3 py-1 text-xs font-medium text-white"
-                                >
-                                    <span>{cat}</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => onRemoveCategory?.(cat)}
-                                        aria-label={`Rimuovi ${cat}`}
-                                        data-testid={`${testIdPrefix}-category-remove-${normKey(cat).replace(/[^a-z0-9]+/g, "-")}`}
-                                        className="rounded-full p-0.5 text-brand hover:text-white hover:bg-brand/30 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+                <div className="pt-2 border-t border-white/10 space-y-2.5">
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-300">
+                                {multiMacroMode ? "Macrocategorie selezionate" : "Categorie selezionate"}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                                {selectedCategories.length}
+                            </span>
+                        </div>
+                        {selectedCategories.length === 0 ? (
+                            <p className="text-xs text-slate-500" data-testid={`${testIdPrefix}-categories-empty`}>
+                                {multiMacroMode
+                                    ? "Nessuna macrocategoria selezionata. Scegli una macrocategoria e aggiungi una o più sottocategorie."
+                                    : "Nessuna categoria selezionata. Scegli una macrocategoria e aggiungi una o più specializzazioni."}
+                            </p>
+                        ) : (
+                            <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-categories-selected`}>
+                                {selectedCategories.map((cat) => (
+                                    <span
+                                        key={cat}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-brand/50 bg-brand/15 px-3 py-1 text-xs font-medium text-white"
                                     >
-                                        <X className="h-3 w-3" />
-                                    </button>
+                                        <span>{cat}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => onRemoveCategory?.(cat)}
+                                            aria-label={`Rimuovi ${cat}`}
+                                            data-testid={`${testIdPrefix}-category-remove-${normKey(cat).replace(/[^a-z0-9]+/g, "-")}`}
+                                            className="rounded-full p-0.5 text-brand hover:text-white hover:bg-brand/30 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+                                        >
+                                            <X className="h-3 w-3" />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {multiMacroMode && selectedSubcategories.length > 0 && (
+                        <div className="pt-2 border-t border-white/10 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-slate-300">
+                                    Sottocategorie selezionate
                                 </span>
-                            ))}
+                                <span className="text-[11px] text-slate-400">
+                                    {selectedSubcategories.length}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-subcategories-selected`}>
+                                {selectedSubcategories.map((sub) => (
+                                    <span
+                                        key={sub}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-3 py-1 text-xs font-medium text-slate-100"
+                                    >
+                                        <span>{sub}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => onRemoveSubcategory?.(sub)}
+                                            aria-label={`Rimuovi ${sub}`}
+                                            data-testid={`${testIdPrefix}-subcategory-remove-${normKey(sub).replace(/[^a-z0-9]+/g, "-")}`}
+                                            className="rounded-full p-0.5 text-slate-400 hover:text-white hover:bg-white/15 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+                                        >
+                                            <X className="h-3 w-3" />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
                         </div>
                     )}
                 </div>

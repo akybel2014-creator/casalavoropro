@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { SERVICE_CATEGORIES } from "@/lib/serviceCategories";
+import { SERVICE_CATEGORIES, SERVICE_MACRO_CATEGORIES } from "@/lib/serviceCategories";
 
 export const CATEGORIES_UPDATED_EVENT = "clpro:categories-updated";
 const BROADCAST_CHANNEL_NAME = "casalavoropro_realtime";
@@ -131,3 +131,111 @@ export function useServiceCategories(options = {}) {
         refreshCategories,
     };
 }
+
+function buildFallbackMacroGroups() {
+    return SERVICE_MACRO_CATEGORIES.map((group) => ({
+        id: group.id,
+        slug: group.id,
+        label: group.label,
+        items: [...(Array.isArray(group.items) ? group.items : [])],
+    }));
+}
+
+function mapCatalogToMacroGroups(catalog) {
+    if (!Array.isArray(catalog)) return [];
+    return catalog
+        .filter((cat) => cat && cat.attiva !== false && String(cat.nome || cat.name || "").trim())
+        .map((cat) => {
+            const label = String(cat.nome || cat.name).trim();
+            const slug = String(cat.slug || label).trim();
+            const subs = Array.isArray(cat.subcategories)
+                ? cat.subcategories.map((s) => String(s || "").trim()).filter(Boolean)
+                : Array.isArray(cat.sottocategorie)
+                  ? cat.sottocategorie
+                        .filter((s) => s && s.attiva !== false)
+                        .map((s) => String(s.nome || "").trim())
+                        .filter(Boolean)
+                  : [];
+            return {
+                id: slug,
+                slug,
+                label,
+                ordine: Number(cat.ordine) || 0,
+                items: subs,
+            };
+        });
+}
+
+export function useServiceCategoryMeta(options = {}) {
+    const { enabled = true } = options;
+    const [macroGroups, setMacroGroups] = useState(() => buildFallbackMacroGroups());
+    const [source, setSource] = useState("static");
+    const [loading, setLoading] = useState(false);
+
+    const refreshMeta = useCallback(async ({ force = false } = {}) => {
+        if (!enabled) return null;
+        setLoading(true);
+        try {
+            const url = force ? `/categorie/meta?_t=${Date.now()}` : "/categorie/meta";
+            const reqCfg = force ? { headers: { "Cache-Control": "no-cache" } } : undefined;
+            const { data } = await api.get(url, reqCfg);
+            if (data?.source === "neon" && Array.isArray(data?.catalog) && data.catalog.length > 0) {
+                const groups = mapCatalogToMacroGroups(data.catalog);
+                if (groups.length > 0) {
+                    setMacroGroups(groups);
+                    setSource("neon");
+                    return groups;
+                }
+            }
+            const fallback = buildFallbackMacroGroups();
+            setMacroGroups(fallback);
+            setSource("static");
+            return fallback;
+        } catch {
+            const fallback = buildFallbackMacroGroups();
+            setMacroGroups(fallback);
+            setSource("static");
+            return null;
+        } finally {
+            setLoading(false);
+        }
+    }, [enabled]);
+
+    useEffect(() => {
+        if (!enabled) return;
+        refreshMeta({ force: false });
+    }, [enabled, refreshMeta]);
+
+    useEffect(() => {
+        if (!enabled) return;
+        const onUpdated = () => {
+            refreshMeta({ force: true });
+        };
+        window.addEventListener(CATEGORIES_UPDATED_EVENT, onUpdated);
+
+        let bc = null;
+        try {
+            bc = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+            bc.onmessage = (msg) => {
+                if (msg?.data?.type === "CATEGORIES_UPDATED") {
+                    onUpdated();
+                }
+            };
+        } catch {
+            // ignore
+        }
+
+        return () => {
+            window.removeEventListener(CATEGORIES_UPDATED_EVENT, onUpdated);
+            if (bc) bc.close();
+        };
+    }, [enabled, refreshMeta]);
+
+    return {
+        macroGroups,
+        source,
+        loading,
+        refreshMeta,
+    };
+}
+

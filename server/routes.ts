@@ -143,6 +143,7 @@ import {
   handleAdminCreateCategory,
   handleAdminDeleteCategory,
   handleAdminGetCategories,
+  handleAdminSyncServiceCategories,
   handleAdminUpdateCategory,
 } from "./admin-categories.ts";
 import {
@@ -12210,6 +12211,19 @@ apiRouter.get("/admin/categories", requireAdminAccess, async (req, res) => {
     return;
   }
   const result = await handleAdminGetCategories(neonQuery, String(req.query?.scope || "all"));
+  res.setHeader("Cache-Control", "no-store");
+  res.status(result.status).json(result.body);
+});
+
+apiRouter.post("/admin/categories/sync", requireAdminAccess, async (_req, res) => {
+  if (!isNeonConfigured()) {
+    res.status(503).json({ detail: "Variabile NEON_DATABASE_URL non impostata sul server." });
+    return;
+  }
+  const result = await handleAdminSyncServiceCategories(neonQuery);
+  if (result.status >= 200 && result.status < 300) {
+    invalidateCategorieCache();
+  }
   res.setHeader("Cache-Control", "no-store");
   res.status(result.status).json(result.body);
 });

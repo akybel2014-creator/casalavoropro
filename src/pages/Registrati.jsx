@@ -18,7 +18,7 @@ import {
     hasCorsiCategorySelected,
     isCorsiCategory,
 } from "@/lib/serviceCategories";
-import { useServiceCategories } from "@/lib/useCategories";
+import { useServiceCategoryMeta } from "@/lib/useCategories";
 import {
     REGISTRATION_TERMS_VERSION,
     validateTaxIdByLanguage,
@@ -48,7 +48,7 @@ export default function Registrati() {
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [sottocategorie, setSottocategorie] = useState([]);
-    const pendingCategoryRef = useRef("");
+    const pendingSelectionRef = useRef({ macro: "", sub: "" });
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [pivaError, setPivaError] = useState("");
     const [pivaWarning, setPivaWarning] = useState("");
@@ -67,9 +67,12 @@ export default function Registrati() {
         setPivaWarning(check.warning || "");
     }, [lang]);
 
-    const { categories: serviceCategories } = useServiceCategories();
+    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
+    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
     const hasCorsi = hasCorsiCategorySelected(categorie);
-    const availableSubcategories = getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
+    const availableSubcategories = isLiveNeonCategories
+        ? []
+        : getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
     const set = (k) => (e) => {
         const val = e.target.value;
         setForm((f) => ({ ...f, [k]: val }));
@@ -92,11 +95,48 @@ export default function Registrati() {
         );
     };
     const removeCat = (c) => {
+        const targetLow = String(c || "").trim().toLowerCase();
         setCategorie((cs) => {
             const next = cs.filter((x) => x !== c);
-            setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
+            if (isLiveNeonCategories) {
+                const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+                if (removedGroup) {
+                    const stillSelectedSubs = new Set();
+                    for (const remainingCat of next) {
+                        const remLow = String(remainingCat || "").trim().toLowerCase();
+                        const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                        if (grp) {
+                            for (const item of grp.items || []) {
+                                stillSelectedSubs.add(String(item || "").trim().toLowerCase());
+                            }
+                        }
+                    }
+                    const removedSubSet = new Set(
+                        (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                    );
+                    setSottocategorie((subs) =>
+                        subs.filter((s) => {
+                            const sLow = String(s || "").trim().toLowerCase();
+                            return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                        })
+                    );
+                }
+            } else {
+                setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
+            }
             return next;
         });
+    };
+    const addSub = (s) => {
+        const clean = String(s || "").trim();
+        if (!clean) return;
+        setSottocategorie((subs) =>
+            subs.some((x) => x.toLowerCase() === clean.toLowerCase()) ? subs : [...subs, clean]
+        );
+    };
+    const removeSub = (s) => {
+        const target = String(s || "").trim().toLowerCase();
+        setSottocategorie((subs) => subs.filter((x) => String(x || "").trim().toLowerCase() !== target));
     };
     const toggleSub = (s) => setSottocategorie((subs) => (subs.includes(s) ? subs.filter((x) => x !== s) : [...subs, s]));
     const addCourse = (course) => {
@@ -118,11 +158,24 @@ export default function Registrati() {
         setPivaWarning("");
 
         let finalCategorie = categorie;
+        let finalSottocategorie = sottocategorie;
         if (ruolo === "azienda") {
-            const pendingCat = String(pendingCategoryRef.current || "").trim();
-            if (pendingCat && !finalCategorie.some((x) => x.toLowerCase() === pendingCat.toLowerCase())) {
-                finalCategorie = [...finalCategorie, pendingCat];
-                setCategorie(finalCategorie);
+            const pendingMacro = String(pendingSelectionRef.current?.macro || "").trim();
+            const pendingSub = String(pendingSelectionRef.current?.sub || "").trim();
+            if (finalCategorie.length === 0) {
+                if (isLiveNeonCategories) {
+                    if (pendingMacro) {
+                        finalCategorie = [pendingMacro];
+                        setCategorie(finalCategorie);
+                    }
+                    if (pendingSub && !finalSottocategorie.some((x) => x.toLowerCase() === pendingSub.toLowerCase())) {
+                        finalSottocategorie = [...finalSottocategorie, pendingSub];
+                        setSottocategorie(finalSottocategorie);
+                    }
+                } else if (pendingSub) {
+                    finalCategorie = [pendingSub];
+                    setCategorie(finalCategorie);
+                }
             }
             if (finalCategorie.length === 0) {
                 const catMsg = "Seleziona almeno una categoria di lavoro prima di creare l'account azienda.";
@@ -170,7 +223,7 @@ export default function Registrati() {
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
                     categorie: finalCategorie,
-                    sottocategorie,
+                    sottocategorie: finalSottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
                     piva: vatNormalized,
                     descrizione: form.descrizione.trim() || undefined,
@@ -274,12 +327,16 @@ export default function Registrati() {
                                 </div>
                                 <RegisterCategorySelector
                                     label={t.register.categoriesLabel}
-                                    serviceCategories={serviceCategories}
+                                    macroGroupsOverride={liveMacroGroups}
+                                    multiMacroMode={isLiveNeonCategories}
                                     selectedCategories={categorie}
+                                    selectedSubcategories={sottocategorie}
                                     onAddCategory={addCat}
                                     onRemoveCategory={removeCat}
-                                    onPendingChange={(val) => {
-                                        pendingCategoryRef.current = val;
+                                    onAddSubcategory={addSub}
+                                    onRemoveSubcategory={removeSub}
+                                    onPendingSelectionChange={(sel) => {
+                                        pendingSelectionRef.current = sel;
                                     }}
                                 />
                                 {availableSubcategories.length > 0 && (

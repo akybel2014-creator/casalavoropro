@@ -20,6 +20,7 @@ import {
     Wrench,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
+import { notifyCategoriesUpdated } from "@/lib/useCategories";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -102,6 +103,7 @@ export default function AdminCategoriePanel({
 }) {
     const [domain, setDomain] = useState("servizi");
     const [loading, setLoading] = useState(false);
+    const [syncing, setSyncing] = useState(false);
     const [data, setData] = useState({ servizi: null, prodotti: null, schema_capabilities: {} });
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
@@ -162,6 +164,32 @@ export default function AdminCategoriePanel({
     useEffect(() => {
         loadCategories();
     }, [loadCategories]);
+
+    const handleSyncMissingCategories = useCallback(async () => {
+        if (!authorized || syncing) return;
+        setSyncing(true);
+        try {
+            const { data: res } = await api.post(
+                "/admin/categories/sync",
+                {},
+                { headers: adminHeaders() }
+            );
+            toast.success(
+                res?.message ||
+                    `Sincronizzazione completata: +${res?.inserted_categories ?? 0} macrocategorie e +${res?.inserted_subcategories ?? 0} sottocategorie.`
+            );
+            await loadCategories();
+            onCategoriesChanged?.();
+            notifyCategoriesUpdated({ source: "sync" });
+        } catch (err) {
+            toast.error(formatApiError(err));
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+        } finally {
+            setSyncing(false);
+        }
+    }, [authorized, syncing, adminHeaders, loadCategories, onCategoriesChanged, onUnauthorized]);
 
     const toggleExpand = (key) => {
         setExpandedKeys((prev) => {
@@ -586,17 +614,30 @@ export default function AdminCategoriePanel({
                             Crea, rinomina, riordina, disattiva o riassegna categorie e sottocategorie sincronizzate in tempo reale con Neon PostgreSQL.
                         </p>
                     </div>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={loadCategories}
-                        disabled={loading}
-                        className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 text-xs"
-                    >
-                        <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                        Ricarica da Neon
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            size="sm"
+                            data-testid="cat-sync-macrocategories-btn"
+                            onClick={handleSyncMissingCategories}
+                            disabled={syncing || loading}
+                            className="rounded-xl bg-brand hover:bg-brand-dark text-white gap-1.5 text-xs font-semibold"
+                        >
+                            <Layers className={`h-3.5 w-3.5 ${syncing ? "animate-pulse" : ""}`} />
+                            {syncing ? "Sincronizzazione..." : "Sincronizza macrocategorie"}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={loadCategories}
+                            disabled={loading || syncing}
+                            className="rounded-xl border-white/15 text-slate-200 hover:bg-white/5 gap-1.5 text-xs"
+                        >
+                            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                            Ricarica da Neon
+                        </Button>
+                    </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">

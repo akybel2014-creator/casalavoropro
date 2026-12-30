@@ -1217,3 +1217,201 @@ export async function handleAdminDeleteCategory(
     };
   }
 }
+
+export interface ServiceMacrocategorySeed {
+  slug: string;
+  nome: string;
+  ordine: number;
+  sottocategorie: string[];
+}
+
+export const MISSING_SERVICE_MACROCATEGORIES_SEED: ServiceMacrocategorySeed[] = [
+  {
+    slug: "progettazione-e-direzione-lavori",
+    nome: "Progettazione e direzione lavori",
+    ordine: 12,
+    sottocategorie: [
+      "Architetti",
+      "Ingegneri civili e strutturali",
+      "Ingegneri edili",
+      "Geometri",
+      "Periti edili",
+      "Interior designer / Arredatori d'interni",
+      "Progettisti del verde / Paesaggisti",
+    ],
+  },
+  {
+    slug: "catasto-rilievi-e-pratiche",
+    nome: "Catasto, rilievi e pratiche",
+    ordine: 13,
+    sottocategorie: [
+      "Pratiche edilizie e CILA / SCIA / Permessi",
+      "Catasto e volture catastali",
+      "Rilievi topografici e laser scanner",
+      "Droni per ispezioni e rilievi",
+      "Frazionamenti e riconfinazioni",
+      "Stime immobiliari e perizie di parte",
+      "Consulenze tecniche (CTP)",
+      "Accatastamenti e planimetrie",
+    ],
+  },
+  {
+    slug: "impianti-energia-e-certificazioni",
+    nome: "Impianti, energia e certificazioni",
+    ordine: 14,
+    sottocategorie: [
+      "Certificazioni energetiche (APE)",
+      "Termotecnici / Ingegneri energetici",
+      "Diagnosi energetiche e riqualificazione",
+      "Progettazione impianti elettrici",
+      "Progettazione impianti idrici e termoidraulici",
+      "Collaudi e verifiche impianti",
+      "Consulenti fotovoltaico e comunità energetiche",
+    ],
+  },
+  {
+    slug: "sicurezza-acustica-e-norme",
+    nome: "Sicurezza, acustica e norme",
+    ordine: 15,
+    sottocategorie: [
+      "Coordinatori della sicurezza (CSP / CSE)",
+      "Piani di sicurezza e cantieri (PSC / POS)",
+      "Tecnici competenti in acustica",
+      "Prevenzione incendi e pratiche VV.F.",
+      "Geologi e indagini geognostiche",
+      "Collaudatori statici e strutturali",
+      "Direzione lavori e contabilità di cantiere",
+    ],
+  },
+  {
+    slug: "consulenza-operativa-e-bonus",
+    nome: "Consulenza operativa e bonus",
+    ordine: 16,
+    sottocategorie: [
+      "Pratiche detrazioni e bonus edilizi",
+      "Computi metrici e capitolati",
+      "Gestione appalti e verifica fornitori",
+      "Due diligence tecnico-immobiliare",
+    ],
+  },
+  {
+    slug: "legale-e-avvocati",
+    nome: "Legale e Avvocati",
+    ordine: 17,
+    sottocategorie: [
+      "Avvocato civilista",
+      "Avvocato penalista",
+      "Avvocato del lavoro",
+      "Avvocato amministrativista",
+      "Avvocato tributarista / fiscale",
+      "Diritto immobiliare e locazioni",
+      "Diritto condominiale",
+      "Recupero crediti e contrattualistica",
+      "Risarcimento danni e infortunistica",
+      "Consulenza legale per imprese e appalti",
+    ],
+  },
+];
+
+export async function handleAdminSyncServiceCategories(
+  queryFn: CategoryQueryFn
+): Promise<CategoryHttpResult> {
+  try {
+    // Non-destructive table safeguard matching 003_categories_management.sql
+    await queryFn(`
+      CREATE TABLE IF NOT EXISTS categorie_servizi (
+        slug TEXT PRIMARY KEY,
+        nome TEXT UNIQUE NOT NULL,
+        ordine INTEGER NOT NULL DEFAULT 0,
+        attiva BOOLEAN NOT NULL DEFAULT TRUE
+      )
+    `);
+    await queryFn(`
+      CREATE TABLE IF NOT EXISTS sottocategorie_servizi (
+        slug TEXT PRIMARY KEY,
+        categoria_slug TEXT NOT NULL REFERENCES categorie_servizi(slug) ON DELETE CASCADE,
+        nome TEXT NOT NULL,
+        ordine INTEGER NOT NULL DEFAULT 0,
+        attiva BOOLEAN NOT NULL DEFAULT TRUE,
+        UNIQUE (categoria_slug, nome)
+      )
+    `);
+
+    let insertedCategories = 0;
+    let skippedCategories = 0;
+    let insertedSubcategories = 0;
+    let skippedSubcategories = 0;
+    const insertedCategoryNames: string[] = [];
+
+    for (const macro of MISSING_SERVICE_MACROCATEGORIES_SEED) {
+      const catInsert = await queryFn(
+        `INSERT INTO categorie_servizi (slug, nome, ordine, attiva)
+         VALUES ($1, $2, $3, TRUE)
+         ON CONFLICT DO NOTHING
+         RETURNING slug, nome`,
+        [macro.slug, macro.nome, macro.ordine]
+      );
+      if (catInsert.rows?.[0]) {
+        insertedCategories += 1;
+        insertedCategoryNames.push(String(catInsert.rows[0].nome));
+      } else {
+        skippedCategories += 1;
+      }
+
+      const parentLookup = await queryFn(
+        `SELECT slug FROM categorie_servizi
+         WHERE slug = $1 OR LOWER(BTRIM(nome)) = LOWER(BTRIM($2))
+         LIMIT 1`,
+        [macro.slug, macro.nome]
+      );
+      const effectiveParentSlug = String(parentLookup.rows?.[0]?.slug || "").trim();
+      if (!effectiveParentSlug) continue;
+
+      for (let idx = 0; idx < macro.sottocategorie.length; idx++) {
+        const subName = macro.sottocategorie[idx];
+        const subSlug = `${effectiveParentSlug}-${slugifyCategorySegmentCore(subName)}`.slice(0, 190);
+        const subInsert = await queryFn(
+          `INSERT INTO sottocategorie_servizi (slug, categoria_slug, nome, ordine, attiva)
+           VALUES ($1, $2, $3, $4, TRUE)
+           ON CONFLICT DO NOTHING
+           RETURNING slug`,
+          [subSlug, effectiveParentSlug, subName, idx + 1]
+        );
+        if (subInsert.rows?.[0]) {
+          insertedSubcategories += 1;
+        } else {
+          skippedSubcategories += 1;
+        }
+      }
+    }
+
+    const [totCatRes, totSubRes] = await Promise.all([
+      queryFn(`SELECT COUNT(*)::int AS c FROM categorie_servizi`),
+      queryFn(`SELECT COUNT(*)::int AS c FROM sottocategorie_servizi`),
+    ]);
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        inserted_categories: insertedCategories,
+        skipped_categories: skippedCategories,
+        inserted_subcategories: insertedSubcategories,
+        skipped_subcategories: skippedSubcategories,
+        inserted_category_names: insertedCategoryNames,
+        total_categories: Number(totCatRes.rows?.[0]?.c || 0),
+        total_subcategories: Number(totSubRes.rows?.[0]?.c || 0),
+        message:
+          insertedCategories === 0 && insertedSubcategories === 0
+            ? "Tutte le macrocategorie e sottocategorie sono già sincronizzate su Neon."
+            : `Sincronizzazione completata: +${insertedCategories} macrocategorie e +${insertedSubcategories} sottocategorie aggiunte (nessun dato storico modificato).`,
+      },
+    };
+  } catch (err: any) {
+    return {
+      status: 500,
+      body: { detail: sanitizePgError(err, "Errore durante la sincronizzazione delle categorie su Neon.") },
+    };
+  }
+}
+

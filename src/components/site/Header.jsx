@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, LayoutDashboard, ChevronDown } from "lucide-react";
+import { Menu, X, LogOut, LayoutDashboard } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import Logo from "@/components/Logo";
@@ -29,7 +29,7 @@ export function scrollToSection(hash) {
         const targetEl = document.getElementById(id);
         if (targetEl) {
             if (window.__lenis) {
-                window.__lenis.scrollTo(targetEl, { offset: -84 });
+                window.__lenis.scrollTo(targetEl, { offset: -144 });
             } else {
                 targetEl.scrollIntoView({ behavior: "smooth" });
             }
@@ -46,9 +46,7 @@ export function scrollToSection(hash) {
 export default function Header() {
     const [scrolled, setScrolled] = useState(false);
     const [open, setOpen] = useState(false);
-    const [moreOpen, setMoreOpen] = useState(false);
     const [unread, setUnread] = useState(0);
-    const moreMenuRef = useRef(null);
     const { user, loading: authLoading, logout } = useAuth();
     const { t, strippedPath, localizePath } = useLanguage();
     const navigate = useNavigate();
@@ -132,31 +130,11 @@ export default function Header() {
 
     useEffect(() => {
         setOpen(false);
-        setMoreOpen(false);
     }, [location.pathname]);
-
-    useEffect(() => {
-        if (!moreOpen) return undefined;
-        const onOutsideClick = (e) => {
-            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
-                setMoreOpen(false);
-            }
-        };
-        const onEscape = (e) => {
-            if (e.key === "Escape") setMoreOpen(false);
-        };
-        document.addEventListener("mousedown", onOutsideClick);
-        document.addEventListener("keydown", onEscape);
-        return () => {
-            document.removeEventListener("mousedown", onOutsideClick);
-            document.removeEventListener("keydown", onEscape);
-        };
-    }, [moreOpen]);
 
     const onNavClick = (e, to) => {
         e.preventDefault();
         setOpen(false);
-        setMoreOpen(false);
         if (to.includes("#")) {
             const hash = to.split("#")[1];
             if (strippedPath !== "/") {
@@ -169,10 +147,6 @@ export default function Header() {
             navigate(localizePath(to));
         }
     };
-
-    const hasActiveSecondary = secondaryNavItems.some(
-        (item) => !item.to.includes("#") && strippedPath === item.to
-    );
 
     return (
         <header
@@ -190,7 +164,7 @@ export default function Header() {
                             <Logo />
                         </Link>
 
-                        <nav className="hidden xl:flex items-center gap-1.5 2xl:gap-3 min-w-0">
+                        <nav className="hidden xl:flex items-center gap-1.5 2xl:gap-2.5 min-w-0">
                             {primaryNavItems.map((item) => {
                                 const isActive = !item.to.includes("#") && strippedPath === item.to;
                                 const label = t.nav[item.key];
@@ -201,7 +175,7 @@ export default function Header() {
                                         href={href}
                                         data-testid={item.id}
                                         onClick={(e) => onNavClick(e, item.to)}
-                                        className={`px-1.5 2xl:px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                                        className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                                             isActive
                                                 ? "text-brand bg-brand/10"
                                                 : "text-slate-300 hover:text-white hover:bg-white/5"
@@ -211,56 +185,15 @@ export default function Header() {
                                     </a>
                                 );
                             })}
-
-                            <div className="relative shrink-0" ref={moreMenuRef}>
-                                <button
-                                    type="button"
-                                    aria-expanded={moreOpen}
-                                    aria-haspopup="menu"
-                                    data-testid="header-nav-more-toggle"
-                                    onClick={() => setMoreOpen((prev) => !prev)}
-                                    className={`inline-flex items-center gap-1 px-1.5 2xl:px-2 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                                        hasActiveSecondary || moreOpen
-                                            ? "text-brand bg-brand/10"
-                                            : "text-slate-300 hover:text-white hover:bg-white/5"
-                                    }`}
-                                >
-                                    {t.nav.more}
-                                    <ChevronDown
-                                        className={`h-3.5 w-3.5 transition-transform ${moreOpen ? "rotate-180" : ""}`}
-                                        aria-hidden="true"
-                                    />
-                                </button>
-
-                                {moreOpen && (
-                                    <div
-                                        role="menu"
-                                        data-testid="header-nav-more-menu"
-                                        className="absolute left-0 mt-2 w-52 rounded-xl border border-white/10 bg-navy/95 backdrop-blur-xl shadow-2xl py-1.5 z-50"
-                                    >
-                                        {secondaryNavItems.map((item) => {
-                                            const isActive = !item.to.includes("#") && strippedPath === item.to;
-                                            return (
-                                                <a
-                                                    key={item.id}
-                                                    role="menuitem"
-                                                    href={localizePath(item.to)}
-                                                    data-testid={item.id}
-                                                    onClick={(e) => onNavClick(e, item.to)}
-                                                    className={`block px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-                                                        isActive
-                                                            ? "text-brand bg-brand/10"
-                                                            : "text-slate-300 hover:text-white hover:bg-white/5"
-                                                    }`}
-                                                >
-                                                    {t.nav[item.key]}
-                                                </a>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                            </div>
                         </nav>
+
+                        <Link
+                            to={localizePath("/gratuito")}
+                            data-testid="header-free-badge"
+                            className="hidden sm:inline-flex items-center rounded-full border border-brand/50 bg-brand/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-brand hover:bg-brand/25 transition-colors whitespace-nowrap shrink-0"
+                        >
+                            100% GRATUITO
+                        </Link>
                     </div>
 
                     <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
@@ -328,6 +261,35 @@ export default function Header() {
                             {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
                         </button>
                     </div>
+                </div>
+            </div>
+
+            <div className="border-t border-white/10 bg-navy/35">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <nav
+                        aria-label="Navigazione secondaria"
+                        data-testid="header-secondary-nav"
+                        className="flex flex-wrap items-center gap-x-2 sm:gap-x-4 gap-y-1 py-1.5"
+                    >
+                        {secondaryNavItems.map((item) => {
+                            const isActive = !item.to.includes("#") && strippedPath === item.to;
+                            return (
+                                <a
+                                    key={item.id}
+                                    href={localizePath(item.to)}
+                                    data-testid={item.id}
+                                    onClick={(e) => onNavClick(e, item.to)}
+                                    className={`px-2 py-1 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                                        isActive
+                                            ? "text-brand bg-brand/10"
+                                            : "text-slate-300 hover:text-white hover:bg-white/5"
+                                    }`}
+                                >
+                                    {t.nav[item.key]}
+                                </a>
+                            );
+                        })}
+                    </nav>
                 </div>
             </div>
 

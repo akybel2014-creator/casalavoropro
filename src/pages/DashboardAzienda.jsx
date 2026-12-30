@@ -18,6 +18,7 @@ import {
 } from "@/lib/serviceCategories";
 import { useServiceCategories } from "@/lib/useCategories";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
+import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import { compressLogoToWebpFile } from "@/lib/media";
 import LocationPicker from "@/components/LocationPicker";
@@ -326,15 +327,20 @@ export default function DashboardAzienda() {
         }
     };
 
-    const toggleCat = (c) =>
+    const addCat = (c) => {
+        const clean = String(c || "").trim();
+        if (!clean) return;
         setMine((m) => {
-            const removing = Boolean(m.categorie?.includes(c));
-            const nextCats = removing
-                ? m.categorie.filter((x) => x !== c)
-                : [...(m.categorie || []), c];
-            const nextSubs = removing
-                ? filterSubcategoriesOnCategoryToggle(nextCats, c, m.sottocategorie || [])
-                : (m.sottocategorie || []);
+            const cur = m?.categorie || [];
+            if (cur.some((x) => x.toLowerCase() === clean.toLowerCase())) return m;
+            return { ...m, categorie: [...cur, clean] };
+        });
+    };
+
+    const removeCat = (c) =>
+        setMine((m) => {
+            const nextCats = (m?.categorie || []).filter((x) => x !== c);
+            const nextSubs = filterSubcategoriesOnCategoryToggle(nextCats, c, m?.sottocategorie || []);
             return { ...m, categorie: nextCats, sottocategorie: nextSubs };
         });
 
@@ -535,21 +541,14 @@ export default function DashboardAzienda() {
                                             <Input value={(mine.zone || []).join(", ")} onChange={(e) => setMine((m) => ({ ...m, zone: e.target.value.split(",").map((z) => z.trim()).filter(Boolean) }))} data-testid="profile-zone-input" className={inputCls} />
                                         </div>
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label className="text-slate-300">Categorie</Label>
-                                        <div className="flex flex-wrap gap-1.5" data-testid="profile-categories">
-                                            {serviceCategories.map((c) => (
-                                                <button key={c} type="button" onClick={() => toggleCat(c)}
-                                                    className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
-                                                        mine.categorie?.includes(c)
-                                                            ? "border-brand bg-brand/15 text-brand"
-                                                            : "border-white/15 text-slate-400 hover:text-white"
-                                                    }`}>
-                                                    {c}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
+                                    <RegisterCategorySelector
+                                        label="Categorie"
+                                        serviceCategories={serviceCategories}
+                                        selectedCategories={mine.categorie || []}
+                                        onAddCategory={addCat}
+                                        onRemoveCategory={removeCat}
+                                        testIdPrefix="profile"
+                                    />
                                     {availableSubcategories.length > 0 && (
                                         <div className="space-y-2">
                                             <Label className="text-slate-300">Sottocategorie / Specializzazioni</Label>

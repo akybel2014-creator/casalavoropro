@@ -124,7 +124,7 @@ export default function Aziende() {
                             <SelectTrigger data-testid="directory-category-select" className="md:w-52 rounded-xl bg-navy/80 border-white/10 text-white">
                                 <SelectValue placeholder={t.directory.categoryPlaceholder} />
                             </SelectTrigger>
-                            <SelectContent className="bg-navy-700 border-white/10 text-white">
+                            <SelectContent className="bg-navy-700 border-white/10 text-white max-h-72">
                                 <SelectItem value="all">{t.directory.allCategories}</SelectItem>
                                 {serviceCategories.map((c) => (
                                     <SelectItem key={c} value={c}>{t.categories.service[c] || c}</SelectItem>

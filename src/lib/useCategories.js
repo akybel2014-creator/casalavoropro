@@ -71,7 +71,7 @@ export function useServiceCategories(options = {}) {
                 ? data.items.map((it) => it?.nome).filter(Boolean)
                 : [];
             if (rawList.length > 0) {
-                const nextNames = normalizeList(rawList);
+                const nextNames = normalizeList([...rawList, ...DEFAULT_CATEGORIES]);
                 setCategories(nextNames);
                 setItems(Array.isArray(data?.items) ? data.items : []);
                 setSource(data?.source === "neon" ? "neon" : "static");
@@ -82,7 +82,7 @@ export function useServiceCategories(options = {}) {
             return DEFAULT_CATEGORIES;
         } catch {
             // Fallback sicuro sulle categorie statiche esistenti
-            setCategories((prev) => (prev.length > 0 ? prev : DEFAULT_CATEGORIES));
+            setCategories((prev) => normalizeList([...(prev.length > 0 ? prev : []), ...DEFAULT_CATEGORIES]));
             return null;
         } finally {
             setLoading(false);

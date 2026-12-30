@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SERVICE_MACRO_CATEGORIES } from "@/lib/serviceCategories";
 
 const normKey = (val) =>
     String(val || "")
@@ -12,120 +13,9 @@ const normKey = (val) =>
         .replace(/\s+/g, " ")
         .trim();
 
-const BASE_MACRO_CATEGORIES = [
-    {
-        id: "edilizia-finiture",
-        label: "Edilizia, muratura e finiture",
-        items: [
-            "Edilizia & Muratura",
-            "Pavimenti & Rivestimenti",
-            "Pittura, Cartongesso & Finiture",
-            "Serramenti, Infissi & Fabbro",
-        ],
-    },
-    {
-        id: "impianti-manutenzione",
-        label: "Impianti e manutenzione tecnica",
-        items: [
-            "Elettricità & Fotovoltaico",
-            "Idraulica & Termoidraulica",
-        ],
-    },
-    {
-        id: "esterni-servizi-trasporti",
-        label: "Esterni, pulizie, trasporti e formazione",
-        items: [
-            "Corsi di formazione",
-            "Giardinaggio & Esterni",
-            "Pulizie, Sanificazioni & Sgomberi",
-            "Tecnici & Pratiche Edilizie",
-            "Traslochi & Trasporti",
-        ],
-    },
-    {
-        id: "progettazione-direzione-lavori",
-        label: "Progettazione e direzione lavori",
-        items: [
-            "Architetti",
-            "Geometri",
-            "Ingegneri civili e strutturali",
-            "Ingegneri edili",
-            "Interior designer / Arredatori d'interni",
-            "Periti edili",
-            "Progettisti del verde / Paesaggisti",
-        ],
-    },
-    {
-        id: "catasto-rilievi-pratiche",
-        label: "Catasto, rilievi e pratiche",
-        items: [
-            "Accatastamenti e planimetrie",
-            "Catasto e volture catastali",
-            "Consulenze tecniche (CTP)",
-            "Droni per ispezioni e rilievi",
-            "Frazionamenti e riconfinazioni",
-            "Pratiche edilizie e CILA / SCIA / Permessi",
-            "Rilievi topografici e laser scanner",
-            "Stime immobiliari e perizie di parte",
-        ],
-    },
-    {
-        id: "impianti-energia-certificazioni",
-        label: "Impianti, energia e certificazioni",
-        items: [
-            "Certificazioni energetiche (APE)",
-            "Collaudi e verifiche impianti",
-            "Consulenti fotovoltaico e comunità energetiche",
-            "Diagnosi energetiche e riqualificazione",
-            "Progettazione impianti elettrici",
-            "Progettazione impianti idrici e termoidraulici",
-            "Termotecnici / Ingegneri energetici",
-        ],
-    },
-    {
-        id: "sicurezza-acustica-norme",
-        label: "Sicurezza, acustica e norme",
-        items: [
-            "Collaudatori statici e strutturali",
-            "Coordinatori della sicurezza (CSP / CSE)",
-            "Direzione lavori e contabilità di cantiere",
-            "Geologi e indagini geognostiche",
-            "Piani di sicurezza e cantieri (PSC / POS)",
-            "Prevenzione incendi e pratiche VV.F.",
-            "Tecnici competenti in acustica",
-        ],
-    },
-    {
-        id: "consulenza-operativa-bonus",
-        label: "Consulenza operativa e bonus",
-        items: [
-            "Computi metrici e capitolati",
-            "Due diligence tecnico-immobiliare",
-            "Gestione appalti e verifica fornitori",
-            "Pratiche detrazioni e bonus edilizi",
-        ],
-    },
-    {
-        id: "legale-avvocati",
-        label: "Legale e Avvocati",
-        items: [
-            "Avvocato amministrativista",
-            "Avvocato civilista",
-            "Avvocato del lavoro",
-            "Avvocato penalista",
-            "Avvocato tributarista / fiscale",
-            "Consulenza legale per imprese e appalti",
-            "Diritto condominiale",
-            "Diritto immobiliare e locazioni",
-            "Recupero crediti e contrattualistica",
-            "Risarcimento danni e infortunistica",
-        ],
-    },
-];
-
 function buildMacroGroups(serviceCategories = []) {
     const knownKeys = new Set();
-    const groups = BASE_MACRO_CATEGORIES.map((group) => {
+    const groups = SERVICE_MACRO_CATEGORIES.map((group) => {
         const uniqueItems = [];
         for (const item of group.items) {
             const clean = String(item || "").trim();
@@ -165,6 +55,8 @@ export default function RegisterCategorySelector({
     selectedCategories = [],
     onAddCategory,
     onRemoveCategory,
+    onPendingChange,
+    testIdPrefix = "register",
 }) {
     const [selectedMacroId, setSelectedMacroId] = useState("");
     const [selectedCategoryValue, setSelectedCategoryValue] = useState("");
@@ -222,11 +114,16 @@ export default function RegisterCategorySelector({
         Boolean(effectiveSelectedValue) &&
         !selectedNormSet.has(normKey(effectiveSelectedValue));
 
+    useEffect(() => {
+        if (!onPendingChange) return;
+        onPendingChange(canAdd ? String(effectiveSelectedValue || "").trim() : "");
+    }, [canAdd, effectiveSelectedValue, onPendingChange]);
+
     const selectCls =
         "h-10 w-full rounded-md border border-white/10 bg-navy/70 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-brand/60 focus:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
 
     return (
-        <div className="space-y-3" data-testid="register-categories">
+        <div className="space-y-3" data-testid={`${testIdPrefix}-categories`}>
             <div className="flex items-baseline justify-between gap-2">
                 <Label className="text-slate-300">{label}</Label>
                 <span className="text-[11px] text-slate-400">
@@ -236,12 +133,12 @@ export default function RegisterCategorySelector({
 
             <div className="rounded-2xl border border-white/10 bg-navy/45 p-4 space-y-3">
                 <div className="space-y-1.5">
-                    <Label htmlFor="register-macrocategory-select" className="text-xs text-slate-300">
+                    <Label htmlFor={`${testIdPrefix}-macrocategory-select`} className="text-xs text-slate-300">
                         Macrocategoria
                     </Label>
                     <select
-                        id="register-macrocategory-select"
-                        data-testid="register-macrocategory-select"
+                        id={`${testIdPrefix}-macrocategory-select`}
+                        data-testid={`${testIdPrefix}-macrocategory-select`}
                         value={selectedMacroId}
                         onChange={handleMacroChange}
                         className={selectCls}
@@ -258,7 +155,7 @@ export default function RegisterCategorySelector({
                 </div>
 
                 <div className="space-y-1.5">
-                    <Label htmlFor="register-category-select" className="text-xs text-slate-300">
+                    <Label htmlFor={`${testIdPrefix}-category-select`} className="text-xs text-slate-300">
                         Categoria / Specializzazione
                     </Label>
                     <Input
@@ -274,13 +171,13 @@ export default function RegisterCategorySelector({
                                 ? "Filtra rapidamente nella macrocategoria..."
                                 : "Seleziona prima una macrocategoria"
                         }
-                        data-testid="register-category-search"
+                        data-testid={`${testIdPrefix}-category-search`}
                         className="h-9 bg-navy/70 border-white/10 text-xs text-white placeholder:text-slate-500 disabled:opacity-50"
                     />
                     <div className="flex flex-col sm:flex-row gap-2">
                         <select
-                            id="register-category-select"
-                            data-testid="register-category-select"
+                            id={`${testIdPrefix}-category-select`}
+                            data-testid={`${testIdPrefix}-category-select`}
                             disabled={!activeMacro || filteredItems.length === 0}
                             value={effectiveSelectedValue}
                             onChange={(e) => setSelectedCategoryValue(e.target.value)}
@@ -314,7 +211,7 @@ export default function RegisterCategorySelector({
                             type="button"
                             onClick={handleAdd}
                             disabled={!canAdd}
-                            data-testid="register-category-add-button"
+                            data-testid={`${testIdPrefix}-category-add-button`}
                             className="h-10 px-4 shrink-0 rounded-md bg-brand hover:bg-brand-dark text-white text-sm font-semibold disabled:opacity-45"
                         >
                             + Aggiungi
@@ -330,11 +227,11 @@ export default function RegisterCategorySelector({
                         </span>
                     </div>
                     {selectedCategories.length === 0 ? (
-                        <p className="text-xs text-slate-500" data-testid="register-categories-empty">
+                        <p className="text-xs text-slate-500" data-testid={`${testIdPrefix}-categories-empty`}>
                             Nessuna categoria selezionata. Scegli una macrocategoria e aggiungi una o più specializzazioni.
                         </p>
                     ) : (
-                        <div className="flex flex-wrap gap-1.5" data-testid="register-categories-selected">
+                        <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-categories-selected`}>
                             {selectedCategories.map((cat) => (
                                 <span
                                     key={cat}
@@ -345,7 +242,7 @@ export default function RegisterCategorySelector({
                                         type="button"
                                         onClick={() => onRemoveCategory?.(cat)}
                                         aria-label={`Rimuovi ${cat}`}
-                                        data-testid={`register-category-remove-${normKey(cat).replace(/[^a-z0-9]+/g, "-")}`}
+                                        data-testid={`${testIdPrefix}-category-remove-${normKey(cat).replace(/[^a-z0-9]+/g, "-")}`}
                                         className="rounded-full p-0.5 text-brand hover:text-white hover:bg-brand/30 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
                                     >
                                         <X className="h-3 w-3" />

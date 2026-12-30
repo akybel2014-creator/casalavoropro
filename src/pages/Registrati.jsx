@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Building2, User, CheckCircle2 } from "lucide-react";
@@ -48,6 +48,7 @@ export default function Registrati() {
     const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [sottocategorie, setSottocategorie] = useState([]);
+    const pendingCategoryRef = useRef("");
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [pivaError, setPivaError] = useState("");
     const [pivaWarning, setPivaWarning] = useState("");
@@ -116,7 +117,19 @@ export default function Registrati() {
         setPivaError("");
         setPivaWarning("");
 
+        let finalCategorie = categorie;
         if (ruolo === "azienda") {
+            const pendingCat = String(pendingCategoryRef.current || "").trim();
+            if (pendingCat && !finalCategorie.some((x) => x.toLowerCase() === pendingCat.toLowerCase())) {
+                finalCategorie = [...finalCategorie, pendingCat];
+                setCategorie(finalCategorie);
+            }
+            if (finalCategorie.length === 0) {
+                const catMsg = "Seleziona almeno una categoria di lavoro prima di creare l'account azienda.";
+                setError(catMsg);
+                toast.error(catMsg);
+                return;
+            }
             const vatCheck = validateTaxIdByLanguage(form.piva, lang, { requiredForIt: true });
             if (vatCheck.blocking && !vatCheck.valid) {
                 setPivaError(vatCheck.error);
@@ -156,7 +169,7 @@ export default function Registrati() {
                 }).normalized;
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
-                    categorie,
+                    categorie: finalCategorie,
                     sottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
                     piva: vatNormalized,
@@ -265,6 +278,9 @@ export default function Registrati() {
                                     selectedCategories={categorie}
                                     onAddCategory={addCat}
                                     onRemoveCategory={removeCat}
+                                    onPendingChange={(val) => {
+                                        pendingCategoryRef.current = val;
+                                    }}
                                 />
                                 {availableSubcategories.length > 0 && (
                                     <div className="space-y-2">

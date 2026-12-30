@@ -1452,7 +1452,7 @@ apiRouter.post("/auth/register", async (req, res) => {
       ? req.body.categorie
       : [];
   const azCats = rawCats.map((c: unknown) => String(c || "").trim()).filter(Boolean);
-  const cleanCats = azCats.length > 0 ? azCats : ["Edilizia & Muratura"];
+  const cleanCats = azCats;
   const rawSubcats = Array.isArray(azIn?.sottocategorie)
     ? azIn.sottocategorie
     : Array.isArray(req.body?.sottocategorie)
@@ -1486,6 +1486,10 @@ apiRouter.post("/auth/register", async (req, res) => {
     lang: regLang,
     country: regCountry,
   });
+  if (ruolo === "azienda" && cleanCats.length === 0) {
+    res.status(400).json({ detail: "Seleziona almeno una categoria di lavoro." });
+    return;
+  }
   if (ruolo === "azienda" && !pivaCheck.valid) {
     res.status(400).json({ detail: pivaCheck.error });
     return;

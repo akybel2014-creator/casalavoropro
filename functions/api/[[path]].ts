@@ -5087,7 +5087,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           ? body.categorie
           : [];
       const cleanCats = rawCats.map((c: unknown) => String(c || "").trim()).filter(Boolean);
-      const categorie = cleanCats.length > 0 ? cleanCats : ["Edilizia & Muratura"];
+      const categorie = cleanCats;
       const rawSubcats = Array.isArray(azIn.sottocategorie)
         ? azIn.sottocategorie
         : Array.isArray(body.sottocategorie)
@@ -5123,6 +5123,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (name.length < 2) return jsonRes({ detail: "Inserisci il tuo nome" }, 400);
       if (!role) return jsonRes({ detail: "Ruolo non valido" }, 400);
       if (role === "azienda" && !aziendaNome) return jsonRes({ detail: "Inserisci il nome dell'azienda" }, 400);
+      if (role === "azienda" && categorie.length === 0) {
+        return jsonRes({ detail: "Seleziona almeno una categoria di lavoro." }, 400);
+      }
       if (role === "azienda" && !pivaCheck.valid) return jsonRes({ detail: pivaCheck.error }, 400);
       if (role === "azienda" && !acceptedTerms) {
         return jsonRes(

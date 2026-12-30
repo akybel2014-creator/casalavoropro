@@ -129,6 +129,514 @@ export const SERVICE_CATEGORY_CATALOG = [
         name: CORSI_FORMAZIONE_CATEGORY,
         subcategories: [...CORSI_FORMAZIONE_OPTIONS],
     },
+    // Progettazione e direzione lavori
+    {
+        id: "architetti",
+        name: "Architetti",
+        subcategories: [
+            "Progettazione architettonica e ristrutturazioni",
+            "Pratiche edilizie e autorizzazioni",
+            "Riqualificazione energetica e design",
+        ],
+    },
+    {
+        id: "geometri",
+        name: "Geometri",
+        subcategories: [
+            "Pratiche CILA, SCIA e permessi comunali",
+            "Catasto, rilievi e planimetrie",
+            "Direzione lavori e contabilità cantiere",
+        ],
+    },
+    {
+        id: "ingegneri-civili-e-strutturali",
+        name: "Ingegneri civili e strutturali",
+        subcategories: [
+            "Calcoli strutturali e antisismica",
+            "Consolidamento e adeguamento sismico",
+            "Progettazione opere civili",
+        ],
+    },
+    {
+        id: "ingegneri-edili",
+        name: "Ingegneri edili",
+        subcategories: [
+            "Progettazione integrata edificio",
+            "Direzione lavori e gestione cantiere",
+            "Recupero e manutenzione fabbricati",
+        ],
+    },
+    {
+        id: "interior-designer-arredatori-interni",
+        name: "Interior designer / Arredatori d'interni",
+        subcategories: [
+            "Progettazione spazi interni e layout",
+            "Arredo su misura e illuminazione",
+            "Rendering 3D e scelta materiali",
+        ],
+    },
+    {
+        id: "periti-edili",
+        name: "Periti edili",
+        subcategories: [
+            "Stime tecniche e rilievi fabbricati",
+            "Computi metrici e assistenza cantiere",
+            "Verifica conformità edilizia",
+        ],
+    },
+    {
+        id: "progettisti-del-verde-paesaggisti",
+        name: "Progettisti del verde / Paesaggisti",
+        subcategories: [
+            "Progettazione giardini e parchi",
+            "Architettura del paesaggio ed esterni",
+            "Scelta essenze e impianti irrigazione",
+        ],
+    },
+    // Catasto, rilievi e pratiche
+    {
+        id: "accatastamenti-e-planimetrie",
+        name: "Accatastamenti e planimetrie",
+        subcategories: [
+            "Pratiche DOCFA e nuove costruzioni",
+            "Variazioni e planimetrie catastali",
+            "Allineamento dati catastali",
+        ],
+    },
+    {
+        id: "catasto-e-volture-catastali",
+        name: "Catasto e volture catastali",
+        subcategories: [
+            "Volture e visure catastali",
+            "Rettifiche e istanze catasto",
+            "Aggiornamento intestazioni",
+        ],
+    },
+    {
+        id: "consulenze-tecniche-ctp",
+        name: "Consulenze tecniche (CTP)",
+        subcategories: [
+            "Perizie di parte per contenziosi",
+            "Accertamenti tecnici preventivi",
+            "Assistenza tecnica legale",
+        ],
+    },
+    {
+        id: "droni-per-ispezioni-e-rilievi",
+        name: "Droni per ispezioni e rilievi",
+        subcategories: [
+            "Ispezione tetti, facciate e pannelli",
+            "Fotogrammetria e modelli 3D",
+            "Termografia aerea",
+        ],
+    },
+    {
+        id: "frazionamenti-e-riconfinazioni",
+        name: "Frazionamenti e riconfinazioni",
+        subcategories: [
+            "Tipi di frazionamento terreni (PREGEO)",
+            "Riconfinazioni e tracciamenti",
+            "Verifica confini catastali",
+        ],
+    },
+    {
+        id: "pratiche-edilizie-cila-scia-permessi",
+        name: "Pratiche edilizie e CILA / SCIA / Permessi",
+        subcategories: [
+            "CILA e SCIA per ristrutturazioni",
+            "Permesso di costruire e sanatorie",
+            "Segnalazione certificata di agibilità",
+        ],
+    },
+    {
+        id: "rilievi-topografici-e-laser-scanner",
+        name: "Rilievi topografici e laser scanner",
+        subcategories: [
+            "Rilievi plano-altimetrici e GPS",
+            "Rilievi architettonici laser scanner 3D",
+            "Restituzione nuvole di punti",
+        ],
+    },
+    {
+        id: "stime-immobiliari-e-perizie-di-parte",
+        name: "Stime immobiliari e perizie di parte",
+        subcategories: [
+            "Valutazioni commerciali immobili",
+            "Perizie danni e vizi costruttivi",
+            "Stime per divisioni e successioni",
+        ],
+    },
+    // Impianti: progettazione, energia e certificazioni
+    {
+        id: "certificazioni-energetiche-ape",
+        name: "Certificazioni energetiche (APE)",
+        subcategories: [
+            "Redazione APE per compravendita e affitto",
+            "APE post-intervento e detrazioni",
+            "Verifica classe energetica edificio",
+        ],
+    },
+    {
+        id: "collaudi-e-verifiche-impianti",
+        name: "Collaudi e verifiche impianti",
+        subcategories: [
+            "Collaudo impianti elettrici e termici",
+            "Dichiarazioni di rispondenza (DiRi)",
+            "Verifiche periodiche di sicurezza",
+        ],
+    },
+    {
+        id: "consulenti-fotovoltaico-e-cer",
+        name: "Consulenti fotovoltaico e comunità energetiche",
+        subcategories: [
+            "Studi di fattibilità fotovoltaico",
+            "Configurazione comunità energetiche (CER)",
+            "Pratiche GSE e connessione rete",
+        ],
+    },
+    {
+        id: "diagnosi-energetiche-e-riqualificazione",
+        name: "Diagnosi energetiche e riqualificazione",
+        subcategories: [
+            "Audit energetici residenziali e aziendali",
+            "Piani di efficientamento involucro",
+            "Relazioni Legge 10",
+        ],
+    },
+    {
+        id: "progettazione-impianti-elettrici",
+        name: "Progettazione impianti elettrici",
+        subcategories: [
+            "Schemi unifilari e quadri elettrici",
+            "Impianti civili, terziario e industriali",
+            "Illuminotecnica e protezione scariche",
+        ],
+    },
+    {
+        id: "progettazione-impianti-idrici-e-termoidraulici",
+        name: "Progettazione impianti idrici e termoidraulici",
+        subcategories: [
+            "Impianti riscaldamento e climatizzazione",
+            "Calcoli dispersioni termiche",
+            "Pompe di calore e ventilazione (VMC)",
+        ],
+    },
+    {
+        id: "termotecnici-ingegneri-energetici",
+        name: "Termotecnici / Ingegneri energetici",
+        subcategories: [
+            "Progettazione termotecnica e Legge 10",
+            "Analisi ponti termici e isolamento",
+            "Ottimizzazione sistemi energetici",
+        ],
+    },
+    // Sicurezza, acustica e norme
+    {
+        id: "collaudatori-statici-e-strutturali",
+        name: "Collaudatori statici e strutturali",
+        subcategories: [
+            "Collaudo statico nuove opere",
+            "Prove di carico e verifiche strutturali",
+            "Certificati di idoneità statica",
+        ],
+    },
+    {
+        id: "coordinatori-sicurezza-csp-cse",
+        name: "Coordinatori della sicurezza (CSP / CSE)",
+        subcategories: [
+            "Coordinamento in fase di progettazione (CSP)",
+            "Coordinamento in fase di esecuzione (CSE)",
+            "Sopralluoghi e verbali sicurezza cantiere",
+        ],
+    },
+    {
+        id: "direzione-lavori-e-contabilita-cantiere",
+        name: "Direzione lavori e contabilità di cantiere",
+        subcategories: [
+            "Direzione artistica e tecnica lavori",
+            "Stati avanzamento lavori (SAL)",
+            "Controllo qualità e tempi cantiere",
+        ],
+    },
+    {
+        id: "geologi-e-indagini-geognostiche",
+        name: "Geologi e indagini geognostiche",
+        subcategories: [
+            "Relazioni geologiche e sismiche",
+            "Prove penetrometriche e sondaggi",
+            "Stabilità versanti e fondazioni",
+        ],
+    },
+    {
+        id: "piani-sicurezza-cantieri-psc-pos",
+        name: "Piani di sicurezza e cantieri (PSC / POS)",
+        subcategories: [
+            "Redazione PSC e fascicolo dell'opera",
+            "Redazione POS per imprese esecutrici",
+            "PiMUS e piani di emergenza cantiere",
+        ],
+    },
+    {
+        id: "prevenzione-incendi-e-pratiche-vvf",
+        name: "Prevenzione incendi e pratiche VV.F.",
+        subcategories: [
+            "Valutazione progetti e SCIA antincendio",
+            "Rinnovi periodici conformità VV.F.",
+            "Classificazione resistenza al fuoco",
+        ],
+    },
+    {
+        id: "tecnici-competenti-in-acustica",
+        name: "Tecnici competenti in acustica",
+        subcategories: [
+            "Valutazione impatto e clima acustico",
+            "Requisiti acustici passivi edifici",
+            "Collaudi e fonometrie certificate",
+        ],
+    },
+    // Consulenza operativa e bonus
+    {
+        id: "computi-metrici-e-capitolati",
+        name: "Computi metrici e capitolati",
+        subcategories: [
+            "Computi metrici estimativi dettagliati",
+            "Capitolati speciali d'appalto",
+            "Confronto preventivi e analisi prezzi",
+        ],
+    },
+    {
+        id: "due-diligence-tecnico-immobiliare",
+        name: "Due diligence tecnico-immobiliare",
+        subcategories: [
+            "Verifica conformità urbanistica e catastale",
+            "Analisi documentale pre-acquisto",
+            "Stima interventi manutentivi",
+        ],
+    },
+    {
+        id: "gestione-appalti-e-verifica-fornitori",
+        name: "Gestione appalti e verifica fornitori",
+        subcategories: [
+            "Preparazione gare e contratti appalto",
+            "Verifica requisiti tecnico-professionali",
+            "Monitoraggio fornitori e subappalti",
+        ],
+    },
+    {
+        id: "pratiche-detrazioni-e-bonus-edilizi",
+        name: "Pratiche detrazioni e bonus edilizi",
+        subcategories: [
+            "Pratiche ENEA e asseverazioni",
+            "Bonus ristrutturazione ed Ecobonus",
+            "Sismabonus e verifica documentale",
+        ],
+    },
+    // Legale e Avvocati
+    {
+        id: "avvocato-amministrativista",
+        name: "Avvocato amministrativista",
+        subcategories: [
+            "Ricorsi TAR e atti amministrativi",
+            "Permessi edilizi e urbanistica",
+            "Appalti pubblici e gare",
+        ],
+    },
+    {
+        id: "avvocato-civilista",
+        name: "Avvocato civilista",
+        subcategories: [
+            "Contenziosi civili e responsabilità",
+            "Contratti e obbligazioni",
+            "Successioni e tutela patrimonio",
+        ],
+    },
+    {
+        id: "avvocato-del-lavoro",
+        name: "Avvocato del lavoro",
+        subcategories: [
+            "Contratti di lavoro e collaborazioni",
+            "Licenziamenti e vertenze sindacali",
+            "Sicurezza e compliance aziendale",
+        ],
+    },
+    {
+        id: "avvocato-penalista",
+        name: "Avvocato penalista",
+        subcategories: [
+            "Difesa penale e assistenza indagini",
+            "Reati edilizi e sicurezza cantiere",
+            "Responsabilità penale d'impresa",
+        ],
+    },
+    {
+        id: "avvocato-tributarista-fiscale",
+        name: "Avvocato tributarista / fiscale",
+        subcategories: [
+            "Contenzioso tributario e cartelle",
+            "Consulenza fiscale e bonus edilizi",
+            "Accertamenti e verifiche fiscali",
+        ],
+    },
+    {
+        id: "consulenza-legale-imprese-e-appalti",
+        name: "Consulenza legale per imprese e appalti",
+        subcategories: [
+            "Contratti d'appalto e subappalto",
+            "Gestione riserve e ritardi cantiere",
+            "Assistenza continuativa aziende",
+        ],
+    },
+    {
+        id: "diritto-condominiale",
+        name: "Diritto condominiale",
+        subcategories: [
+            "Impugnazione delibere assembleari",
+            "Controversie tra condomini e spese",
+            "Lavori straordinari e parti comuni",
+        ],
+    },
+    {
+        id: "diritto-immobiliare-e-locazioni",
+        name: "Diritto immobiliare e locazioni",
+        subcategories: [
+            "Compravendite e preliminari",
+            "Contratti di locazione e sfratti",
+            "Vizi occulti e tutele acquirente",
+        ],
+    },
+    {
+        id: "recupero-crediti-e-contrattualistica",
+        name: "Recupero crediti e contrattualistica",
+        subcategories: [
+            "Diffide e decreti ingiuntivi",
+            "Redazione e revisione contratti",
+            "Gestione insoluti B2B e privati",
+        ],
+    },
+    {
+        id: "risarcimento-danni-e-infortunistica",
+        name: "Risarcimento danni e infortunistica",
+        subcategories: [
+            "Danni da cantiere e ristrutturazione",
+            "Infortuni sul lavoro e responsabilità",
+            "Sinistri e pratiche assicurative",
+        ],
+    },
+];
+
+export const SERVICE_MACRO_CATEGORIES = [
+    {
+        id: "edilizia-finiture",
+        label: "Edilizia, muratura e finiture",
+        items: [
+            "Edilizia & Muratura",
+            "Pavimenti & Rivestimenti",
+            "Pittura, Cartongesso & Finiture",
+            "Serramenti, Infissi & Fabbro",
+        ],
+    },
+    {
+        id: "impianti-esecuzione-manutenzione",
+        label: "Impianti: installazione e manutenzione",
+        items: [
+            "Elettricità & Fotovoltaico",
+            "Idraulica & Termoidraulica",
+        ],
+    },
+    {
+        id: "esterni-pulizie-trasporti",
+        label: "Esterni, pulizie e trasporti",
+        items: [
+            "Giardinaggio & Esterni",
+            "Pulizie, Sanificazioni & Sgomberi",
+            "Traslochi & Trasporti",
+        ],
+    },
+    {
+        id: "corsi-di-formazione",
+        label: "Corsi di formazione",
+        items: [CORSI_FORMAZIONE_CATEGORY],
+    },
+    {
+        id: "progettazione-direzione-lavori",
+        label: "Progettazione e direzione lavori",
+        items: [
+            "Architetti",
+            "Geometri",
+            "Ingegneri civili e strutturali",
+            "Ingegneri edili",
+            "Interior designer / Arredatori d'interni",
+            "Periti edili",
+            "Progettisti del verde / Paesaggisti",
+        ],
+    },
+    {
+        id: "catasto-rilievi-pratiche",
+        label: "Catasto, rilievi e pratiche",
+        items: [
+            "Accatastamenti e planimetrie",
+            "Catasto e volture catastali",
+            "Consulenze tecniche (CTP)",
+            "Droni per ispezioni e rilievi",
+            "Frazionamenti e riconfinazioni",
+            "Pratiche edilizie e CILA / SCIA / Permessi",
+            "Rilievi topografici e laser scanner",
+            "Stime immobiliari e perizie di parte",
+            "Tecnici & Pratiche Edilizie",
+        ],
+    },
+    {
+        id: "impianti-progettazione-energia",
+        label: "Impianti: progettazione, energia e certificazioni",
+        items: [
+            "Certificazioni energetiche (APE)",
+            "Collaudi e verifiche impianti",
+            "Consulenti fotovoltaico e comunità energetiche",
+            "Diagnosi energetiche e riqualificazione",
+            "Progettazione impianti elettrici",
+            "Progettazione impianti idrici e termoidraulici",
+            "Termotecnici / Ingegneri energetici",
+        ],
+    },
+    {
+        id: "sicurezza-acustica-norme",
+        label: "Sicurezza, acustica e norme",
+        items: [
+            "Collaudatori statici e strutturali",
+            "Coordinatori della sicurezza (CSP / CSE)",
+            "Direzione lavori e contabilità di cantiere",
+            "Geologi e indagini geognostiche",
+            "Piani di sicurezza e cantieri (PSC / POS)",
+            "Prevenzione incendi e pratiche VV.F.",
+            "Tecnici competenti in acustica",
+        ],
+    },
+    {
+        id: "consulenza-operativa-bonus",
+        label: "Consulenza operativa e bonus",
+        items: [
+            "Computi metrici e capitolati",
+            "Due diligence tecnico-immobiliare",
+            "Gestione appalti e verifica fornitori",
+            "Pratiche detrazioni e bonus edilizi",
+        ],
+    },
+    {
+        id: "legale-avvocati",
+        label: "Legale e Avvocati",
+        items: [
+            "Avvocato amministrativista",
+            "Avvocato civilista",
+            "Avvocato del lavoro",
+            "Avvocato penalista",
+            "Avvocato tributarista / fiscale",
+            "Consulenza legale per imprese e appalti",
+            "Diritto condominiale",
+            "Diritto immobiliare e locazioni",
+            "Recupero crediti e contrattualistica",
+            "Risarcimento danni e infortunistica",
+        ],
+    },
 ];
 
 export const SERVICE_CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => c.name);
@@ -174,6 +682,28 @@ const LEGACY_CATEGORY_TO_CANONICAL = {
     geometra: "Tecnici & Pratiche Edilizie",
     "architetto / interior designer": "Tecnici & Pratiche Edilizie",
     "consulenti luce e gas": "Tecnici & Pratiche Edilizie",
+    architetto: "Architetti",
+    "ingegnere civile": "Ingegneri civili e strutturali",
+    "ingegnere strutturale": "Ingegneri civili e strutturali",
+    "ingegnere edile": "Ingegneri edili",
+    "perito edile": "Periti edili",
+    "interior designer": "Interior designer / Arredatori d'interni",
+    paesaggista: "Progettisti del verde / Paesaggisti",
+    ape: "Certificazioni energetiche (APE)",
+    "certificazione energetica": "Certificazioni energetiche (APE)",
+    cila: "Pratiche edilizie e CILA / SCIA / Permessi",
+    scia: "Pratiche edilizie e CILA / SCIA / Permessi",
+    "pratiche edilizie": "Pratiche edilizie e CILA / SCIA / Permessi",
+    catasto: "Catasto e volture catastali",
+    docfa: "Accatastamenti e planimetrie",
+    ctp: "Consulenze tecniche (CTP)",
+    termotecnico: "Termotecnici / Ingegneri energetici",
+    geologo: "Geologi e indagini geognostiche",
+    "csp / cse": "Coordinatori della sicurezza (CSP / CSE)",
+    "psc / pos": "Piani di sicurezza e cantieri (PSC / POS)",
+    "bonus edilizi": "Pratiche detrazioni e bonus edilizi",
+    avvocato: "Avvocato civilista",
+    "studio legale": "Avvocato civilista",
     "corsi di formazione": CORSI_FORMAZIONE_CATEGORY,
     corsi: CORSI_FORMAZIONE_CATEGORY,
     formazione: CORSI_FORMAZIONE_CATEGORY,

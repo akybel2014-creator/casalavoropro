@@ -702,6 +702,32 @@ export const SERVICE_MACRO_CATEGORIES = [
     },
 ];
 
+export const CANONICAL_SERVICE_GROUPS = [
+    ...SERVICE_CATEGORY_CATALOG.slice(0, 16).map((c) => ({
+        id: c.id,
+        slug: c.id,
+        label: c.name,
+        items: [...(Array.isArray(c.subcategories) ? c.subcategories : [])],
+    })),
+    {
+        id: "legale-e-avvocati",
+        slug: "legale-e-avvocati",
+        label: "Legale e Avvocati",
+        items: [
+            "Avvocato civilista",
+            "Avvocato penalista",
+            "Avvocato del lavoro",
+            "Avvocato amministrativista",
+            "Avvocato tributarista / fiscale",
+            "Diritto immobiliare e locazioni",
+            "Diritto condominiale",
+            "Recupero crediti e contrattualistica",
+            "Risarcimento danni e infortunistica",
+            "Consulenza legale per imprese e appalti",
+        ],
+    },
+];
+
 export const SERVICE_CATEGORIES = SERVICE_CATEGORY_CATALOG.map((c) => c.name);
 
 export const SERVICE_SUBCATEGORIES_MAP = Object.fromEntries(

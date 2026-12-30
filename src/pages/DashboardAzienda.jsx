@@ -120,8 +120,7 @@ function RispondiDialog({ richiesta, onDone }) {
 
 export default function DashboardAzienda() {
     const { user, azienda, refreshMe } = useAuth();
-    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
-    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
+    const { macroGroups: liveMacroGroups } = useServiceCategoryMeta();
     const [mine, setMine] = useState(azienda);
     const [feed, setFeed] = useState(null);
     const [preferiti, setPreferiti] = useState(null);
@@ -343,27 +342,25 @@ export default function DashboardAzienda() {
             const targetLow = String(c || "").trim().toLowerCase();
             const nextCats = (m?.categorie || []).filter((x) => x !== c);
             let nextSubs = m?.sottocategorie || [];
-            if (isLiveNeonCategories) {
-                const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
-                if (removedGroup) {
-                    const stillSelectedSubs = new Set();
-                    for (const remainingCat of nextCats) {
-                        const remLow = String(remainingCat || "").trim().toLowerCase();
-                        const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
-                        if (grp) {
-                            for (const item of grp.items || []) {
-                                stillSelectedSubs.add(String(item || "").trim().toLowerCase());
-                            }
+            const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+            if (removedGroup) {
+                const stillSelectedSubs = new Set();
+                for (const remainingCat of nextCats) {
+                    const remLow = String(remainingCat || "").trim().toLowerCase();
+                    const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                    if (grp) {
+                        for (const item of grp.items || []) {
+                            stillSelectedSubs.add(String(item || "").trim().toLowerCase());
                         }
                     }
-                    const removedSubSet = new Set(
-                        (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
-                    );
-                    nextSubs = nextSubs.filter((s) => {
-                        const sLow = String(s || "").trim().toLowerCase();
-                        return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
-                    });
                 }
+                const removedSubSet = new Set(
+                    (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                );
+                nextSubs = nextSubs.filter((s) => {
+                    const sLow = String(s || "").trim().toLowerCase();
+                    return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                });
             } else {
                 nextSubs = filterSubcategoriesOnCategoryToggle(nextCats, c, nextSubs);
             }
@@ -415,9 +412,7 @@ export default function DashboardAzienda() {
     };
 
     const profileHasCorsi = hasCorsiCategorySelected(mine?.categorie || []);
-    const availableSubcategories = isLiveNeonCategories
-        ? []
-        : getSubcategoriesForList((mine?.categorie || []).filter((c) => !isCorsiCategory(c)));
+    const availableSubcategories = [];
 
     const VER_STYLES = {
         none: ["bg-white/5 text-slate-400", "Non richiesta"],
@@ -590,7 +585,7 @@ export default function DashboardAzienda() {
                                     <RegisterCategorySelector
                                         label="Categorie"
                                         macroGroupsOverride={liveMacroGroups}
-                                        multiMacroMode={isLiveNeonCategories}
+                                        multiMacroMode
                                         selectedCategories={mine.categorie || []}
                                         selectedSubcategories={mine.sottocategorie || []}
                                         onAddCategory={addCat}

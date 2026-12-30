@@ -67,12 +67,9 @@ export default function Registrati() {
         setPivaWarning(check.warning || "");
     }, [lang]);
 
-    const { macroGroups: liveMacroGroups, source: categoryMetaSource } = useServiceCategoryMeta();
-    const isLiveNeonCategories = categoryMetaSource === "neon" && liveMacroGroups.length > 0;
+    const { macroGroups: liveMacroGroups } = useServiceCategoryMeta();
     const hasCorsi = hasCorsiCategorySelected(categorie);
-    const availableSubcategories = isLiveNeonCategories
-        ? []
-        : getSubcategoriesForList(categorie.filter((c) => !isCorsiCategory(c)));
+    const availableSubcategories = [];
     const set = (k) => (e) => {
         const val = e.target.value;
         setForm((f) => ({ ...f, [k]: val }));
@@ -98,29 +95,27 @@ export default function Registrati() {
         const targetLow = String(c || "").trim().toLowerCase();
         setCategorie((cs) => {
             const next = cs.filter((x) => x !== c);
-            if (isLiveNeonCategories) {
-                const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
-                if (removedGroup) {
-                    const stillSelectedSubs = new Set();
-                    for (const remainingCat of next) {
-                        const remLow = String(remainingCat || "").trim().toLowerCase();
-                        const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
-                        if (grp) {
-                            for (const item of grp.items || []) {
-                                stillSelectedSubs.add(String(item || "").trim().toLowerCase());
-                            }
+            const removedGroup = liveMacroGroups.find((g) => g.label.toLowerCase() === targetLow);
+            if (removedGroup) {
+                const stillSelectedSubs = new Set();
+                for (const remainingCat of next) {
+                    const remLow = String(remainingCat || "").trim().toLowerCase();
+                    const grp = liveMacroGroups.find((g) => g.label.toLowerCase() === remLow);
+                    if (grp) {
+                        for (const item of grp.items || []) {
+                            stillSelectedSubs.add(String(item || "").trim().toLowerCase());
                         }
                     }
-                    const removedSubSet = new Set(
-                        (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
-                    );
-                    setSottocategorie((subs) =>
-                        subs.filter((s) => {
-                            const sLow = String(s || "").trim().toLowerCase();
-                            return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
-                        })
-                    );
                 }
+                const removedSubSet = new Set(
+                    (removedGroup.items || []).map((item) => String(item || "").trim().toLowerCase())
+                );
+                setSottocategorie((subs) =>
+                    subs.filter((s) => {
+                        const sLow = String(s || "").trim().toLowerCase();
+                        return !removedSubSet.has(sLow) || stillSelectedSubs.has(sLow);
+                    })
+                );
             } else {
                 setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
             }
@@ -163,18 +158,13 @@ export default function Registrati() {
             const pendingMacro = String(pendingSelectionRef.current?.macro || "").trim();
             const pendingSub = String(pendingSelectionRef.current?.sub || "").trim();
             if (finalCategorie.length === 0) {
-                if (isLiveNeonCategories) {
-                    if (pendingMacro) {
-                        finalCategorie = [pendingMacro];
-                        setCategorie(finalCategorie);
-                    }
-                    if (pendingSub && !finalSottocategorie.some((x) => x.toLowerCase() === pendingSub.toLowerCase())) {
-                        finalSottocategorie = [...finalSottocategorie, pendingSub];
-                        setSottocategorie(finalSottocategorie);
-                    }
-                } else if (pendingSub) {
-                    finalCategorie = [pendingSub];
+                if (pendingMacro) {
+                    finalCategorie = [pendingMacro];
                     setCategorie(finalCategorie);
+                }
+                if (pendingSub && !finalSottocategorie.some((x) => x.toLowerCase() === pendingSub.toLowerCase())) {
+                    finalSottocategorie = [...finalSottocategorie, pendingSub];
+                    setSottocategorie(finalSottocategorie);
                 }
             }
             if (finalCategorie.length === 0) {
@@ -328,7 +318,7 @@ export default function Registrati() {
                                 <RegisterCategorySelector
                                     label={t.register.categoriesLabel}
                                     macroGroupsOverride={liveMacroGroups}
-                                    multiMacroMode={isLiveNeonCategories}
+                                    multiMacroMode
                                     selectedCategories={categorie}
                                     selectedSubcategories={sottocategorie}
                                     onAddCategory={addCat}

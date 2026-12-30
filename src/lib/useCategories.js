@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { SERVICE_CATEGORIES, SERVICE_MACRO_CATEGORIES } from "@/lib/serviceCategories";
+import { CANONICAL_SERVICE_GROUPS, SERVICE_CATEGORIES } from "@/lib/serviceCategories";
 
 export const CATEGORIES_UPDATED_EVENT = "clpro:categories-updated";
 const BROADCAST_CHANNEL_NAME = "casalavoropro_realtime";
@@ -132,13 +132,86 @@ export function useServiceCategories(options = {}) {
     };
 }
 
+const normGroupKey = (val) =>
+    String(val || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+function mergeWithCanonicalGroups(baseGroups = []) {
+    const byKey = new Map();
+    const out = [];
+
+    for (const grp of Array.isArray(baseGroups) ? baseGroups : []) {
+        const label = String(grp?.label || grp?.nome || "").trim();
+        const key = normGroupKey(label);
+        if (!label || !key) continue;
+        const seenSubs = new Set();
+        const items = [];
+        for (const s of Array.isArray(grp?.items) ? grp.items : []) {
+            const clean = String(s || "").trim();
+            const sk = normGroupKey(clean);
+            if (!clean || !sk || seenSubs.has(sk)) continue;
+            seenSubs.add(sk);
+            items.push(clean);
+        }
+        const entry = {
+            id: String(grp?.id || grp?.slug || label).trim(),
+            slug: String(grp?.slug || grp?.id || label).trim(),
+            label,
+            ordine: Number(grp?.ordine) || 0,
+            items,
+        };
+        if (!byKey.has(key)) {
+            byKey.set(key, entry);
+            out.push(entry);
+        } else {
+            const existing = byKey.get(key);
+            const existingKeys = new Set(existing.items.map(normGroupKey));
+            for (const it of items) {
+                const ik = normGroupKey(it);
+                if (!existingKeys.has(ik)) {
+                    existingKeys.add(ik);
+                    existing.items.push(it);
+                }
+            }
+        }
+    }
+
+    for (const canon of CANONICAL_SERVICE_GROUPS) {
+        const key = normGroupKey(canon.label);
+        if (!key) continue;
+        if (!byKey.has(key)) {
+            const entry = {
+                id: canon.id,
+                slug: canon.slug,
+                label: canon.label,
+                ordine: 0,
+                items: [...(Array.isArray(canon.items) ? canon.items : [])],
+            };
+            byKey.set(key, entry);
+            out.push(entry);
+        } else {
+            const existing = byKey.get(key);
+            const existingKeys = new Set(existing.items.map(normGroupKey));
+            for (const it of Array.isArray(canon.items) ? canon.items : []) {
+                const clean = String(it || "").trim();
+                const ik = normGroupKey(clean);
+                if (clean && ik && !existingKeys.has(ik)) {
+                    existingKeys.add(ik);
+                    existing.items.push(clean);
+                }
+            }
+        }
+    }
+
+    return out;
+}
+
 function buildFallbackMacroGroups() {
-    return SERVICE_MACRO_CATEGORIES.map((group) => ({
-        id: group.id,
-        slug: group.id,
-        label: group.label,
-        items: [...(Array.isArray(group.items) ? group.items : [])],
-    }));
+    return mergeWithCanonicalGroups([]);
 }
 
 function mapCatalogToMacroGroups(catalog) {
@@ -180,7 +253,7 @@ export function useServiceCategoryMeta(options = {}) {
             const reqCfg = force ? { headers: { "Cache-Control": "no-cache" } } : undefined;
             const { data } = await api.get(url, reqCfg);
             if (data?.source === "neon" && Array.isArray(data?.catalog) && data.catalog.length > 0) {
-                const groups = mapCatalogToMacroGroups(data.catalog);
+                const groups = mergeWithCanonicalGroups(mapCatalogToMacroGroups(data.catalog));
                 if (groups.length > 0) {
                     setMacroGroups(groups);
                     setSource("neon");

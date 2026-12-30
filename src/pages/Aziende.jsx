@@ -267,7 +267,7 @@ export default function Aziende() {
                     {showCategoryPanel && (
                         <div className="mt-3 rounded-2xl border border-white/10 bg-navy-700/60 p-4 space-y-3" data-testid="directory-category-panel">
                             <RegisterCategorySelector
-                                label="Filtra per macrocategorie e sottocategorie"
+                                label="Filtra per categorie e sottocategorie"
                                 macroGroupsOverride={liveMacroGroups}
                                 multiMacroMode
                                 selectedCategories={selectedCats}

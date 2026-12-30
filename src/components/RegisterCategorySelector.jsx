@@ -224,15 +224,15 @@ export default function RegisterCategorySelector({
                     {sourceLabel
                         ? sourceLabel
                         : multiMacroMode
-                          ? "Puoi selezionare più macrocategorie e più sottocategorie"
-                          : "Puoi aggiungere più voci anche da macrocategorie diverse"}
+                          ? "Puoi selezionare più categorie e più sottocategorie"
+                          : "Puoi aggiungere più voci anche da categorie diverse"}
                 </span>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-navy/45 p-4 space-y-3">
                 <div className="space-y-1.5">
                     <Label htmlFor={`${testIdPrefix}-macrocategory-select`} className="text-xs text-slate-300">
-                        Macrocategoria
+                        Categoria
                     </Label>
                     <div className="flex flex-col sm:flex-row gap-2">
                         <select
@@ -243,7 +243,7 @@ export default function RegisterCategorySelector({
                             className={selectCls}
                         >
                             <option value="" className="bg-navy-700 text-slate-400">
-                                Seleziona una macrocategoria...
+                                Seleziona una categoria...
                             </option>
                             {macroGroups.map((group) => {
                                 const alreadyAdded = multiMacroMode && selectedCatNormSet.has(normKey(group.label));
@@ -262,13 +262,13 @@ export default function RegisterCategorySelector({
                                 data-testid={`${testIdPrefix}-macrocategory-add-button`}
                                 className="h-10 px-4 shrink-0 whitespace-nowrap rounded-md border border-brand/60 bg-brand/15 hover:bg-brand text-white text-sm font-semibold transition-colors disabled:opacity-45 disabled:hover:bg-brand/15"
                             >
-                                + Aggiungi macro
+                                + Aggiungi
                             </Button>
                         )}
                     </div>
                     {multiMacroMode && (
                         <p className="text-[11px] text-slate-400">
-                            Aggiungi la macrocategoria o scegli una o più sottocategorie qui sotto
+                            Aggiungi la categoria o scegli una o più sottocategorie qui sotto
                         </p>
                     )}
                 </div>
@@ -279,16 +279,18 @@ export default function RegisterCategorySelector({
                     </Label>
                     <Input
                         type="text"
-                        disabled={!activeMacro}
+                        disabled={!activeMacro || activeMacro.items.length === 0}
                         value={quickFilter}
                         onChange={(e) => {
                             setQuickFilter(e.target.value);
                             setSelectedCategoryValue("");
                         }}
                         placeholder={
-                            activeMacro
-                                ? "Filtra rapidamente nella macrocategoria..."
-                                : "Seleziona prima una macrocategoria"
+                            !activeMacro
+                                ? "Seleziona prima una categoria"
+                                : activeMacro.items.length === 0
+                                  ? "Nessuna sottocategoria disponibile"
+                                  : "Filtra rapidamente nella categoria..."
                         }
                         data-testid={`${testIdPrefix}-category-search`}
                         className="h-9 bg-navy/70 border-white/10 text-xs text-white placeholder:text-slate-500 disabled:opacity-50"
@@ -304,12 +306,12 @@ export default function RegisterCategorySelector({
                         >
                             {!activeMacro ? (
                                 <option value="" className="bg-navy-700 text-slate-400">
-                                    Seleziona prima la macrocategoria
+                                    Seleziona prima la categoria
                                 </option>
                             ) : filteredItems.length === 0 ? (
                                 <option value="" className="bg-navy-700 text-slate-400">
                                     {activeMacro.items.length === 0
-                                        ? "Nessuna sottocategoria attiva (puoi aggiungere la macrocategoria)"
+                                        ? "Nessuna sottocategoria disponibile"
                                         : "Nessuna voce trovata per il filtro inserito"}
                                 </option>
                             ) : (
@@ -333,7 +335,7 @@ export default function RegisterCategorySelector({
                             onClick={handleAdd}
                             disabled={!canAdd}
                             data-testid={`${testIdPrefix}-category-add-button`}
-                            className="h-10 px-4 shrink-0 rounded-md bg-brand hover:bg-brand-dark text-white text-sm font-semibold disabled:opacity-45"
+                            className="h-10 px-4 shrink-0 whitespace-nowrap rounded-md bg-brand hover:bg-brand-dark text-white text-sm font-semibold disabled:opacity-45"
                         >
                             + Aggiungi
                         </Button>
@@ -344,7 +346,7 @@ export default function RegisterCategorySelector({
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-medium text-slate-300">
-                                {multiMacroMode ? "Macrocategorie selezionate" : "Categorie selezionate"}
+                                Categorie selezionate
                             </span>
                             <span className="text-[11px] text-slate-400">
                                 {selectedCategories.length}
@@ -353,8 +355,8 @@ export default function RegisterCategorySelector({
                         {selectedCategories.length === 0 ? (
                             <p className="text-xs text-slate-500" data-testid={`${testIdPrefix}-categories-empty`}>
                                 {multiMacroMode
-                                    ? "Nessuna macrocategoria selezionata. Scegli una macrocategoria e aggiungi una o più sottocategorie."
-                                    : "Nessuna categoria selezionata. Scegli una macrocategoria e aggiungi una o più specializzazioni."}
+                                    ? "Nessuna categoria selezionata. Scegli una categoria e aggiungi una o più sottocategorie."
+                                    : "Nessuna categoria selezionata. Scegli una categoria e aggiungi una o più specializzazioni."}
                             </p>
                         ) : (
                             <div className="flex flex-wrap gap-1.5" data-testid={`${testIdPrefix}-categories-selected`}>

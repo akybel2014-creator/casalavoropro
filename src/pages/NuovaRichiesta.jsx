@@ -220,7 +220,7 @@ export default function NuovaRichiesta() {
             }
         }
         if (finalCategorie.length === 0) {
-            const msg = "Seleziona almeno una macrocategoria prima di inviare la richiesta.";
+            const msg = "Seleziona almeno una categoria prima di inviare la richiesta.";
             setError(msg);
             toast.error(msg);
             return;
@@ -279,7 +279,7 @@ export default function NuovaRichiesta() {
                     </div>
 
                     <RegisterCategorySelector
-                        label="Macrocategorie e sottocategorie richieste"
+                        label="Categorie e sottocategorie richieste"
                         macroGroupsOverride={liveMacroGroups}
                         multiMacroMode
                         selectedCategories={categorie}

@@ -22,6 +22,7 @@ import {
     Plus,
     RefreshCw,
     Search,
+    Send,
     ShieldAlert,
     ShieldCheck,
     Trash2,
@@ -71,7 +72,7 @@ Giulia,Bianchi,giulia.bianchi@example.it,+39 347 7654321,Vicenza,VI,36100,"Corso
 
 const PLATFORM_REVIEW_WA_TEMPLATE_KEY = "clpro_admin_platform_review_wa_template";
 const DEFAULT_PLATFORM_REVIEW_WA_TEMPLATE =
-    "Ciao {nome}, se vuoi puoi lasciare una breve recensione sulla tua esperienza con CasaLavoroPRO a questo link diretto (senza login): {link}";
+    "Ciao {nome}, grazie per esserti registrato su CasaLavoroPRO. Per far crescere la nostra piattaforma gratuita, puoi lasciare una breve recensione a questo link diretto (senza login): {link}";
 
 function readSavedPlatformReviewWaTemplate() {
     try {
@@ -287,6 +288,9 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
     const [reviewLinkError, setReviewLinkError] = useState("");
     const [reviewLinkData, setReviewLinkData] = useState(null);
     const [reviewWaTemplate, setReviewWaTemplate] = useState(() => readSavedPlatformReviewWaTemplate());
+    const [reviewEmailSending, setReviewEmailSending] = useState(false);
+    const [reviewEmailSentTo, setReviewEmailSentTo] = useState("");
+    const [reviewEmailError, setReviewEmailError] = useState("");
 
     const handleReviewWaTemplateChange = (nextVal) => {
         setReviewWaTemplate(nextVal);
@@ -349,10 +353,32 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
         [importRawData, importFormat]
     );
 
+    const hasRecipientPhone = useMemo(() => {
+        const raw = String(reviewLinkData?.recipient_phone || reviewLinkModal?.telefono || "").trim();
+        return raw.replace(/\D+/g, "").length >= 6;
+    }, [reviewLinkData, reviewLinkModal]);
+
+    const recipientEmail = useMemo(
+        () => String(reviewLinkData?.recipient_email || reviewLinkModal?.email || "").trim(),
+        [reviewLinkData, reviewLinkModal]
+    );
+
+    const handleCloseReviewLinkModal = () => {
+        setReviewLinkModal(null);
+        setReviewLinkData(null);
+        setReviewLinkError("");
+        setReviewEmailSending(false);
+        setReviewEmailSentTo("");
+        setReviewEmailError("");
+    };
+
     const handleOpenReviewLink = async (privato) => {
         setReviewLinkModal(privato);
         setReviewLinkData(null);
         setReviewLinkError("");
+        setReviewEmailSending(false);
+        setReviewEmailSentTo("");
+        setReviewEmailError("");
         setReviewLinkLoading(true);
         try {
             const { data } = await api.post(
@@ -370,6 +396,37 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
             toast.error(msg);
         } finally {
             setReviewLinkLoading(false);
+        }
+    };
+
+    const handleSendReviewEmail = async () => {
+        if (!reviewLinkModal || !reviewLinkData || !recipientEmail) return;
+        setReviewEmailSending(true);
+        setReviewEmailError("");
+        setReviewEmailSentTo("");
+        try {
+            const { data } = await api.post(
+                `/admin/privati/${encodeURIComponent(reviewLinkModal.id)}/platform-review-invite/email`,
+                {
+                    token: reviewLinkData.token,
+                    subject: reviewLinkData.email_subject || "Lascia una recensione su CasaLavoroPRO",
+                    message: composedReviewWaMessage,
+                    expires_in_days: reviewLinkData.expires_in_days || 30,
+                },
+                { headers: adminHeaders() }
+            );
+            const sentTo = String(data?.to || recipientEmail);
+            setReviewEmailSentTo(sentTo);
+            toast.success(`Link recensione inviato via email a ${sentTo}.`);
+        } catch (err) {
+            if (err?.response?.status === 401 || err?.response?.status === 403) {
+                await onUnauthorized?.(err);
+            }
+            const msg = formatApiError(err);
+            setReviewEmailError(msg);
+            toast.error(msg);
+        } finally {
+            setReviewEmailSending(false);
         }
     };
 
@@ -1187,6 +1244,8 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                             title={
                                                 isSuspended
                                                     ? "Riattiva l'utente prima di generare un link recensione"
+                                                    : !privato.telefono
+                                                    ? "Genera e invia link recensione via email (nessun telefono)"
                                                     : "Genera link diretto per recensire CasaLavoroPRO"
                                             }
                                             className="rounded-xl border-brand/40 text-brand hover:bg-brand/15 text-xs gap-1.5"
@@ -1487,9 +1546,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                     onKeyDown={(e) => {
                         if (e.key === "Escape") {
                             e.stopPropagation();
-                            setReviewLinkModal(null);
-                            setReviewLinkData(null);
-                            setReviewLinkError("");
+                            handleCloseReviewLinkModal();
                         }
                     }}
                     data-testid="privato-review-link-modal"
@@ -1512,11 +1569,7 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                             </div>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setReviewLinkModal(null);
-                                    setReviewLinkData(null);
-                                    setReviewLinkError("");
-                                }}
+                                onClick={handleCloseReviewLinkModal}
                                 aria-label="Chiudi modale"
                                 className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                             >
@@ -1544,12 +1597,22 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                             </div>
                         ) : reviewLinkData ? (
                             <div className="space-y-4">
+                                {!hasRecipientPhone && recipientEmail && (
+                                    <div className="flex items-start gap-2 rounded-xl border border-brand/30 bg-brand/10 px-3 py-2.5 text-xs text-slate-100">
+                                        <Mail className="h-4 w-4 text-brand shrink-0 mt-0.5" />
+                                        <span>
+                                            Nessun numero di telefono registrato: puoi inviare il link direttamente via email a{" "}
+                                            <strong className="text-white">{recipientEmail}</strong>.
+                                        </span>
+                                    </div>
+                                )}
+
                                 <div>
                                     <Label
                                         htmlFor="privato-review-wa-template"
                                         className="text-xs text-slate-200 font-semibold mb-1.5 block"
                                     >
-                                        Messaggio WhatsApp recensioni
+                                        Messaggio di invito recensione (email / WhatsApp)
                                     </Label>
                                     <Textarea
                                         id="privato-review-wa-template"
@@ -1630,21 +1693,50 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                     </p>
                                 </div>
 
+                                {reviewEmailSentTo && (
+                                    <div
+                                        className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                                        data-testid="privato-review-email-sent"
+                                    >
+                                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                        <span>
+                                            Email inviata correttamente a <strong>{reviewEmailSentTo}</strong>.
+                                        </span>
+                                    </div>
+                                )}
+
+                                {reviewEmailError && (
+                                    <div
+                                        className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+                                        data-testid="privato-review-email-error"
+                                    >
+                                        {reviewEmailError}{" "}
+                                        <span className="text-red-100/80">
+                                            Puoi comunque usare &quot;Apri client email&quot; o &quot;Copia testo&quot;.
+                                        </span>
+                                    </div>
+                                )}
+
                                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                                    {getSafeShareHref(composedReviewWaUrl, ["https:", "http:"]) && (
+                                    {recipientEmail && (
                                         <Button
-                                            asChild
+                                            type="button"
                                             size="sm"
-                                            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                                            disabled={reviewEmailSending}
+                                            onClick={handleSendReviewEmail}
+                                            data-testid="privato-review-link-send-email"
+                                            className={
+                                                !hasRecipientPhone
+                                                    ? "rounded-xl bg-brand hover:bg-brand-dark text-white text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
+                                                    : "rounded-xl border border-brand/40 bg-brand/15 hover:bg-brand/25 text-brand text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
+                                            }
                                         >
-                                            <a
-                                                href={getSafeShareHref(composedReviewWaUrl, ["https:", "http:"])}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                data-testid="privato-review-link-whatsapp"
-                                            >
-                                                <MessageCircle className="h-3.5 w-3.5" /> Apri WhatsApp
-                                            </a>
+                                            {reviewEmailSending ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Send className="h-3.5 w-3.5" />
+                                            )}
+                                            {reviewEmailSending ? "Invio in corso..." : "Invia via email"}
                                         </Button>
                                     )}
 
@@ -1659,7 +1751,30 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                                                 href={getSafeShareHref(composedReviewMailtoUrl, ["mailto:"])}
                                                 data-testid="privato-review-link-mailto"
                                             >
-                                                <Mail className="h-3.5 w-3.5" /> Invia email
+                                                <Mail className="h-3.5 w-3.5" /> Apri client email
+                                            </a>
+                                        </Button>
+                                    )}
+
+                                    {getSafeShareHref(composedReviewWaUrl, ["https:", "http:"]) && (
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            variant={hasRecipientPhone ? "default" : "outline"}
+                                            className={
+                                                hasRecipientPhone
+                                                    ? "rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                                                    : "rounded-xl border-white/15 text-slate-300 hover:bg-white/10 text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
+                                            }
+                                        >
+                                            <a
+                                                href={getSafeShareHref(composedReviewWaUrl, ["https:", "http:"])}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                data-testid="privato-review-link-whatsapp"
+                                            >
+                                                <MessageCircle className="h-3.5 w-3.5" />
+                                                {hasRecipientPhone ? "Apri WhatsApp" : "WhatsApp (senza n.)"}
                                             </a>
                                         </Button>
                                     )}

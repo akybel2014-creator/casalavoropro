@@ -130,6 +130,7 @@ import {
   resolveImpostaPasswordUrl,
   resolveLoginUrl,
   sendActivationLinkEmail,
+  sendPlatformReviewInviteEmail,
   sendReviewRequestEmail,
   sendTestEmail,
   sendWelcomeCredentialsEmail,
@@ -10789,6 +10790,103 @@ apiRouter.post("/admin/privati/:privato_id/platform-review-invite", requireAdmin
       origin,
     })
   );
+});
+
+apiRouter.post("/admin/privati/:privato_id/platform-review-invite/email", requireAdminAccess, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const privatoId = String(req.params.privato_id || "").trim();
+  const origin = resolveCanonicalPublicOrigin(getRequestOriginForEmail(req));
+  const body = req.body || {};
+
+  let prof: any = null;
+  if (isNeonConfigured()) {
+    const profRes = await neonQuery(
+      `SELECT id, email, name, full_name, nome, cognome, role, suspended, attivo, active
+       FROM profili
+       WHERE id::text = $1
+       LIMIT 1`,
+      [privatoId]
+    );
+    prof = profRes.rows?.[0] || null;
+  } else {
+    prof =
+      db.users.find(
+        (u) => u.id === privatoId && String(u.role || "privato").trim().toLowerCase() === "privato"
+      ) || null;
+  }
+
+  if (!prof || String(prof.role || "privato").trim().toLowerCase() !== "privato") {
+    res.status(404).json({ detail: "Utente privato non trovato." });
+    return;
+  }
+  if (Boolean(prof.suspended) || prof.attivo === false || prof.active === false) {
+    res.status(400).json({ detail: "L'utente privato risulta sospeso o non attivo." });
+    return;
+  }
+  const targetEmail = String(prof.email || "").trim().toLowerCase();
+  if (!isValidEmail(targetEmail)) {
+    res.status(400).json({ detail: "Questo utente non ha un indirizzo email valido." });
+    return;
+  }
+
+  let reviewUrl = "";
+  const providedToken = String(body?.token || "").trim();
+  if (providedToken) {
+    const verified = verifyPlatformReviewInviteToken(providedToken);
+    if (verified.valid && verified.payload?.sub === String(prof.id).trim()) {
+      reviewUrl = `${origin}/recensione-piattaforma?token=${encodeURIComponent(providedToken)}`;
+    }
+  }
+  if (!reviewUrl) {
+    if (isNeonConfigured()) {
+      const created = await handleAdminCreatePlatformReviewInvite(neonQuery, privatoId, {
+        expiresInDays: body?.expires_in_days,
+        origin,
+      });
+      if (created.status >= 400 || !created.body?.review_url) {
+        res.status(created.status).json(created.body);
+        return;
+      }
+      reviewUrl = String(created.body.review_url);
+    } else {
+      const signed = signPlatformReviewInviteToken(
+        String(prof.id),
+        normalizeInviteExpiryDays(body?.expires_in_days)
+      );
+      reviewUrl = `${origin}/recensione-piattaforma?token=${encodeURIComponent(signed.token)}`;
+    }
+  }
+
+  const rawFirst = String(prof.nome || prof.full_name || prof.name || "").trim();
+  const recipientName = rawFirst && !rawFirst.includes("@") ? rawFirst.split(/\s+/)[0] : "";
+  const customMessage = typeof body?.message === "string" ? body.message.trim().slice(0, 2000) : "";
+  const customSubject = typeof body?.subject === "string" ? body.subject.trim().slice(0, 180) : "";
+
+  const emailRes = await sendPlatformReviewInviteEmail({
+    to: targetEmail,
+    recipientName,
+    reviewUrl,
+    subject: customSubject || undefined,
+    customMessage: customMessage || undefined,
+  });
+
+  if (!emailRes.ok) {
+    res.status(emailRes.status || 502).json({
+      ok: false,
+      detail: emailRes.error || "Invio email non riuscito.",
+      to: emailRes.to,
+      from: emailRes.from,
+    });
+    return;
+  }
+
+  res.status(200).json({
+    ok: true,
+    id: emailRes.id || null,
+    to: emailRes.to,
+    from: emailRes.from,
+    review_url: reviewUrl,
+  });
 });
 
 // ---------- ADMIN MERCATINO / PRODOTTI MARKETPLACE ----------

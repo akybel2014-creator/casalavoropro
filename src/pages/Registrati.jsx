@@ -24,6 +24,7 @@ import {
     validateTaxIdByLanguage,
 } from "@/lib/partitaIva";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
+import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 
 export default function Registrati() {
     const navigate = useNavigate();
@@ -82,13 +83,17 @@ export default function Registrati() {
             }
         }
     };
-    const toggleCat = (c) => {
+    const addCat = (c) => {
+        const clean = String(c || "").trim();
+        if (!clean) return;
+        setCategorie((cs) =>
+            cs.some((x) => x.toLowerCase() === clean.toLowerCase()) ? cs : [...cs, clean]
+        );
+    };
+    const removeCat = (c) => {
         setCategorie((cs) => {
-            const removing = cs.includes(c);
-            const next = removing ? cs.filter((x) => x !== c) : [...cs, c];
-            if (removing) {
-                setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
-            }
+            const next = cs.filter((x) => x !== c);
+            setSottocategorie((subs) => filterSubcategoriesOnCategoryToggle(next, c, subs));
             return next;
         });
     };
@@ -254,21 +259,13 @@ export default function Registrati() {
                                     <Label className="text-slate-300">{t.register.companyNameLabel}</Label>
                                     <Input required data-testid="register-company-name-input" value={form.nome} onChange={set("nome")} placeholder={t.register.companyNamePlaceholder} className={inputCls} />
                                 </div>
-                                <div className="space-y-2">
-                                    <Label className="text-slate-300">{t.register.categoriesLabel}</Label>
-                                    <div className="flex flex-wrap gap-1.5" data-testid="register-categories">
-                                        {serviceCategories.map((c) => (
-                                            <button key={c} type="button" onClick={() => toggleCat(c)}
-                                                className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
-                                                    categorie.includes(c)
-                                                        ? "border-brand bg-brand/15 text-brand"
-                                                        : "border-white/15 text-slate-400 hover:text-white"
-                                                }`}>
-                                                {c}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
+                                <RegisterCategorySelector
+                                    label={t.register.categoriesLabel}
+                                    serviceCategories={serviceCategories}
+                                    selectedCategories={categorie}
+                                    onAddCategory={addCat}
+                                    onRemoveCategory={removeCat}
+                                />
                                 {availableSubcategories.length > 0 && (
                                     <div className="space-y-2">
                                         <Label className="text-slate-300">{t.register.subcategoriesLabel}</Label>

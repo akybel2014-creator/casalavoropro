@@ -15,6 +15,7 @@ import {
   resolveImpostaPasswordUrl,
   resolveLoginUrl,
   sendActivationLinkEmail,
+  sendPlatformReviewInviteEmail,
   sendTestEmail,
   sendWelcomeCredentialsEmail,
   sha256Hex,
@@ -140,6 +141,7 @@ import {
   handleAdminCreatePlatformReviewInvite,
   handlePublicGetPlatformReviewInvite,
   handlePublicSubmitPlatformReviewInvite,
+  verifyPlatformReviewInviteToken,
 } from "../../server/platform-review-invites.ts";
 import {
   fetchActiveServiceCategoryNames,
@@ -3294,6 +3296,93 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           origin,
         });
         return jsonRes(result.body, result.status, noStore);
+      }
+
+      const adminPrivatoInviteEmailMatch = path.match(/^\/admin\/privati\/([^/]+)\/platform-review-invite\/email$/);
+      if (adminPrivatoInviteEmailMatch && method === "POST") {
+        const noStore = new Headers({ "Cache-Control": "no-store" });
+        if (!isNeonConfiguredCore()) {
+          return jsonRes({ detail: "Database Neon non configurato sul server." }, 503, noStore);
+        }
+        const privatoId = decodeURIComponent(adminPrivatoInviteEmailMatch[1] || "").trim();
+        const body: Record<string, any> = await readJsonBody(req).catch(() => ({}));
+        const origin = resolveCanonicalPublicOrigin(url.origin);
+
+        const profRes = await edgeQuery(
+          `SELECT id, email, name, full_name, nome, cognome, role, suspended, attivo, active
+           FROM profili
+           WHERE id::text = $1
+           LIMIT 1`,
+          [privatoId]
+        );
+        const prof = profRes.rows?.[0];
+        if (!prof || String(prof.role || "privato").trim().toLowerCase() !== "privato") {
+          return jsonRes({ detail: "Utente privato non trovato." }, 404, noStore);
+        }
+        if (Boolean(prof.suspended) || prof.attivo === false || prof.active === false) {
+          return jsonRes({ detail: "L'utente privato risulta sospeso o non attivo." }, 400, noStore);
+        }
+        const targetEmail = String(prof.email || "").trim().toLowerCase();
+        if (!isValidEmail(targetEmail)) {
+          return jsonRes({ detail: "Questo utente non ha un indirizzo email valido." }, 400, noStore);
+        }
+
+        let reviewUrl = "";
+        const providedToken = String(body?.token || "").trim();
+        if (providedToken) {
+          const verified = verifyPlatformReviewInviteToken(providedToken);
+          if (verified.valid && verified.payload?.sub === String(prof.id).trim()) {
+            reviewUrl = `${origin}/recensione-piattaforma?token=${encodeURIComponent(providedToken)}`;
+          }
+        }
+        if (!reviewUrl) {
+          const created = await handleAdminCreatePlatformReviewInvite(edgeQuery, privatoId, {
+            expiresInDays: body?.expires_in_days,
+            origin,
+          });
+          if (created.status >= 400 || !created.body?.review_url) {
+            return jsonRes(created.body, created.status, noStore);
+          }
+          reviewUrl = String(created.body.review_url);
+        }
+
+        const rawFirst = String(prof.nome || prof.full_name || prof.name || "").trim();
+        const recipientName = rawFirst && !rawFirst.includes("@") ? rawFirst.split(/\s+/)[0] : "";
+        const customMessage = typeof body?.message === "string" ? body.message.trim().slice(0, 2000) : "";
+        const customSubject = typeof body?.subject === "string" ? body.subject.trim().slice(0, 180) : "";
+
+        const emailRes = await sendPlatformReviewInviteEmail({
+          to: targetEmail,
+          recipientName,
+          reviewUrl,
+          subject: customSubject || undefined,
+          customMessage: customMessage || undefined,
+        });
+
+        if (!emailRes.ok) {
+          return jsonRes(
+            {
+              ok: false,
+              detail: emailRes.error || "Invio email non riuscito.",
+              to: emailRes.to,
+              from: emailRes.from,
+            },
+            emailRes.status || 502,
+            noStore
+          );
+        }
+
+        return jsonRes(
+          {
+            ok: true,
+            id: emailRes.id || null,
+            to: emailRes.to,
+            from: emailRes.from,
+            review_url: reviewUrl,
+          },
+          200,
+          noStore
+        );
       }
 
       if (method === "GET" && path === "/admin/mercatino") {

@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
     AlertCircle,
+    Building2,
+    Check,
     CheckCircle2,
+    Copy,
     ExternalLink,
     Eye,
     EyeOff,
@@ -75,7 +78,38 @@ const EMPTY_SHOP = {
     tipo_venditore: "privato",
     telefono: "",
     email_contatto: "",
+    attivo: true,
+    ritiro_mano: true,
+    spedizione: false,
+    ragione_sociale: "",
+    azienda_id: "",
 };
+
+function slugifyShopPreview(raw) {
+    return String(raw || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60);
+}
+
+function normalizeOptionalAziendaIdClient(raw) {
+    const str = String(raw || "").trim();
+    if (!str) return { ok: true, value: "" };
+    let candidate = str;
+    const match = str.match(/\/aziende?\/([a-zA-Z0-9_-]{3,80})(?:[/?#]|$)/i);
+    if (match?.[1]) {
+        candidate = match[1];
+    } else if (/[:/\s?#]/.test(str)) {
+        return { ok: false, value: "" };
+    }
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(candidate)) {
+        return { ok: false, value: "" };
+    }
+    return { ok: true, value: candidate };
+}
 const rid = () => Math.random().toString(36).slice(2);
 
 function fileToDataUrl(file) {
@@ -92,6 +126,8 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
     const [form, setForm] = useState(EMPTY_SHOP);
     const [saving, setSaving] = useState(false);
     const [logoBusy, setLogoBusy] = useState(false);
+    const [copiedLink, setCopiedLink] = useState(false);
+    const [myAzienda, setMyAzienda] = useState(null);
 
     useEffect(() => {
         if (shop) {
@@ -105,15 +141,45 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                 tipo_venditore: shop.tipo_venditore === "artigiano" ? "artigiano" : "privato",
                 telefono: shop.telefono || "",
                 email_contatto: shop.email_contatto || user?.email || "",
+                attivo: shop.attivo !== false,
+                ritiro_mano: shop.ritiro_mano !== false,
+                spedizione: Boolean(shop.spedizione),
+                ragione_sociale: shop.ragione_sociale || "",
+                azienda_id: shop.azienda_id || "",
             });
         } else {
             setForm({
                 ...EMPTY_SHOP,
                 nome: user?.name || "",
                 email_contatto: user?.email || "",
+                attivo: true,
+                ritiro_mano: true,
+                spedizione: false,
             });
         }
     }, [shop, user?.email, user?.name]);
+
+    useEffect(() => {
+        if (user?.role !== "azienda") {
+            setMyAzienda(null);
+            return;
+        }
+        let alive = true;
+        api.get("/aziende/mine")
+            .then(({ data }) => {
+                if (!alive) return;
+                if (data?.id && !String(data.id).startsWith("profilo-")) {
+                    setMyAzienda({
+                        id: String(data.id),
+                        nome: String(data.nome || "").trim(),
+                    });
+                }
+            })
+            .catch(() => {});
+        return () => {
+            alive = false;
+        };
+    }, [user?.role]);
 
     const setField = (k, v) => setForm((prev) => ({ ...prev, [k]: v }));
 
@@ -133,10 +199,41 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
         }
     };
 
+    const handleCopyPublicLink = async () => {
+        if (!shop?.slug) return;
+        const path = localizePath(`/negozio/${encodeURIComponent(shop.slug)}`);
+        const fullUrl = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
+        try {
+            if (navigator?.clipboard?.writeText) {
+                await navigator.clipboard.writeText(fullUrl);
+            } else {
+                const ta = document.createElement("textarea");
+                ta.value = fullUrl;
+                ta.setAttribute("readonly", "");
+                ta.style.position = "absolute";
+                ta.style.left = "-9999px";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+            }
+            setCopiedLink(true);
+            toast.success("Link vetrina copiato.");
+            setTimeout(() => setCopiedLink(false), 1800);
+        } catch {
+            toast.error("Impossibile copiare automaticamente il link.");
+        }
+    };
+
     const handleSave = async (e) => {
         e?.preventDefault();
         if (form.nome.trim().length < 2) {
             toast.error(sm.shopNameError);
+            return;
+        }
+        const azCheck = normalizeOptionalAziendaIdClient(form.azienda_id);
+        if (form.tipo_venditore === "artigiano" && !azCheck.ok) {
+            toast.error("Inserisci un ID o un link /aziende/... valido per la scheda aziendale.");
             return;
         }
         setSaving(true);
@@ -150,6 +247,11 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                 tipo_venditore: form.tipo_venditore,
                 telefono: form.telefono.trim(),
                 email_contatto: form.email_contatto.trim(),
+                attivo: Boolean(form.attivo),
+                ritiro_mano: Boolean(form.ritiro_mano),
+                spedizione: Boolean(form.spedizione),
+                ragione_sociale: form.ragione_sociale.trim(),
+                azienda_id: azCheck.value,
             });
             onShopSaved?.(data?.negozio || null);
             toast.success(sm.shopSavedToast);
@@ -167,6 +269,11 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
         : null;
     const initial = String(form.nome || user?.name || "N").trim().charAt(0).toUpperCase() || "N";
     const isArtisan = form.tipo_venditore === "artigiano";
+    const savedSlug = shop?.slug ? String(shop.slug) : "";
+    const previewSlug = savedSlug || slugifyShopPreview(form.nome) || "tuo-negozio";
+    const publicRoutePath = savedSlug ? localizePath(`/negozio/${encodeURIComponent(savedSlug)}`) : "";
+    const displayRelativeUrl = localizePath(`/negozio/${previewSlug}`);
+    const isShopLive = Boolean(savedSlug && shop?.attivo !== false && form.attivo);
 
     return (
         <form
@@ -191,22 +298,92 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                         : "border-white/15 bg-white/5 text-slate-200"
                                 }`}
                             >
-                                {isArtisan ? sm.vendorArtisan : sm.vendorPrivate}
+                                {isArtisan ? "Artigiano / Azienda" : sm.vendorPrivate}
+                            </span>
+                            <span
+                                data-testid="shop-status-badge"
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    form.attivo
+                                        ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]"
+                                        : "border-amber-400/35 bg-amber-500/10 text-amber-300"
+                                }`}
+                            >
+                                {form.attivo ? (
+                                    <Eye className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                    <EyeOff className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                {form.attivo ? "Attiva" : "In pausa"}
                             </span>
                         </div>
                         <p className="mt-0.5 text-xs sm:text-sm text-slate-400">{sm.myShopSubtitle}</p>
                     </div>
                 </div>
+            </div>
 
-                {shop?.slug ? (
-                    <Link
-                        to={localizePath(`/negozio/${encodeURIComponent(shop.slug)}`)}
-                        data-testid="shop-public-preview-link"
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 px-4 py-2 text-xs sm:text-sm font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] shrink-0"
-                    >
-                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                        {sm.publicPreview}
-                    </Link>
+            {/* Anteprima link pubblico */}
+            <div
+                data-testid="shop-link-preview-bar"
+                className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-white/10 bg-[#070B14] px-4 py-3"
+            >
+                <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                    <Link2 className="h-4 w-4 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                        <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                            Link pubblico vetrina
+                        </p>
+                        <p className="truncate font-mono text-xs sm:text-sm text-[#F8FAFC]" title={displayRelativeUrl}>
+                            {displayRelativeUrl}
+                        </p>
+                    </div>
+                </div>
+
+                {savedSlug ? (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleCopyPublicLink}
+                            data-testid="shop-copy-link-btn"
+                            className="h-9 rounded-xl border-white/15 bg-white/5 text-xs font-semibold text-[#F8FAFC] hover:border-[#FF6A00]/60 hover:bg-white/10 hover:text-white gap-1.5"
+                        >
+                            {copiedLink ? (
+                                <>
+                                    <Check className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+                                    Copiato
+                                </>
+                            ) : (
+                                <>
+                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Copia link
+                                </>
+                            )}
+                        </Button>
+
+                        {isShopLive ? (
+                            <Link
+                                to={publicRoutePath}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid="shop-public-preview-link"
+                                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 px-3.5 text-xs font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                            >
+                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                Apri vetrina
+                            </Link>
+                        ) : (
+                            <span
+                                data-testid="shop-paused-hint"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 text-xs font-medium text-amber-200"
+                            >
+                                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                {!form.attivo
+                                    ? "Salva come Attiva per aprire"
+                                    : "Vetrina in pausa (salva)"}
+                            </span>
+                        )}
+                    </div>
                 ) : (
                     <span className="text-xs text-slate-400 shrink-0">{sm.previewHint}</span>
                 )}
@@ -229,7 +406,7 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             </span>
                         )}
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <label
                             tabIndex={0}
                             onKeyDown={(e) => {
@@ -248,11 +425,12 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                         {resolvedLogo && (
                             <button
                                 type="button"
+                                data-testid="shop-logo-remove"
                                 onClick={() => setField("logo_url", "")}
-                                className="inline-flex items-center gap-1 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-white hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                                className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#070B14] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-red-400/40 hover:text-red-300 hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
                             >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                {sm.removeLogo}
+                                Rimuovi logo
                             </button>
                         )}
                     </div>
@@ -278,7 +456,7 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={sm.vendorTypeLabel}>
                             {[
                                 { value: "privato", label: sm.vendorPrivate },
-                                { value: "artigiano", label: sm.vendorArtisan },
+                                { value: "artigiano", label: "Artigiano / Azienda" },
                             ].map((opt) => {
                                 const active = form.tipo_venditore === opt.value;
                                 return (
@@ -289,7 +467,7 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                         aria-checked={active}
                                         data-testid={`shop-type-${opt.value}`}
                                         onClick={() => setField("tipo_venditore", opt.value)}
-                                        className={`h-10 rounded-xl border text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                        className={`h-10 rounded-xl border px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
                                             active
                                                 ? opt.value === "artigiano"
                                                     ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
@@ -301,6 +479,144 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                     </button>
                                 );
                             })}
+                        </div>
+                    </div>
+
+                    {isArtisan && (
+                        <div
+                            data-testid="shop-artisan-extra-fields"
+                            className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-2xl border border-[#10B981]/25 bg-[#070B14]/70 p-4"
+                        >
+                            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]">
+                                    <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Dati aziendali facoltativi
+                                </p>
+                                {myAzienda && (
+                                    <button
+                                        type="button"
+                                        data-testid="shop-link-my-company-btn"
+                                        onClick={() => {
+                                            setForm((prev) => ({
+                                                ...prev,
+                                                ragione_sociale: prev.ragione_sociale || myAzienda.nome,
+                                                azienda_id: myAzienda.id,
+                                            }));
+                                        }}
+                                        className="text-xs font-semibold text-[#FF6A00] hover:text-white underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded"
+                                    >
+                                        Collega la mia scheda
+                                    </button>
+                                )}
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="shop-ragione-sociale" className="text-slate-300 text-xs">
+                                    Ragione sociale (facoltativa)
+                                </Label>
+                                <Input
+                                    id="shop-ragione-sociale"
+                                    data-testid="shop-ragione-sociale-input"
+                                    value={form.ragione_sociale}
+                                    onChange={(e) => setField("ragione_sociale", e.target.value)}
+                                    placeholder="Es. Edilizia Rossi S.r.l."
+                                    className={inputCls}
+                                    maxLength={120}
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="shop-azienda-id" className="text-slate-300 text-xs">
+                                    Collegamento scheda aziendale (facoltativo)
+                                </Label>
+                                <Input
+                                    id="shop-azienda-id"
+                                    data-testid="shop-azienda-id-input"
+                                    value={form.azienda_id}
+                                    onChange={(e) => setField("azienda_id", e.target.value)}
+                                    placeholder="ID o link /aziende/..."
+                                    className={inputCls}
+                                    maxLength={180}
+                                />
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Stato visibilità vetrina */}
+                    <div className="space-y-1.5">
+                        <Label className="text-slate-300 text-xs">Visibilità vetrina</Label>
+                        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Visibilità vetrina">
+                            {[
+                                { value: true, label: "Attiva", icon: Eye },
+                                { value: false, label: "In pausa", icon: EyeOff },
+                            ].map((opt) => {
+                                const active = Boolean(form.attivo) === opt.value;
+                                const OptIcon = opt.icon;
+                                return (
+                                    <button
+                                        key={String(opt.value)}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={active}
+                                        data-testid={`shop-visibility-${opt.value ? "attiva" : "pausa"}`}
+                                        onClick={() => setField("attivo", opt.value)}
+                                        className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                            active
+                                                ? opt.value
+                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
+                                                    : "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                        }`}
+                                    >
+                                        <OptIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                        {opt.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* Modalità consegna rapide */}
+                    <div className="space-y-1.5">
+                        <Label className="text-slate-300 text-xs">Modalità consegna</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <label
+                                data-testid="shop-delivery-ritiro"
+                                className={`flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
+                                    form.ritiro_mano
+                                        ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                        : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                }`}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(form.ritiro_mano)}
+                                    onChange={(e) => setField("ritiro_mano", e.target.checked)}
+                                    className="sr-only"
+                                />
+                                {form.ritiro_mano && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                                Ritiro a mano
+                            </label>
+
+                            <label
+                                data-testid="shop-delivery-spedizione"
+                                className={`flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
+                                    form.spedizione
+                                        ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                        : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                }`}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(form.spedizione)}
+                                    onChange={(e) => setField("spedizione", e.target.checked)}
+                                    className="sr-only"
+                                />
+                                {form.spedizione ? (
+                                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                ) : (
+                                    <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                                )}
+                                Spedizione
+                            </label>
                         </div>
                     </div>
 

@@ -279,6 +279,10 @@ export interface NegozioDoc {
   telefono: string;
   email_contatto: string;
   attivo: boolean;
+  ritiro_mano?: boolean;
+  spedizione?: boolean;
+  ragione_sociale?: string;
+  azienda_id?: string;
   created_at: string;
   updated_at: string;
 }

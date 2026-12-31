@@ -97,6 +97,7 @@ import {
   normalizeNoleggioPricingCore,
   normalizeNeonConnectionString,
   normalizeNullableId,
+  normalizeOptionalAziendaIdCore,
   normalizeProductCondizione,
   normalizeQuantitaCore,
   normalizeReviewCreatedAt,
@@ -8907,6 +8908,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return jsonRes({ detail: "Indirizzo email non valido." }, 400);
         }
         const attivo = b.attivo !== undefined ? Boolean(b.attivo) : true;
+        const hasRitiroMano = b.ritiro_mano !== undefined;
+        const hasSpedizione = b.spedizione !== undefined;
+        const hasRagioneSociale = b.ragione_sociale !== undefined;
+        const hasAziendaId = b.azienda_id !== undefined;
+        const ritiroManoInput = Boolean(b.ritiro_mano);
+        const spedizioneInput = Boolean(b.spedizione);
+        const ragioneSocialeInput = String(b.ragione_sociale || "").trim().slice(0, 120);
+        const aziendaIdCheck = normalizeOptionalAziendaIdCore(b.azienda_id);
+        if (hasAziendaId && !aziendaIdCheck.ok) {
+          return jsonRes({ detail: "ID o link scheda aziendale non valido." }, 400);
+        }
 
         let nextLogoUrl: string | null = null;
         if (b.logo_url !== undefined && b.logo_url !== null && String(b.logo_url).trim() !== "") {
@@ -8950,29 +8962,110 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
 
         const finalLogo = b.logo_url === undefined ? (existing?.logo_url ?? null) : nextLogoUrl;
+        const finalRitiroMano = hasRitiroMano ? ritiroManoInput : (existing ? existing.ritiro_mano !== false : true);
+        const finalSpedizione = hasSpedizione ? spedizioneInput : Boolean(existing?.spedizione);
+        const finalRagioneSociale = hasRagioneSociale ? ragioneSocialeInput : String(existing?.ragione_sociale || "");
+        const finalAziendaId = hasAziendaId ? aziendaIdCheck.value : String(existing?.azienda_id || "");
+        const isMissingColErr = (err: any) => {
+          const code = String(err?.code || err?.pgCode || err?.sourceError?.code || "").toUpperCase();
+          const msg = String(err?.message || "").toLowerCase();
+          return code === "42703" || (msg.includes("column") && msg.includes("does not exist"));
+        };
         const now = nowIsoCore();
         if (existing) {
-          const { rows } = await edgeQuery(
-            `UPDATE negozi SET
-               slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
-               tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10, updated_at = $11::timestamptz
-             WHERE owner_id::text = $12 RETURNING *`,
-            [finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now, user.id]
-          );
-          return jsonRes({ negozio: mapNegozioRow(rows[0], false) });
+          let updatedRow: any = null;
+          try {
+            const { rows } = await edgeQuery(
+              `UPDATE negozi SET
+                 slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
+                 tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10,
+                 ritiro_mano = $11, spedizione = $12, ragione_sociale = $13, azienda_id = $14,
+                 updated_at = $15::timestamptz
+               WHERE owner_id::text = $16 RETURNING *`,
+              [
+                finalSlug,
+                nome,
+                bio,
+                finalLogo,
+                citta,
+                provincia,
+                tipoVenditore,
+                telefono,
+                emailContatto,
+                attivo,
+                finalRitiroMano,
+                finalSpedizione,
+                finalRagioneSociale,
+                finalAziendaId,
+                now,
+                user.id,
+              ]
+            );
+            updatedRow = rows[0];
+          } catch (upErr: any) {
+            if (!isMissingColErr(upErr)) throw upErr;
+            const { rows } = await edgeQuery(
+              `UPDATE negozi SET
+                 slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
+                 tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10, updated_at = $11::timestamptz
+               WHERE owner_id::text = $12 RETURNING *`,
+              [finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now, user.id]
+            );
+            updatedRow = rows[0];
+          }
+          return jsonRes({ negozio: mapNegozioRow(updatedRow, false) });
         }
 
-        const { rows } = await edgeQuery(
-          `INSERT INTO negozi (
-             id, owner_id, slug, nome, bio, logo_url, citta, provincia,
-             tipo_venditore, telefono, email_contatto, attivo, created_at, updated_at
-           ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8,
-             $9, $10, $11, $12, $13::timestamptz, $13::timestamptz
-           ) RETURNING *`,
-          [newUuidOrHex(), user.id, finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now]
-        );
-        return jsonRes({ negozio: mapNegozioRow(rows[0], false) }, 201);
+        let insertedRow: any = null;
+        try {
+          const { rows } = await edgeQuery(
+            `INSERT INTO negozi (
+               id, owner_id, slug, nome, bio, logo_url, citta, provincia,
+               tipo_venditore, telefono, email_contatto, attivo,
+               ritiro_mano, spedizione, ragione_sociale, azienda_id,
+               created_at, updated_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, $11, $12,
+               $13, $14, $15, $16,
+               $17::timestamptz, $17::timestamptz
+             ) RETURNING *`,
+            [
+              newUuidOrHex(),
+              user.id,
+              finalSlug,
+              nome,
+              bio,
+              finalLogo,
+              citta,
+              provincia,
+              tipoVenditore,
+              telefono,
+              emailContatto,
+              attivo,
+              finalRitiroMano,
+              finalSpedizione,
+              finalRagioneSociale,
+              finalAziendaId,
+              now,
+            ]
+          );
+          insertedRow = rows[0];
+        } catch (insErr: any) {
+          if (!isMissingColErr(insErr)) throw insErr;
+          const { rows } = await edgeQuery(
+            `INSERT INTO negozi (
+               id, owner_id, slug, nome, bio, logo_url, citta, provincia,
+               tipo_venditore, telefono, email_contatto, attivo, created_at, updated_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, $11, $12, $13::timestamptz, $13::timestamptz
+             ) RETURNING *`,
+            [newUuidOrHex(), user.id, finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now]
+          );
+          insertedRow = rows[0];
+        }
+        return jsonRes({ negozio: mapNegozioRow(insertedRow, false) }, 201);
       }
     }
 

@@ -3236,6 +3236,10 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     telefono TEXT DEFAULT '',
     email_contatto TEXT DEFAULT '',
     attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    ritiro_mano BOOLEAN NOT NULL DEFAULT TRUE,
+    spedizione BOOLEAN NOT NULL DEFAULT FALSE,
+    ragione_sociale TEXT DEFAULT '',
+    azienda_id TEXT DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
@@ -3251,6 +3255,10 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
     ADD COLUMN IF NOT EXISTS telefono TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS email_contatto TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS attivo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS ritiro_mano BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS spedizione BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS ragione_sociale TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS azienda_id TEXT DEFAULT '',
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `CREATE INDEX IF NOT EXISTS idx_negozi_slug ON negozi (LOWER(slug))`,
@@ -6556,8 +6564,25 @@ export function sanitizeShopLogoUrlCore(raw: unknown): string | null {
   return null;
 }
 
+export function normalizeOptionalAziendaIdCore(raw: unknown): { ok: boolean; value: string } {
+  const str = String(raw || "").trim();
+  if (!str) return { ok: true, value: "" };
+  let candidate = str;
+  const pathMatch = str.match(/\/aziende?\/([a-zA-Z0-9_-]{3,80})(?:[/?#]|$)/i);
+  if (pathMatch?.[1]) {
+    candidate = pathMatch[1];
+  } else if (/[:/\s?#]/.test(str)) {
+    return { ok: false, value: "" };
+  }
+  if (!/^[a-zA-Z0-9_-]{3,80}$/.test(candidate)) {
+    return { ok: false, value: "" };
+  }
+  return { ok: true, value: candidate };
+}
+
 export function mapNegozioRow(r: any, includeOwner = false) {
   if (!r) return null;
+  const aziendaNorm = normalizeOptionalAziendaIdCore(r.azienda_id);
   const out: any = {
     id: String(r.id),
     slug: String(r.slug || ""),
@@ -6570,6 +6595,10 @@ export function mapNegozioRow(r: any, includeOwner = false) {
     telefono: String(r.telefono || ""),
     email_contatto: String(r.email_contatto || ""),
     attivo: r.attivo !== false,
+    ritiro_mano: r.ritiro_mano !== false,
+    spedizione: Boolean(r.spedizione),
+    ragione_sociale: String(r.ragione_sociale || ""),
+    azienda_id: aziendaNorm.ok ? aziendaNorm.value : "",
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
     updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at || nowIsoCore()),
   };

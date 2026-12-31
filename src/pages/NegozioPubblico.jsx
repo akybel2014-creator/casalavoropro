@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Loader2, Mail, MapPin, MessageCircle, Package, Phone, Store } from "lucide-react";
+import { ArrowLeft, Building2, Check, Loader2, Mail, MapPin, MessageCircle, Package, Phone, Store, Truck } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { AnnuncioCard, resolveFotoPath, waLink } from "@/components/AnnuncioCard";
 import { useLanguage } from "@/context/LanguageContext";
@@ -171,6 +171,14 @@ export default function NegozioPubblico() {
     const isArtigiano = negozio.tipo_venditore === "artigiano";
     const zoneLabel = [negozio.citta, negozio.provincia ? `(${negozio.provincia})` : ""].filter(Boolean).join(" ");
     const waHref = negozio.telefono ? waLink(negozio.telefono, `${negozio.nome}`) : null;
+    const safeAziendaId =
+        isArtigiano && /^[a-zA-Z0-9_-]{3,80}$/.test(String(negozio.azienda_id || ""))
+            ? String(negozio.azienda_id)
+            : "";
+    const hasRagioneSociale =
+        isArtigiano &&
+        negozio.ragione_sociale &&
+        String(negozio.ragione_sociale).trim().toLowerCase() !== String(negozio.nome || "").trim().toLowerCase();
     const countLabel =
         prodotti.length === 1
             ? `1 ${sm.publicProductsCountSingular}`
@@ -208,6 +216,13 @@ export default function NegozioPubblico() {
                                 </span>
                             </div>
 
+                            {hasRagioneSociale && (
+                                <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-300">
+                                    <Building2 className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
+                                    {negozio.ragione_sociale}
+                                </p>
+                            )}
+
                             <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-300">
                                 {zoneLabel && (
                                     <span className="inline-flex items-center gap-1.5">
@@ -219,6 +234,18 @@ export default function NegozioPubblico() {
                                     <Package className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
                                     {countLabel}
                                 </span>
+                                {negozio.ritiro_mano !== false && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-200">
+                                        <Check className="h-3.5 w-3.5 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        Ritiro a mano
+                                    </span>
+                                )}
+                                {negozio.spedizione && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-200">
+                                        <Truck className="h-3.5 w-3.5 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        Spedizione
+                                    </span>
+                                )}
                             </div>
 
                             {negozio.bio && (
@@ -227,7 +254,7 @@ export default function NegozioPubblico() {
                                 </p>
                             )}
 
-                            {(waHref || negozio.telefono || negozio.email_contatto) && (
+                            {(waHref || negozio.telefono || negozio.email_contatto || safeAziendaId) && (
                                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
                                     {waHref && (
                                         <a
@@ -257,6 +284,15 @@ export default function NegozioPubblico() {
                                             <Mail className="h-4 w-4" aria-hidden="true" />
                                             {sm.contactEmail}
                                         </a>
+                                    )}
+                                    {safeAziendaId && (
+                                        <Link
+                                            to={localizePath(`/aziende/${encodeURIComponent(safeAziendaId)}`)}
+                                            className="inline-flex items-center gap-2 rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 px-4 py-2 text-sm font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                        >
+                                            <Building2 className="h-4 w-4" aria-hidden="true" />
+                                            Scheda aziendale
+                                        </Link>
                                     )}
                                 </div>
                             )}

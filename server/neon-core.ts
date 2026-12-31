@@ -4942,6 +4942,9 @@ export function hasOptionalShopColumns(meta: NeonSchemaMeta | null | undefined):
     meta.negozi?.owner_id &&
       meta.negozi?.slug &&
       meta.negozi?.nome &&
+      meta.negozi?.logo_url &&
+      meta.negozi?.citta &&
+      meta.negozi?.provincia &&
       meta.negozi?.tipo_venditore &&
       meta.negozi?.attivo &&
       meta.mercatino?.quantita &&

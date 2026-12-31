@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
+    AlertTriangle,
     Search,
     MapPin,
     SearchX,
@@ -203,9 +204,19 @@ export default function Annunci({ tipo = "noleggio" }) {
             if (!append) {
                 setItems([]);
                 setRawCount(0);
+                setHasMore(false);
             }
-            setHasMore(false);
-            setError(formatApiError(err));
+            const status = err?.response?.status;
+            if (status === 402) {
+                setError("Catalogo temporaneamente non disponibile per limite richieste database. Riprova tra poco.");
+            } else if (status >= 500) {
+                setError("Errore temporaneo nel caricamento degli annunci. Riprova tra qualche istante.");
+            } else {
+                setError(
+                    formatApiError(err) ||
+                        "Impossibile caricare gli annunci in questo momento. Verifica la connessione e riprova."
+                );
+            }
         } finally {
             setLoading(false);
             setLoadingMore(false);
@@ -808,10 +819,42 @@ export default function Annunci({ tipo = "noleggio" }) {
                         </div>
                     )}
 
-                    {/* Stato vuoto */}
+                    {/* Stato di errore e stato vuoto */}
                     {(() => {
                         const listaSicura = Array.isArray(filteredItems) ? filteredItems : [];
-                        if (!loading && listaSicura.length === 0) {
+                        if (!loading && error && listaSicura.length === 0) {
+                            return (
+                                <div
+                                    role="status"
+                                    aria-live="polite"
+                                    data-testid="annunci-error"
+                                    className="rounded-2xl border border-brand/30 bg-brand/5 p-8 sm:p-10 text-center max-w-xl mx-auto"
+                                >
+                                    <AlertTriangle className="h-10 w-10 text-brand mx-auto" />
+                                    <h3 className="mt-4 font-display font-bold text-white text-lg">
+                                        Caricamento non riuscito
+                                    </h3>
+                                    <p className="mt-2 text-sm text-slate-300 leading-relaxed">
+                                        {error}
+                                    </p>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => {
+                                            setPage(0);
+                                            fetchItems(0, false);
+                                        }}
+                                        data-testid="annunci-error-retry"
+                                        className="mt-6 rounded-full border-brand/40 bg-transparent text-brand hover:bg-brand hover:text-white gap-2"
+                                    >
+                                        <RefreshCw className="h-4 w-4" />
+                                        Riprova
+                                    </Button>
+                                </div>
+                            );
+                        }
+
+                        if (!loading && !error && listaSicura.length === 0) {
                             return (
                                 <div
                                     className="rounded-2xl border border-white/10 bg-navy-700/60 p-10 text-center max-w-xl mx-auto"
@@ -840,6 +883,23 @@ export default function Annunci({ tipo = "noleggio" }) {
                         if (!loading && listaSicura.length > 0) {
                             return (
                                 <>
+                                    {error && (
+                                        <div
+                                            role="status"
+                                            aria-live="polite"
+                                            data-testid="annunci-load-more-error"
+                                            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+                                        >
+                                            <span>{error}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => fetchItems(page, true)}
+                                                className="font-semibold underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
+                                            >
+                                                Riprova
+                                            </button>
+                                        </div>
+                                    )}
                                     <div className="flex items-center justify-between gap-4 mb-6">
                                         <p className="text-sm text-slate-400" data-testid="annunci-count">
                                             <span className="font-semibold text-white">{listaSicura.length}</span>{" "}

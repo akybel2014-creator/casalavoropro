@@ -100,6 +100,7 @@ export default function AziendaDettaglio() {
     }, [user, revAuthor]);
 
     useEffect(() => {
+        let alive = true;
         setError("");
         setA(null);
         setProdotti([]);
@@ -107,17 +108,44 @@ export default function AziendaDettaglio() {
         setReviewFormOpen(false);
         setReviewVerifyDenied("");
         api.get(`/aziende/${id}`)
-            .then(({ data }) => setA(data))
-            .catch((e) => setError(formatApiError(e)));
+            .then(({ data }) => {
+                if (alive) setA(data);
+            })
+            .catch((e) => {
+                if (alive) setError(formatApiError(e));
+            });
         api.get(`/aziende/${id}/recensioni`)
-            .then(({ data }) => setRecensioni(Array.isArray(data) ? data : []))
+            .then(({ data }) => {
+                if (alive) setRecensioni(Array.isArray(data) ? data : []);
+            })
             .catch(() => {});
         api.get(`/aziende/${id}/offerte-lavoro`)
-            .then(({ data }) => setOfferte(Array.isArray(data) ? data : []))
+            .then(({ data }) => {
+                if (alive) setOfferte(Array.isArray(data) ? data : []);
+            })
             .catch(() => {});
-        api.get(`/annunci?tipo=usato&azienda_id=${encodeURIComponent(id)}&limit=48`)
-            .then(({ data }) => setProdotti(Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : []))
-            .catch(() => {});
+        Promise.allSettled([
+            api.get(`/annunci?tipo=usato&azienda_id=${encodeURIComponent(id)}&limit=48`),
+            api.get(`/annunci?tipo=noleggio&azienda_id=${encodeURIComponent(id)}&limit=48`),
+        ]).then(([usatoRes, noleggioRes]) => {
+            if (!alive) return;
+            const extract = (res) => {
+                if (res.status !== "fulfilled") return [];
+                const d = res.value?.data;
+                return Array.isArray(d) ? d : Array.isArray(d?.items) ? d.items : [];
+            };
+            const seen = new Set();
+            const merged = [...extract(usatoRes), ...extract(noleggioRes)].filter((item) => {
+                const key = String(item?.id || "");
+                if (!key || seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+            setProdotti(merged);
+        });
+        return () => {
+            alive = false;
+        };
     }, [id]);
 
     useEffect(() => {
@@ -386,10 +414,21 @@ export default function AziendaDettaglio() {
                             )}
 
                             {prodotti.length > 0 && (() => {
+                                const isNoleggio = (p) => String(p?.tipo || "").toLowerCase() === "noleggio";
+                                const isNuovo = (p) =>
+                                    !isNoleggio(p) &&
+                                    (p?.condizione === "nuovo" || p?.tipo === "nuovo" || p?.stato === "Nuovo");
+                                const isUsato = (p) => !isNoleggio(p) && !isNuovo(p);
+
+                                const nuovoCount = prodotti.filter(isNuovo).length;
+                                const usatoCount = prodotti.filter(isUsato).length;
+                                const noleggioCount = prodotti.filter(isNoleggio).length;
+
                                 const visibleProdotti = prodotti.filter((p) => {
                                     if (prodottiFilter === "all") return true;
-                                    const isNuovo = p.condizione === "nuovo" || p.tipo === "nuovo" || p.stato === "Nuovo";
-                                    return prodottiFilter === "nuovo" ? isNuovo : !isNuovo;
+                                    if (prodottiFilter === "noleggio") return isNoleggio(p);
+                                    if (prodottiFilter === "nuovo") return isNuovo(p);
+                                    return isUsato(p);
                                 });
                                 return (
                                     <div
@@ -399,21 +438,23 @@ export default function AziendaDettaglio() {
                                         <div className="flex flex-wrap items-center justify-between gap-3">
                                             <div>
                                                 <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
-                                                    <Package className="h-5 w-5 text-brand" /> Prodotti in vendita
+                                                    <Package className="h-5 w-5 text-brand" /> Prodotti e noleggio
                                                 </h2>
                                                 <p className="text-xs text-slate-400 mt-0.5">
-                                                    Articoli nuovi e usati disponibili sul Marketplace di {a.nome}
+                                                    Articoli nuovi, usati e mezzi a noleggio di {a.nome}
                                                 </p>
                                             </div>
-                                            <div className="inline-flex rounded-xl border border-white/10 bg-navy/70 p-1">
+                                            <div className="inline-flex flex-wrap rounded-xl border border-white/10 bg-navy/70 p-1">
                                                 {[
                                                     { key: "all", label: `Tutti (${prodotti.length})` },
-                                                    { key: "nuovo", label: "Nuovo" },
-                                                    { key: "usato", label: "Usato" },
+                                                    { key: "nuovo", label: `Nuovo (${nuovoCount})` },
+                                                    { key: "usato", label: `Usato (${usatoCount})` },
+                                                    { key: "noleggio", label: `Noleggio (${noleggioCount})` },
                                                 ].map((tab) => (
                                                     <button
                                                         key={tab.key}
                                                         type="button"
+                                                        data-testid={`company-prodotti-tab-${tab.key}`}
                                                         onClick={() => setProdottiFilter(tab.key)}
                                                         className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                                                             prodottiFilter === tab.key
@@ -429,7 +470,7 @@ export default function AziendaDettaglio() {
 
                                         {visibleProdotti.length === 0 ? (
                                             <p className="mt-4 text-sm text-slate-400">
-                                                Nessun prodotto presente per la condizione selezionata.
+                                                Nessun annuncio presente per la categoria selezionata.
                                             </p>
                                         ) : (
                                             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">

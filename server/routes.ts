@@ -4884,47 +4884,73 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
       const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
       const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
       const scope = await resolveOwnedMercatinoScopeExpress(req.user!, schemaMeta);
-      const { rows: mercRows } =
-        scope.aziendaIds.length > 0
-          ? await neonQuery(
+      const includeShops = hasOptionalShopColumns(schemaMeta);
+      const runMercMineQuery = (withShops: boolean) => {
+        const shopSelect = withShops
+          ? `neg.slug::text AS negozio_slug,
+             neg.nome::text AS negozio_nome,
+             neg.logo_url::text AS negozio_logo_url,
+             neg.tipo_venditore::text AS negozio_tipo_venditore,
+             neg.citta::text AS negozio_citta,
+             neg.provincia::text AS negozio_provincia`
+          : `NULL::text AS negozio_slug,
+             NULL::text AS negozio_nome,
+             NULL::text AS negozio_logo_url,
+             CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END::text AS negozio_tipo_venditore,
+             NULL::text AS negozio_citta,
+             NULL::text AS negozio_provincia`;
+        const shopJoin = withShops
+          ? `LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text`
+          : "";
+        return scope.aziendaIds.length > 0
+          ? neonQuery(
               `SELECT m.*,
                       COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
                       COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
                       COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
-                      neg.slug::text AS negozio_slug,
-                      neg.nome::text AS negozio_nome,
-                      neg.logo_url::text AS negozio_logo_url,
-                      neg.tipo_venditore::text AS negozio_tipo_venditore,
-                      neg.citta::text AS negozio_citta,
-                      neg.provincia::text AS negozio_provincia
+                      ${shopSelect}
                FROM mercatino m
                LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
-               LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
+               ${shopJoin}
                WHERE m.owner_id::text = ANY($1::text[])
                   OR m.azienda_id::text = ANY($2::text[])
                ORDER BY ${mercOrderCreated} DESC
                LIMIT 250`,
               [scope.ownerIds, scope.aziendaIds]
             )
-          : await neonQuery(
+          : neonQuery(
               `SELECT m.*,
                       COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
                       COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
                       COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
-                      neg.slug::text AS negozio_slug,
-                      neg.nome::text AS negozio_nome,
-                      neg.logo_url::text AS negozio_logo_url,
-                      neg.tipo_venditore::text AS negozio_tipo_venditore,
-                      neg.citta::text AS negozio_citta,
-                      neg.provincia::text AS negozio_provincia
+                      ${shopSelect}
                FROM mercatino m
                LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
-               LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text
+               ${shopJoin}
                WHERE m.owner_id::text = ANY($1::text[])
                ORDER BY ${mercOrderCreated} DESC
                LIMIT 250`,
               [scope.ownerIds]
             );
+      };
+      let mercRows: any[] = [];
+      try {
+        const resMerc = await runMercMineQuery(includeShops);
+        mercRows = resMerc.rows;
+      } catch (mercErr: any) {
+        const code = String(mercErr?.code || mercErr?.pgCode || mercErr?.sourceError?.code || "").toUpperCase();
+        const msg = String(mercErr?.message || "").toLowerCase();
+        const isMissingSchema =
+          code === "42P01" ||
+          code === "42703" ||
+          ((msg.includes("column") || msg.includes("relation")) && msg.includes("does not exist"));
+        if (includeShops && isMissingSchema) {
+          const fallbackMerc = await runMercMineQuery(false);
+          mercRows = fallbackMerc.rows;
+        } else {
+          throw mercErr;
+        }
+      }
       const mercItems = mercRows.map((r) => mapMercatinoRow(r, false));
 
       let pmItems: any[] = [];
@@ -6178,24 +6204,57 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
         return;
       }
 
-      const { rows } = await neonQuery(
-        `SELECT m.*,
-                COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
-                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
-                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
-                neg.slug::text AS negozio_slug,
-                neg.nome::text AS negozio_nome,
-                neg.logo_url::text AS negozio_logo_url,
-                neg.tipo_venditore::text AS negozio_tipo_venditore,
-                neg.citta::text AS negozio_citta,
-                neg.provincia::text AS negozio_provincia
-         FROM mercatino m
-         LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
-         LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE
-         WHERE m.id::text = $1
-         LIMIT 1`,
-        [rawId]
-      );
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const includeShops = hasOptionalShopColumns(schemaMeta);
+      const runMercDetailQuery = (withShops: boolean) => {
+        const shopSelect = withShops
+          ? `neg.slug::text AS negozio_slug,
+             neg.nome::text AS negozio_nome,
+             neg.logo_url::text AS negozio_logo_url,
+             neg.tipo_venditore::text AS negozio_tipo_venditore,
+             neg.citta::text AS negozio_citta,
+             neg.provincia::text AS negozio_provincia`
+          : `NULL::text AS negozio_slug,
+             NULL::text AS negozio_nome,
+             NULL::text AS negozio_logo_url,
+             CASE WHEN COALESCE(m.venditore_privato, FALSE) THEN 'privato' ELSE 'artigiano' END::text AS negozio_tipo_venditore,
+             NULL::text AS negozio_citta,
+             NULL::text AS negozio_provincia`;
+        const shopJoin = withShops
+          ? `LEFT JOIN negozi neg ON m.venditore_privato = TRUE AND neg.owner_id::text = m.owner_id::text AND COALESCE(neg.attivo, TRUE) = TRUE`
+          : "";
+        return neonQuery(
+          `SELECT m.*,
+                  COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), az.whatsapp, az.telefono, '')::text AS telefono_whatsapp,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS email_contatto,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), az.email, '')::text AS azienda_email,
+                  ${shopSelect}
+           FROM mercatino m
+           LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
+           ${shopJoin}
+           WHERE m.id::text = $1
+           LIMIT 1`,
+          [rawId]
+        );
+      };
+      let rows: any[] = [];
+      try {
+        const detailRes = await runMercDetailQuery(includeShops);
+        rows = detailRes.rows;
+      } catch (detailErr: any) {
+        const code = String(detailErr?.code || detailErr?.pgCode || detailErr?.sourceError?.code || "").toUpperCase();
+        const msg = String(detailErr?.message || "").toLowerCase();
+        const isMissingSchema =
+          code === "42P01" ||
+          code === "42703" ||
+          ((msg.includes("column") || msg.includes("relation")) && msg.includes("does not exist"));
+        if (includeShops && isMissingSchema) {
+          const fallbackRes = await runMercDetailQuery(false);
+          rows = fallbackRes.rows;
+        } else {
+          throw detailErr;
+        }
+      }
       if (!rows[0]) {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
@@ -13093,6 +13152,41 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
       }
       const schemaMeta = await getNeonSchemaMeta().catch(() => null);
       const mercOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "mercatino", "m");
+      const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
+      const shopOwnerId = String(shop.owner_id || "");
+      const shopMeta = {
+        slug: String(shop.slug || ""),
+        nome: String(shop.nome || ""),
+        logoUrl: sanitizeShopLogoUrlCore(shop.logo_url),
+        tipoVenditore: normalizeTipoVenditoreCore(shop.tipo_venditore),
+        citta: String(shop.citta || ""),
+        provincia: String(shop.provincia || ""),
+      };
+
+      let ownerAziendaIds: string[] = [];
+      let ownerAziendaEmails: string[] = [];
+      if (shopOwnerId) {
+        try {
+          const azRes = await neonQuery(
+            `SELECT id::text AS id, LOWER(BTRIM(COALESCE(email, ''))) AS email
+             FROM aziende
+             WHERE owner_id::text = $1
+               AND COALESCE(suspended, FALSE) = FALSE
+               AND COALESCE(attivo, TRUE) = TRUE`,
+            [shopOwnerId]
+          );
+          ownerAziendaIds = Array.from(
+            new Set(azRes.rows.map((r: any) => String(r?.id || "").trim()).filter(Boolean))
+          );
+          ownerAziendaEmails = Array.from(
+            new Set(azRes.rows.map((r: any) => String(r?.email || "").trim().toLowerCase()).filter(Boolean))
+          );
+        } catch {
+          ownerAziendaIds = [];
+          ownerAziendaEmails = [];
+        }
+      }
+
       const { rows: prodRows } = await neonQuery(
         `SELECT m.*,
                 COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
@@ -13105,28 +13199,105 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
                 $8::text AS negozio_citta,
                 $9::text AS negozio_provincia
          FROM mercatino m
-         WHERE m.owner_id::text = $1
-           AND COALESCE(m.venditore_privato, TRUE) = TRUE
+         WHERE (
+           m.owner_id::text = $1
+           OR (cardinality($10::text[]) > 0 AND m.azienda_id::text = ANY($10::text[]))
+         )
            AND COALESCE(m.attivo, TRUE) = TRUE
            AND COALESCE(m.disponibile, TRUE) = TRUE
            AND COALESCE(m.venduto, FALSE) = FALSE
          ORDER BY ${mercOrderCreated} DESC
          LIMIT 200`,
         [
-          String(shop.owner_id),
+          shopOwnerId,
           String(shop.telefono || ""),
           String(shop.email_contatto || ""),
-          String(shop.slug || ""),
-          String(shop.nome || ""),
-          sanitizeShopLogoUrlCore(shop.logo_url),
-          normalizeTipoVenditoreCore(shop.tipo_venditore),
-          String(shop.citta || ""),
-          String(shop.provincia || ""),
+          shopMeta.slug,
+          shopMeta.nome,
+          shopMeta.logoUrl,
+          shopMeta.tipoVenditore,
+          shopMeta.citta,
+          shopMeta.provincia,
+          ownerAziendaIds,
         ]
       );
+      const mercItems = prodRows.map((r) => mapMercatinoRow(r, true));
+
+      let pmItems: any[] = [];
+      if (ownerAziendaIds.length > 0 || ownerAziendaEmails.length > 0) {
+        try {
+          const { rows: pmRows } = await neonQuery(
+            `SELECT
+               pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
+               pm.categoria_id, pm.categoria_slug, pm.categoria_path,
+               pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
+               pm.disponibilita, pm.immagine_url, pm.creato_il,
+               a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
+               COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
+               COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
+               az.telefono AS azienda_telefono,
+               az.whatsapp AS azienda_whatsapp,
+               az.zone AS azienda_zone,
+               COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
+               COALESCE(az.rating, 0) AS rating,
+               COALESCE(az.recensioni_count, 0) AS recensioni
+             FROM prodotti_marketplace pm
+             LEFT JOIN artigiani a ON a.id = pm.artigiano_id
+             LEFT JOIN LATERAL (
+               SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
+               FROM aziende
+               WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
+                  OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
+               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
+               LIMIT 1
+             ) az ON TRUE
+             WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
+               AND COALESCE(az.suspended, FALSE) = FALSE
+               AND (
+                 (cardinality($1::text[]) > 0 AND pm.azienda_id::text = ANY($1::text[]))
+                 OR (cardinality($1::text[]) > 0 AND az.id::text = ANY($1::text[]))
+                 OR (cardinality($2::text[]) > 0 AND a.email IS NOT NULL AND LOWER(BTRIM(a.email)) = ANY($2::text[]))
+               )
+             ORDER BY pm.creato_il DESC
+             LIMIT 200`,
+            [ownerAziendaIds, ownerAziendaEmails]
+          );
+          pmItems = pmRows
+            .map((r: any) => {
+              const mapped = mapProdottoMarketplaceRow({
+                ...r,
+                citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
+              });
+              if (!mapped) return null;
+              return {
+                ...mapped,
+                negozio_slug: shopMeta.slug || null,
+                negozio_nome: shopMeta.nome || null,
+                negozio_logo_url: shopMeta.logoUrl || null,
+                negozio_tipo_venditore: shopMeta.tipoVenditore,
+                negozio_citta: shopMeta.citta || null,
+                negozio_provincia: shopMeta.provincia || null,
+              };
+            })
+            .filter(Boolean);
+        } catch {
+          pmItems = [];
+        }
+      }
+
+      const seenIds = new Set<string>();
+      const prodotti = [...mercItems, ...pmItems]
+        .filter((item) => {
+          const k = String(item?.id || "");
+          if (!k || seenIds.has(k)) return false;
+          seenIds.add(k);
+          return true;
+        })
+        .sort((a, b) => String(b?.created_at || "").localeCompare(String(a?.created_at || "")));
+
       res.json({
         negozio: mapNegozioRow(shop, false),
-        prodotti: prodRows.map((r) => mapMercatinoRow(r, true)),
+        prodotti,
       });
       return;
     } catch (err: any) {
@@ -13140,8 +13311,19 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
     res.status(404).json({ detail: "Negozio non trovato." });
     return;
   }
+  const memOwnerAziendaIds = new Set(
+    (Array.isArray(db.aziende) ? db.aziende : [])
+      .filter((az: any) => az && az.owner_id === shop.owner_id && !az.suspended && az.attivo !== false)
+      .map((az: any) => String(az.id || ""))
+      .filter(Boolean)
+  );
   const prodotti = db.annunci
-    .filter((a) => a.owner_id === shop.owner_id && a.venditore_privato && a.attivo !== false && !a.venduto)
+    .filter(
+      (a) =>
+        (a.owner_id === shop.owner_id || (a.azienda_id && memOwnerAziendaIds.has(String(a.azienda_id)))) &&
+        a.attivo !== false &&
+        !a.venduto
+    )
     .map(({ owner_id, ...rest }) => ({
       ...rest,
       negozio_slug: shop.slug,

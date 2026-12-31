@@ -762,7 +762,7 @@ export default function DashboardAzienda() {
                                     <ShieldCheck className="h-5 w-5 text-brand" /> Verifica Azienda
                                 </h3>
                                 <p className="mt-2 text-sm text-slate-400">
-                                    Inserisci Partita IVA: il nostro staff controlla i documenti societari e attiva il badge "Azienda Verificata".
+                                    Inserisci la Partita IVA: controlliamo formalmente dati anagrafici, P.IVA / eventuale visura e coerenza del profilo per attivare il badge &quot;Azienda Verificata&quot;. Il badge non equivale a certificazione tecnica, collaudo, verifica DURC/SOA né a garanzia sull&apos;esecuzione del cantiere.
                                 </p>
                                 <div className="mt-5 max-w-md space-y-2">
                                     <Label className="text-slate-300">Partita IVA</Label>

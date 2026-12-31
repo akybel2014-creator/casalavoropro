@@ -672,6 +672,9 @@ export default function AziendaDettaglio() {
                                         </p>
                                     </div>
                                 </div>
+                                <p className="mt-4 text-xs text-slate-400 leading-relaxed">
+                                    Il badge &quot;Azienda Verificata&quot; indica il controllo formale di dati anagrafici, Partita IVA / eventuale visura e coerenza del profilo. Non equivale a certificazione tecnica, collaudo, verifica DURC/SOA né a garanzia sull&apos;esecuzione del cantiere.
+                                </p>
                             </div>
                         </div>
 
@@ -682,9 +685,9 @@ export default function AziendaDettaglio() {
                                     Racconta il lavoro da fare: riceverai un'offerta gratuita e senza impegno da questa azienda.
                                 </p>
                                 <ul className="mt-5 space-y-2.5 text-sm text-slate-300">
-                                    <li className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-brand" /> Azienda controllata dallo staff</li>
-                                    <li className="flex items-center gap-2"><FileText className="h-4 w-4 text-brand" /> Preventivo trasparente e gratuito</li>
-                                    <li className="flex items-center gap-2"><Building2 className="h-4 w-4 text-brand" /> Un solo intermediario</li>
+                                    <li className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-brand shrink-0" /> Verifica formale dati e P.IVA (non garanzia cantiere)</li>
+                                    <li className="flex items-center gap-2"><FileText className="h-4 w-4 text-brand shrink-0" /> Preventivo gratuito e senza vincoli</li>
+                                    <li className="flex items-center gap-2"><Building2 className="h-4 w-4 text-brand shrink-0" /> Contatto diretto, zero commissioni</li>
                                 </ul>
                                 <Button
                                     data-testid="company-detail-cta-button"

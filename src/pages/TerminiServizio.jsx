@@ -44,8 +44,8 @@ export default function TerminiServizio() {
                         tra utenti privati e operatori economici indipendenti.
                     </p>
                     <p>
-                        La piattaforma opera come intermediario tecnico e bacheca informativa tra domanda e offerta: <strong>CasaLavoroPRO non è parte contraente</strong>{" "}
-                        nei contratti d&apos;opera, di appalto, di noleggio o di compravendita conclusi direttamente tra gli utenti e le imprese registrate.
+                        La piattaforma opera come bacheca, directory e strumento di contatto tra domanda e offerta: <strong>CasaLavoroPRO non è parte contraente</strong>{" "}
+                        nei contratti d&apos;opera, di appalto, di noleggio o di compravendita conclusi direttamente tra gli utenti e le imprese registrate. Non applica commissioni sui lavori o sulle opere.
                     </p>
                 </div>
 
@@ -97,8 +97,9 @@ export default function TerminiServizio() {
                         </p>
                         <div className="mt-3 p-4 rounded-xl border border-white/10 bg-navy-700/60 text-xs text-slate-300 space-y-2">
                             <p>
-                                <strong>Portata del controllo:</strong> la verifica svolta da CasaLavoroPRO consiste in un riscontro formale e documentale
-                                sui dati trasmessi dall&apos;impresa.
+                                <strong>Portata del controllo:</strong> la verifica svolta da CasaLavoroPRO riguarda esclusivamente il riscontro formale
+                                di dati anagrafici, Partita IVA, eventuale visura camerale e coerenza del profilo. Non equivale a certificazione tecnica,
+                                collaudo, verifica DURC/SOA né a garanzia economica o esecutiva sul cantiere.
                             </p>
                             <p>
                                 <strong>Responsabilità sui lavori:</strong> ciascuna impresa resta l&apos;unica responsabile dell&apos;esecuzione a regola d&apos;arte
@@ -207,8 +208,8 @@ export default function TerminiServizio() {
                                 sia per le aziende e i professionisti.
                             </p>
                             <p>
-                                Non sono richiesti abbonamenti, canoni periodici né commissioni sulle richieste di preventivo o sui contatti ricevuti
-                                tramite la piattaforma.
+                                Non sono richiesti abbonamenti, canoni periodici, crediti o gettoni a pagamento sulle richieste ricevute,
+                                carta di credito in registrazione né commissioni sui lavori o sui contatti gestiti tramite la piattaforma.
                             </p>
                         </div>
                     </section>
@@ -278,8 +279,9 @@ export default function TerminiServizio() {
                             Comunicazioni e Assistenza Clienti
                         </h2>
                         <p>
-                            Per richieste di supporto, segnalazioni su contenuti o comunicazioni relative ai presenti Termini di Servizio è possibile
-                            scrivere al servizio assistenza:
+                            Per richieste di supporto sull&apos;uso della piattaforma, messaggistica, gestione richieste, segnalazioni o comunicazioni
+                            relative ai presenti Termini di Servizio è possibile scrivere al servizio assistenza (non fornisce direzione lavori né
+                            consulenza legale o tecnica sostitutiva di un professionista abilitato):
                         </p>
                         <p className="mt-2 text-xs text-white">
                             Email: <a href="mailto:info@casalavoropro.com" className="text-brand hover:underline">info@casalavoropro.com</a> · Assistenza attiva Lun–Ven 9:00–18:00

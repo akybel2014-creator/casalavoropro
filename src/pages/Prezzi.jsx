@@ -6,19 +6,19 @@ import CompanyReviewsSection from "@/components/CompanyReviewsSection";
 
 const PRIVATI_FEATURES = [
     "Richieste di preventivo gratuite e senza impegno",
-    "Contatto diretto con imprese e professionisti verificati",
+    "Contatto diretto tramite directory e bacheca, senza commissioni sui lavori",
     "Consultazione della mappa e ricerca per categoria o zona",
     "Noleggio attrezzature, marketplace e chat integrata",
-    "Nessuna commissione sulle opere o costi nascosti",
+    "Confronto ordinato delle proposte ricevute (di norma fino a 5 per richiesta)",
 ];
 
 const AZIENDE_FEATURES = [
     "Presenza completa nella directory e sulla mappa dell'Italia",
-    "Ricezione illimitata di richieste di preventivo nella tua zona",
+    "Ricezione delle richieste aperte nella tua zona senza tetti mensili",
     "Agenda cantieri, interventi e caricamento portfolio lavori",
     "Pubblicazione annunci noleggio, usato, nuovo e offerte di lavoro",
-    "Inserimento corsi di formazione e badge Azienda Verificata",
-    "Nessun abbonamento, nessun costo di attivazione",
+    "Richiesta badge Azienda Verificata (controllo formale dati e P.IVA)",
+    "Nessun abbonamento, nessun gettone sui lead e nessuna carta richiesta",
 ];
 
 export default function Prezzi() {
@@ -31,13 +31,13 @@ export default function Prezzi() {
                     transition={{ duration: 0.5 }}
                     className="max-w-3xl"
                 >
-                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Servizio gratuito</p>
+                    <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">Privati, aziende e professionisti</p>
                     <h1 className="mt-3 font-display font-black tracking-tight text-4xl sm:text-5xl text-white">
-                        Piattaforma 100% gratuita per tutti
+                        Piattaforma 100% gratuita
                     </h1>
                     <p className="mt-4 text-base sm:text-lg text-slate-300">
-                        Su CasaLavoroPRO privati, aziende e professionisti accedono a tutti gli strumenti senza alcun costo,
-                        senza abbonamenti e senza carta di credito.
+                        CasaLavoroPRO è una directory e bacheca di contatto diretto tra clienti e professionisti: niente abbonamenti,
+                        niente gettoni o crediti a pagamento sui lead, niente carta di credito in registrazione e zero commissioni sui lavori.
                     </p>
                 </motion.div>
 
@@ -46,7 +46,7 @@ export default function Prezzi() {
                     <div className="rounded-3xl border border-white/10 bg-navy-700/70 p-7 sm:p-8" data-testid="plan-privati-card">
                         <h2 className="font-display font-bold text-white text-xl">Per i Privati</h2>
                         <p className="mt-2 font-display font-black text-4xl text-white">Gratis</p>
-                        <p className="mt-1 text-sm text-slate-400">Tutte le funzionalità di ricerca e preventivo sempre incluse.</p>
+                        <p className="mt-1 text-sm text-slate-400">Ricerca, contatto diretto e gestione richieste inclusi senza vincoli.</p>
                         <ul className="mt-6 space-y-3">
                             {PRIVATI_FEATURES.map((f) => (
                                 <li key={f} className="flex items-start gap-3 text-sm text-slate-300">
@@ -74,7 +74,7 @@ export default function Prezzi() {
                         <h2 className="font-display font-bold text-white text-xl">Per le Aziende e Professionisti</h2>
                         <p className="mt-2 font-display font-black text-4xl text-brand">Gratis</p>
                         <p className="mt-1 text-sm text-slate-400">
-                            Profilo aziendale completo e accesso a tutte le funzioni senza canoni né abbonamenti.
+                            Profilo aziendale completo, annunci e gestione cantieri senza canoni né costi per contatto.
                         </p>
                         <ul className="mt-6 space-y-3">
                             {AZIENDE_FEATURES.map((f) => (
@@ -99,13 +99,21 @@ export default function Prezzi() {
                 </div>
 
                 {/* Trasparenza */}
-                <div className="mt-14 rounded-2xl border border-white/10 bg-navy-700/50 p-6" data-testid="prezzi-condizioni">
-                    <h3 className="font-display font-semibold text-white">Condizioni di utilizzo gratuito</h3>
-                    <p className="mt-3 text-sm leading-relaxed text-slate-400">
-                        L&apos;iscrizione e l&apos;utilizzo della piattaforma CasaLavoroPRO sono interamente gratuiti sia per gli utenti
-                        privati sia per le aziende: non è previsto alcun abbonamento, costo di iscrizione o commissione sulle
-                        richieste gestite tramite il portale. I dati, i documenti e i contenuti pubblicati dall&apos;utente devono
-                        essere veritieri, aggiornati e conformi alla normativa vigente.
+                <div className="mt-14 rounded-2xl border border-white/10 bg-navy-700/50 p-6 space-y-3" data-testid="prezzi-condizioni">
+                    <h3 className="font-display font-semibold text-white">Chiarimenti su gratuità, verifiche e supporto</h3>
+                    <p className="text-sm leading-relaxed text-slate-300">
+                        CasaLavoroPRO opera come directory e bacheca per mettere in contatto diretto clienti e professionisti: non è
+                        parte dei contratti conclusi tra le parti e non applica commissioni sulle opere o sulle forniture. Le aziende
+                        ricevono le richieste aperte nella propria zona senza limiti mensili né crediti a pagamento; per mantenere
+                        leggibile il confronto, ogni singola richiesta inviata da un privato raccoglie di norma fino a 5 proposte.
+                    </p>
+                    <p className="text-sm leading-relaxed text-slate-400">
+                        Il badge <strong className="text-slate-200">&quot;Azienda Verificata&quot;</strong> indica il controllo formale
+                        su dati anagrafici, Partita IVA / eventuale visura e coerenza del profilo; non equivale a certificazione tecnica,
+                        collaudo, verifica DURC/SOA o garanzia sull&apos;esecuzione del cantiere. Il supporto riguarda l&apos;uso della
+                        piattaforma, la messaggistica e la gestione delle richieste, non direzione lavori o consulenza legale/tecnica.
+                        Per il dettaglio completo consulta i{" "}
+                        <Link to="/termini" className="text-brand hover:underline">Termini di Servizio</Link>.
                     </p>
                 </div>
             </div>

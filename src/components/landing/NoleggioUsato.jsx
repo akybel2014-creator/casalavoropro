@@ -318,10 +318,10 @@ export default function NoleggioUsato() {
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <BlockHeader
                         eyebrow="Marketplace"
-                        title="Attrezzatura professionale di seconda mano, verificata"
-                        text="Le imprese del network vendono utensili e macchinari che non usano più: prezzi onesti, stato dichiarato e venditore verificato dallo staff."
+                        title="Attrezzatura professionale usata, contatto diretto"
+                        text="Imprese e professionisti pubblicano utensili e macchinari con stato dichiarato e contatto diretto: il controllo riguarda il profilo (dati e P.IVA), non la perizia tecnica del singolo bene."
                         perks={[
-                            { icon: BadgeCheck, label: "Venditori verificati" },
+                            { icon: BadgeCheck, label: "Profili con verifica formale" },
                             { icon: Recycle, label: "Stato dichiarato e foto reali" },
                             { icon: Tag, label: "Fino al 60% in meno del nuovo" },
                         ]}

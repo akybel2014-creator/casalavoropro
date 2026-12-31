@@ -760,10 +760,10 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
     },
     footer: {
       tagline:
-        "Il marketplace che unisce i privati alle aziende qualificate del settore casa. Preventivi gratuiti, aziende verificate, un solo intermediario.",
+        "Directory e bacheca che mettono in contatto diretto privati e professionisti del settore casa. Zero commissioni sui lavori o sulle opere.",
       navigation: "Navigazione",
       contact: "Contatti",
-      hours: "Lun–Ven 9:00–18:00 · Assistenza dedicata per privati e aziende",
+      hours: "Lun–Ven 9:00–18:00 · Supporto piattaforma, messaggistica e richieste (non direzione lavori o consulenza legale/tecnica)",
       copyright: "© 2026 CasaLavoroPRO. Tutti i diritti riservati.",
       privacy: "Privacy Policy",
       terms: "Termini di servizio",
@@ -806,7 +806,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       nameLabel: "Il tuo nome",
       nameRefSuffix: "(referente)",
       namePlaceholder: "Mario Rossi",
-      freeBoxText: "Iscrizione gratuita, senza costi né carta di credito.",
+      freeBoxText: "Iscrizione gratuita: nessun abbonamento, nessun gettone sui lead e nessuna carta richiesta.",
       companyNameLabel: "Nome dell'azienda",
       companyNamePlaceholder: "EdilNuova Srl",
       categoriesLabel: "Categorie di lavoro",
@@ -829,7 +829,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       submitPrivate: "Registrati",
       submitting: "Creazione…",
       planNote:
-        "L'iscrizione è completamente gratuita: profilo in directory, preventivi, cantieri, annunci e offerte di lavoro inclusi. Nessun abbonamento e nessuna carta di credito.",
+        "Profilo in directory, richieste della tua zona, cantieri, annunci e offerte di lavoro inclusi senza abbonamenti, crediti a pagamento sui lead né commissioni sulle opere.",
       hasAccount: "Hai già un account?",
       loginLink: "Accedi",
       emailConfirmationSent: "Account creato! Controlla la tua email per confermare la registrazione e poi accedi.",
@@ -865,12 +865,12 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
         "/prezzi": {
           title: "Piattaforma Gratuita per Artigiani e Privati | CasaLavoroPRO",
           description:
-            "CasaLavoroPRO è gratuita: nessun costo a preventivo, nessun credito da acquistare e contatto diretto tra privati e professionisti.",
+            "CasaLavoroPRO è una bacheca di contatto diretto: nessun abbonamento, nessun gettone sui lead e zero commissioni sui lavori.",
         },
         "/gratuito": {
-          title: "Piattaforma 100% Gratuita per Artigiani e Privati | CasaLavoroPRO",
+          title: "Piattaforma 100% Gratuita | CasaLavoroPRO",
           description:
-            "Iscrizione gratuita senza costi né carta di credito per privati, artigiani e imprese.",
+            "Niente abbonamenti, niente crediti sui lead e nessuna carta di credito in registrazione per privati, artigiani e imprese.",
         },
         "/blog": {
           title: "Guide Casa, Impianti, Ristrutturazioni e Lavoro | CasaLavoroPRO",
@@ -944,28 +944,28 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
         {
           n: "01",
           title: "Per i Privati",
-          desc: "Inserisci la tua richiesta specificando la città e la tipologia di lavoro. Ricevi fino a 5 preventivi trasparenti dalle migliori aziende vicine a te.",
-          badge: "Gratuito al 100%",
+          desc: "Inserisci città e tipo di lavoro: la richiesta raggiunge i professionisti della zona e puoi confrontare le proposte ricevute (di norma fino a 5 per richiesta) senza impegno.",
+          badge: "Gratuito",
           id: "come-funziona-step-1",
         },
         {
           n: "02",
           title: "Per le Aziende",
-          desc: "Crea il profilo professionale della tua impresa, carica certificazioni e portfolio. Ricevi richieste qualificate direttamente dai clienti della tua zona.",
-          badge: "Nuovi Clienti",
+          desc: "Crea il profilo in directory e carica portfolio e specializzazioni. Ricevi le richieste aperte nella tua zona senza tetti mensili né gettoni a pagamento sui lead.",
+          badge: "Contatto Diretto",
           id: "come-funziona-step-2",
         },
         {
           n: "03",
-          title: "Un solo intermediario",
-          desc: "CasaLavoroPRO gestisce messaggistica, verifiche e preventivi su una singola piattaforma intuitiva, senza costi nascosti o commissioni sulle opere.",
-          badge: "Semplice & Diretto",
+          title: "Bacheca e contatto diretto",
+          desc: "Directory, bacheca richieste e messaggistica riunite in un unico spazio per mettere in contatto clienti e professionisti. Zero commissioni sui lavori o sulle opere.",
+          badge: "Zero Commissioni",
           id: "come-funziona-step-3",
         },
         {
           n: "04",
-          title: "Sicurezza e Garanzia",
-          desc: "Tutte le aziende del network superano un audit con verifica di Partita IVA, visura camerale e recensioni reali inviate solo da utenti con lavori completati.",
+          title: "Verifica Formale Profilo",
+          desc: "Per il badge 'Azienda Verificata' controlliamo dati anagrafici, P.IVA / visura e coerenza del profilo. Non equivale a certificazione tecnica, DURC/SOA, collaudo o garanzia sul cantiere.",
           badge: "Aziende Verificate",
           id: "come-funziona-step-4",
         },
@@ -998,23 +998,27 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       items: [
         {
           q: "Quanto costa chiedere preventivi per un privato?",
-          a: "Nulla. Raccontare il lavoro da fare, ricevere fino a 5 preventivi e confrontare le aziende è completamente gratuito e senza impegno. Nessuna commissione viene applicata sulle opere.",
+          a: "Nulla. Pubblicare la richiesta e confrontare le proposte ricevute (di norma fino a 5 per singola richiesta) è gratuito e senza impegno. Zero commissioni sui lavori o sulle opere.",
         },
         {
-          q: "Come vengono verificate le aziende?",
-          a: "Ogni azienda invia la Partita IVA: il nostro staff controlla i documenti societari e approva manualmente il badge 'Azienda Verificata' solo dopo l'audit. Puoi riconoscere le aziende verificate dallo scudo verde nella directory.",
+          q: "Cosa controlla il badge 'Azienda Verificata'?",
+          a: "Controlliamo formalmente dati anagrafici, Partita IVA / eventuale visura e coerenza del profilo prima di attivare il badge. Non equivale a certificazione tecnica, collaudo, verifica DURC/SOA né a garanzia sull'esecuzione del cantiere.",
         },
         {
           q: "In quanto tempo ricevo le risposte?",
-          a: "Le aziende della tua zona vengono notificate subito dopo l'invio della richiesta. Nella maggior parte dei casi i primi preventivi arrivano entro 24-48 ore.",
+          a: "Le aziende della tua zona vengono notificate dopo l'invio della richiesta. Nella maggior parte dei casi i primi riscontri arrivano entro 24-48 ore.",
         },
         {
           q: "In quali città è attivo CasaLavoroPRO?",
           a: "Siamo presenti in tutta Italia e nei mercati europei supportati: la ricerca funziona per città e provincia. Se non trovi aziende nella tua zona, scrivici e attiveremo la tua area il prima possibile.",
         },
         {
-          q: "L'iscrizione e l'utilizzo per le aziende sono gratuiti?",
-          a: "Sì. CasaLavoroPRO è gratuito al 100% sia per i privati sia per le aziende: profilo in directory, richieste di preventivo illimitate, gestione cantieri, annunci noleggio/usato e offerte di lavoro sono inclusi senza alcun abbonamento.",
+          q: "L'iscrizione e la ricezione richieste per le aziende sono gratuite?",
+          a: "Sì. Niente abbonamenti, niente gettoni o crediti a pagamento sui lead e nessuna carta di credito in registrazione. Le aziende ricevono senza tetti mensili le richieste pubblicate nella propria zona e possono gestire liberamente le offerte; per singola richiesta del cliente raccogliamo di norma fino a 5 proposte per mantenere il confronto ordinato.",
+        },
+        {
+          q: "Cosa copre l'assistenza CasaLavoroPRO?",
+          a: "Il supporto riguarda l'uso della piattaforma, la messaggistica interna e la gestione delle richieste o segnalazioni. Non fornisce direzione lavori, consulenza tecnica di cantiere né pareri legali sostitutivi di un professionista abilitato.",
         },
       ],
     },
@@ -1051,13 +1055,13 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       noleggio: {
         eyebrow: "Noleggio Attrezzi",
         title: "Macchinari e attrezzature a noleggio",
-        text: "Catalogo aggiornato: attrezzature professionali verificate, noleggio a giornata o a ore e tariffe trasparenti.",
+        text: "Bacheca aggiornata con attrezzature pubblicate da imprese e professionisti locali: contatto diretto e condizioni definite nell'annuncio.",
         empty: "Nessun attrezzo disponibile con i filtri selezionati.",
       },
       usato: {
         eyebrow: "Marketplace",
         title: "Prodotti nuovi e attrezzatura usata",
-        text: "Catalogo aggiornato: materiali nuovi, utensili e attrezzature professionali venduti da imprese e professionisti verificati.",
+        text: "Bacheca aggiornata con materiali nuovi, utensili e attrezzature venduti direttamente da aziende e inserzionisti: il controllo riguarda il profilo, non la perizia tecnica del bene.",
         empty: "Nessun articolo del marketplace con questi filtri.",
       },
       conditionLabel: "Condizione:",
@@ -1096,13 +1100,13 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       heroSubtitle:
         "Devi rinnovare il bagno, rifare la cucina o pianificare la ristrutturazione completa del tuo appartamento? Su CasaLavoroPRO descrivi il lavoro da fare, selezioni la tua zona e metti a confronto le proposte tecniche ed economiche di imprese e artigiani qualificati del territorio.",
       heroCta: "Chiedi un preventivo gratuito",
-      trustVerified: "Imprese controllate (P.IVA e visura)",
-      trustFree: "Richiesta 100% gratuita per privati",
+      trustVerified: "Verifica formale profilo (P.IVA / dati)",
+      trustFree: "Richiesta gratuita per privati",
       trustLocal: "Professionisti attivi nella tua zona",
       howEyebrow: "Procedura trasparente",
       howTitle: "Come chiedere un preventivo per ristrutturare casa",
       howSubtitle:
-        "Quattro passaggi lineari per spiegare le tue necessità e ricevere preventivi confrontabili senza intermediari obbligatori.",
+        "Quattro passaggi lineari per descrivere l'intervento e mettere a confronto preventivi in contatto diretto con i professionisti.",
       steps: [
         {
           step: "01",
@@ -1117,7 +1121,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
         {
           step: "03",
           title: "La richiesta raggiunge le imprese locali",
-          desc: "La tua richiesta viene notificata alle aziende e agli artigiani iscritti e verificati attivi nella tua zona per la categoria prescelta, senza costi di intermediazione per te.",
+          desc: "La tua richiesta viene notificata alle aziende e agli artigiani iscritti attivi nella tua zona per la categoria prescelta, senza commissioni sui lavori né costi per te.",
         },
         {
           step: "04",

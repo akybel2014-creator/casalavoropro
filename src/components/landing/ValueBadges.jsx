@@ -6,25 +6,25 @@ const BADGES = [
         id: "badge-aziende-verificate",
         icon: ShieldCheck,
         title: "Aziende Verificate",
-        desc: "Documenti societari, visura e P.IVA controllati dallo staff CasaLavoroPRO.",
+        desc: "Controllo formale su dati anagrafici, P.IVA / visura e coerenza profilo. Non equivale a certificazione tecnica, DURC/SOA, collaudo o garanzia sul cantiere.",
     },
     {
         id: "badge-preventivi-gratuiti",
         icon: FileText,
         title: "Preventivi Gratuiti",
-        desc: "Confronta fino a 5 offerte trasparenti senza alcun impegno.",
+        desc: "Pubblica la richiesta senza costi né commissioni sui lavori e confronta le proposte ricevute (di norma fino a 5 per richiesta).",
     },
     {
         id: "badge-assistenza-dedicata",
         icon: Headphones,
-        title: "Assistenza Dedicata",
-        desc: "Un consulente ti segue dalla richiesta al completamento dei lavori.",
+        title: "Supporto Piattaforma",
+        desc: "Aiuto su account, messaggistica e richieste. Non sostituisce direzione lavori né consulenza legale o tecnica.",
     },
     {
         id: "badge-piu-scelta",
         icon: Award,
-        title: "Trova professionisti per i tuoi lavori",
-        desc: "Cerca aziende e artigiani in base al tipo di intervento e alla tua zona.",
+        title: "Contatto diretto in zona",
+        desc: "Bacheca e directory per trovare aziende e artigiani in base al tipo di lavoro e alla tua area.",
     },
 ];
 

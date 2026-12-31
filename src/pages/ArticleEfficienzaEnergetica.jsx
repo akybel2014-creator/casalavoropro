@@ -559,7 +559,7 @@ export default function ArticleEfficienzaEnergetica() {
                             6. Valutazione energetica con un tecnico qualificato su CasaLavoroPRO
                         </h2>
                         <p className="mb-4">
-                            Sulla piattaforma CasaLavoroPRO puoi inviare direttamente una richiesta dettagliata alle imprese e ai tecnici della tua zona, allegando le foto dell&apos;impianto o dei locali per ricevere un sopralluogo e un preventivo chiaro senza intermediari.
+                            Sulla piattaforma CasaLavoroPRO puoi inviare direttamente una richiesta dettagliata alle imprese e ai tecnici della tua zona, allegando le foto dell&apos;impianto o dei locali per ricevere un sopralluogo e un preventivo chiaro in contatto diretto e senza commissioni sui lavori.
                         </p>
 
                         <div className="rounded-2xl border border-brand/20 bg-gradient-to-r from-navy-800 to-navy-700 p-6 my-6">

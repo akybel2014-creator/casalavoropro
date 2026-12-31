@@ -79,8 +79,8 @@ export default function Emergenze() {
                                 </div>
                             ))}
                         </div>
-                        <p className="mt-6 text-xs text-slate-500">
-                            Le aziende dichiarano autonomamente la reperibilità: verifica sempre la badge "Azienda Verificata".
+                        <p className="mt-6 text-xs text-slate-400 leading-relaxed">
+                            Le aziende dichiarano autonomamente la reperibilità: il badge &quot;Azienda Verificata&quot; attesta il controllo formale di dati anagrafici, P.IVA e coerenza profilo, non la garanzia sull&apos;intervento.
                         </p>
                     </div>
                     <div className="floaty absolute -top-5 -right-3 sm:-right-6 rounded-2xl bg-white/95 px-4 py-3 shadow-2xl border border-white/60">

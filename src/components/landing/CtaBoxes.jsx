@@ -11,7 +11,7 @@ const PRIVATO = {
         "Richiedi preventivi in 2 minuti",
         "Nessun costo e nessun vincolo",
         "Confronta recensioni ed esperienze reali",
-        "Assistenza telefonica e chat integrata",
+        "Supporto piattaforma e chat integrata",
     ],
     cta: "Richiedi Preventivo Gratuito",
     to: "/registrati?ruolo=privato",
@@ -20,9 +20,9 @@ const PRIVATO = {
 
 const AZIENDA = {
     title: "Sei un'Azienda o un Professionista?",
-    subtitle: "Iscrizione gratuita, senza costi né carta di credito. Oggi tutte le funzioni sono incluse gratis.",
+    subtitle: "Niente abbonamenti, niente gettoni sui lead e nessuna carta di credito in registrazione.",
     bullets: [
-        "Preventivi illimitati su tutte le categorie della tua zona",
+        "Ricevi le richieste della tua zona senza tetti mensili né costi per contatto",
         "Gestione cantieri con promemoria automatici",
         "Annunci noleggio, usato e offerte di lavoro",
         "Profilo aziendale visibile nelle ricerche locali",
@@ -63,7 +63,7 @@ function CtaCard({ data, variant }) {
             </ul>
             {orange && (
                 <p className="mt-7 inline-flex items-center gap-2 rounded-full bg-navy/80 text-white text-sm font-semibold px-4 py-2">
-                    <Check className="h-4 w-4" /> Iscrizione gratuita · nessun abbonamento
+                    <Check className="h-4 w-4" /> Zero abbonamenti · zero commissioni sui lavori
                 </p>
             )}
             <Button
@@ -97,7 +97,7 @@ export default function CtaBoxes() {
                         Iscrizione gratuita per le aziende
                     </h2>
                     <p className="mt-4 text-base sm:text-lg font-semibold text-white" style={{ color: "#FFFFFF" }} data-testid="offerta-lancio-subtitle">
-                        Registrati senza costi e sblocca cantieri, annunci noleggio/usato, offerte di lavoro e preventivi illimitati. Nessun abbonamento, nessuna carta di credito.
+                        Registrati senza costi e usa directory, richieste della tua zona, gestione cantieri, annunci noleggio/usato e offerte di lavoro senza crediti a pagamento.
                     </p>
                 </motion.div>
                 <div className="mt-10 grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">

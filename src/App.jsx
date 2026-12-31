@@ -1,17 +1,26 @@
-import { Component, useEffect, lazy, Suspense } from "react";
+import { Component, useEffect, useState, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Outlet, Navigate, Link, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { LanguageProvider, useLanguage } from "@/context/LanguageContext";
 import { PREFIX_LANGS } from "@/lib/i18n";
 import Header, { scrollToSection } from "@/components/site/Header";
-import Footer from "@/components/site/Footer";
-import CookieBanner from "@/components/CookieBanner";
-import FreeShopPopup, { isShopPopupEnabled } from "@/components/FreeShopPopup";
 import SeoManager from "@/components/SeoManager";
 import Home from "@/pages/Home";
-import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
-import "@/App.css";
+
+const isShopPopupEnabled =
+    String(import.meta.env.VITE_ENABLE_SHOP_POPUP || "").trim().toLowerCase() === "true";
+
+// Componenti non necessari al primo paint della hero: caricati on-demand.
+const Footer = lazy(() => import("@/components/site/Footer"));
+const CookieBanner = lazy(() => import("@/components/CookieBanner"));
+const FreeShopPopup = lazy(() => import("@/components/FreeShopPopup"));
+const PaymentSuccess = lazy(() =>
+    import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentSuccess }))
+);
+const PaymentCancel = lazy(() =>
+    import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentCancel }))
+);
 
 // Route in code-splitting: caricate on-demand per alleggerire il bundle iniziale (JS inutilizzato in home).
 const Aziende = lazy(() => import("@/pages/Aziende"));
@@ -79,20 +88,75 @@ function ScrollToTop() {
     return null;
 }
 
-function SmoothScroll() {
+function useAfterFirstPaint(delayMs = 1200) {
+    const [ready, setReady] = useState(false);
     useEffect(() => {
-        let lenis;
-        let raf;
-        import("lenis").then(({ default: Lenis }) => {
-            lenis = new Lenis({ duration: 1.15, smoothWheel: true });
-            window.__lenis = lenis;
-            const loop = (t) => {
-                lenis.raf(t);
-                raf = requestAnimationFrame(loop);
-            };
-            raf = requestAnimationFrame(loop);
+        let idleId = null;
+        let timerId = null;
+        const rafId = requestAnimationFrame(() => {
+            if (typeof window.requestIdleCallback === "function") {
+                idleId = window.requestIdleCallback(() => setReady(true), { timeout: delayMs });
+            } else {
+                timerId = window.setTimeout(() => setReady(true), delayMs);
+            }
         });
         return () => {
+            cancelAnimationFrame(rafId);
+            if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+                window.cancelIdleCallback(idleId);
+            }
+            if (timerId !== null) window.clearTimeout(timerId);
+        };
+    }, [delayMs]);
+    return ready;
+}
+
+function SmoothScroll() {
+    useEffect(() => {
+        if (typeof window === "undefined") return undefined;
+        // Evita Lenis su touch/mobile e per chi preferisce moto ridotto (riduce TBT e lavoro su main thread).
+        const isFinePointer = window.matchMedia?.("(pointer: fine)")?.matches;
+        const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        if (!isFinePointer || prefersReduced) return undefined;
+
+        let alive = true;
+        let lenis = null;
+        let raf = null;
+        let started = false;
+        let idleId = null;
+        let timerId = null;
+
+        const init = () => {
+            if (!alive || started) return;
+            started = true;
+            import("lenis").then(({ default: Lenis }) => {
+                if (!alive) return;
+                lenis = new Lenis({ duration: 1.15, smoothWheel: true });
+                window.__lenis = lenis;
+                const loop = (t) => {
+                    if (!alive) return;
+                    lenis.raf(t);
+                    raf = requestAnimationFrame(loop);
+                };
+                raf = requestAnimationFrame(loop);
+            });
+        };
+
+        const onFirstWheel = () => init();
+        window.addEventListener("wheel", onFirstWheel, { once: true, passive: true });
+        if (typeof window.requestIdleCallback === "function") {
+            idleId = window.requestIdleCallback(init, { timeout: 2500 });
+        } else {
+            timerId = window.setTimeout(init, 2000);
+        }
+
+        return () => {
+            alive = false;
+            window.removeEventListener("wheel", onFirstWheel);
+            if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+                window.cancelIdleCallback(idleId);
+            }
+            if (timerId !== null) window.clearTimeout(timerId);
             if (raf) cancelAnimationFrame(raf);
             if (lenis) lenis.destroy();
             window.__lenis = null;
@@ -101,15 +165,32 @@ function SmoothScroll() {
     return null;
 }
 
+function DeferredWidgets() {
+    const ready = useAfterFirstPaint(1200);
+    if (!ready) return null;
+    return (
+        <Suspense fallback={null}>
+            <CookieBanner />
+        </Suspense>
+    );
+}
+
 function PublicLayout() {
+    const ready = useAfterFirstPaint(1200);
     return (
         <div className="min-h-screen bg-navy">
             <Header />
             <main>
                 <Outlet />
             </main>
-            <Footer />
-            {isShopPopupEnabled && <FreeShopPopup />}
+            <Suspense fallback={<div className="min-h-[280px] bg-navy" aria-hidden="true" />}>
+                <Footer />
+            </Suspense>
+            {isShopPopupEnabled && ready && (
+                <Suspense fallback={null}>
+                    <FreeShopPopup />
+                </Suspense>
+            )}
         </div>
     );
 }
@@ -261,7 +342,7 @@ function App() {
                                 <Route path="/*" element={<AppRoutes />} />
                             </Routes>
                         </Suspense>
-                        <CookieBanner />
+                        <DeferredWidgets />
                     </AuthProvider>
                 </LanguageProvider>
             </BrowserRouter>

@@ -1,6 +1,5 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { motion } from "framer-motion";
 import {
     Search, ShieldCheck, Star, MapPin, Camera,
     ImagePlus, X, Loader2, Send, FileText, Smartphone, Download
@@ -13,9 +12,10 @@ import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { optimizeRemoteImg, prepareWorkPhotoFile } from "@/lib/img";
 import { resolveCanonicalCategory } from "@/lib/serviceCategories";
-import PlatformReviewBox from "@/components/landing/PlatformReviewBox";
+import LazySection from "@/components/LazySection";
 
-const LINE_EASE = [0.22, 1, 0.36, 1];
+const PlatformReviewBox = lazy(() => import("@/components/landing/PlatformReviewBox"));
+
 const APP_GESTIONALE_URL = "https://gestionale.applicazione.workers.dev";
 const APP_GESTIONALE_STANDBY = true;
 const ENABLE_GESTIONALE_STANDBY_BANNER =
@@ -57,7 +57,7 @@ function AvatarCircle({ a }) {
     const url = avatarUrl(a);
     if (url && !err) {
         return (
-            <img src={url} alt={a.nome} title={a.nome} onError={() => setErr(true)} loading="lazy"
+            <img src={url} alt={a.nome} title={a.nome} onError={() => setErr(true)} loading="lazy" decoding="async" width="40" height="40"
                 className="h-10 w-10 rounded-full border-2 border-navy object-cover bg-navy shadow-md" />
         );
     }
@@ -69,13 +69,10 @@ function AvatarCircle({ a }) {
     );
 }
 
-function RevealLine({ children, delay = 0 }) {
+function RevealLine({ children }) {
     return (
-        <span className="mask-line">
-            <motion.span className="block" initial={{ y: "112%" }} animate={{ y: 0 }}
-                transition={{ duration: 1, delay, ease: LINE_EASE }}>
-                {children}
-            </motion.span>
+        <span className="block">
+            {children}
         </span>
     );
 }
@@ -425,10 +422,7 @@ export default function Hero() {
             <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-32 pb-16 sm:pb-24">
                 {/* Pulsante App Gestionale Mobile centrato sotto il menu di navigazione */}
                 {(!APP_GESTIONALE_STANDBY || ENABLE_GESTIONALE_STANDBY_BANNER) && (
-                    <motion.div
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.6 }}
+                    <div
                         className="mb-8 sm:mb-10 flex flex-col items-center justify-center gap-2"
                         data-testid="hero-app-download-wrapper"
                     >
@@ -473,28 +467,25 @@ export default function Hero() {
                                 {appButtonContent}
                             </button>
                         )}
-                    </motion.div>
+                    </div>
                 )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
                     {/* Colonna sinistra: testo + ricerca */}
                     <div className="min-w-0">
-                        <motion.p initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.05 }}
-                            className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">
+                        <p className="text-xs uppercase tracking-[0.24em] font-semibold text-brand">
                             {t.hero.eyebrow}
-                        </motion.p>
+                        </p>
                         <h1 className="mt-4 font-display font-black tracking-tight leading-[1.02] text-4xl sm:text-5xl lg:text-6xl">
-                            <RevealLine delay={0.15}>{t.hero.titleLine1}</RevealLine>
-                            <RevealLine delay={0.28}>{t.hero.titleLine2Before}<span className="text-brand">{t.hero.titleLine2Highlight}</span></RevealLine>
+                            <RevealLine>{t.hero.titleLine1}</RevealLine>
+                            <RevealLine>{t.hero.titleLine2Before}<span className="text-brand">{t.hero.titleLine2Highlight}</span></RevealLine>
                         </h1>
-                        <motion.p initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.5 }}
-                            className="mt-5 text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
+                        <p className="mt-5 text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
                             {t.hero.subtitle}
-                        </motion.p>
+                        </p>
 
                         {/* Ricerca: Trova Professionista con descrizione e foto */}
-                        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.6 }}
-                            className="mt-8 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-4 sm:p-6 shadow-2xl" data-testid="hero-block-cerca">
+                        <div className="mt-8 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-4 sm:p-6 shadow-2xl" data-testid="hero-block-cerca">
                             <p className="font-display font-bold text-white text-lg">{t.hero.searchTitle}</p>
                             <p className="mt-1 text-sm text-slate-400">{t.hero.searchSubtitle}</p>
 
@@ -648,11 +639,10 @@ export default function Hero() {
                                     ))}
                                 </div>
                             </div>
-                        </motion.div>
+                        </div>
 
                         {/* Prova sociale: artigiani verificati reali + rating */}
-                        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.7, delay: 0.8 }}
-                            className="mt-6 flex items-center gap-4" data-testid="hero-social-proof">
+                        <div className="mt-6 flex items-center gap-4" data-testid="hero-social-proof">
                             <div className="flex -space-x-3">
                                 {avatars.length > 0 ? (
                                     avatars.map((a, i) => (
@@ -675,12 +665,11 @@ export default function Hero() {
                                     {verifiedCount === 1 ? t.hero.verifiedSingular : `${verifiedCount} ${t.hero.verifiedPlural}`}{` · ${totalRecensioni} ${totalRecensioni === 1 ? t.hero.reviewSingular : t.hero.reviewPlural}`}
                                 </p>
                             </div>
-                        </motion.div>
+                        </div>
                     </div>
 
                     {/* Colonna destra: immagine esplicativa */}
-                    <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.9, delay: 0.4, ease: LINE_EASE }}
-                        className="relative hidden lg:block" data-testid="hero-image">
+                    <div className="relative hidden lg:block" data-testid="hero-image">
                         <div className="relative overflow-hidden rounded-3xl border border-white/10 shadow-2xl">
                             <img src={optimizeRemoteImg(HERO_IMG, 1200)} alt="Artigiano al lavoro durante una ristrutturazione di casa"
                                 className="w-full h-[460px] object-cover" loading="eager" fetchPriority="high" decoding="async" width="1200" height="920" />
@@ -694,10 +683,14 @@ export default function Hero() {
                         <div className="absolute -top-4 right-6 inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-white shadow-lg">
                             <ShieldCheck className="h-3.5 w-3.5" /> {t.hero.controlledProfiles}
                         </div>
-                    </motion.div>
+                    </div>
                 </div>
 
-                <PlatformReviewBox />
+                <LazySection minHeight={132} rootMargin="300px">
+                    <Suspense fallback={null}>
+                        <PlatformReviewBox />
+                    </Suspense>
+                </LazySection>
             </div>
         </section>
     );

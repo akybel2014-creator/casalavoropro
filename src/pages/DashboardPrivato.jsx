@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag, ShieldCheck } from "lucide-react";
+import { Plus, Bell, FileText, Clock, MapPin, Check, Handshake, MessageSquareHeart, Heart, CalendarDays, Tag, ShieldCheck, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
+import { validateAndNormalizePhone } from "@/lib/phone";
 import { prepareWorkPhotoFile } from "@/lib/img";
 import { useAuth } from "@/context/AuthContext";
 import { AziendaAvatar, VerifiedBadge } from "@/components/AziendaUi";
@@ -72,7 +74,7 @@ function RecensioneBox({ richiesta, accettata, onDone }) {
 }
 
 export default function DashboardPrivato() {
-    const { user } = useAuth();
+    const { user, refreshMe } = useAuth();
     const [searchParams] = useSearchParams();
     const initialTabParam = searchParams.get("tab") || "";
     const initialTab = ["richieste", "preferite", "noleggi", "vendo", "notifiche"].includes(initialTabParam)
@@ -85,6 +87,32 @@ export default function DashboardPrivato() {
     const [prenotazioni, setPrenotazioni] = useState(null);
     const [photoBusyId, setPhotoBusyId] = useState(null);
     const [photoErrorByReq, setPhotoErrorByReq] = useState({});
+    const [phoneInput, setPhoneInput] = useState("");
+    const [phoneBusy, setPhoneBusy] = useState(false);
+    const [phoneError, setPhoneError] = useState("");
+
+    const saveMissingPhone = async (e) => {
+        e.preventDefault();
+        setPhoneError("");
+        const check = validateAndNormalizePhone(phoneInput);
+        if (!check.valid) {
+            setPhoneError(check.error);
+            return;
+        }
+        setPhoneBusy(true);
+        try {
+            await api.patch("/auth/me/telefono", { telefono: check.normalized });
+            toast.success("Numero di telefono salvato.");
+            setPhoneInput("");
+            await refreshMe();
+        } catch (err) {
+            const msg = formatApiError(err);
+            setPhoneError(msg);
+            toast.error(msg);
+        } finally {
+            setPhoneBusy(false);
+        }
+    };
 
     const load = useCallback(async () => {
         if (!user?.id) return;
@@ -245,6 +273,56 @@ export default function DashboardPrivato() {
                         </Button>
                     </div>
                 </div>
+
+                {user && !String(user?.telefono || "").trim() && (
+                    <form
+                        onSubmit={saveMissingPhone}
+                        data-testid="privato-missing-phone-banner"
+                        className="mt-6 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
+                    >
+                        <div className="flex items-start gap-3">
+                            <Phone className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-sm font-semibold text-white">
+                                    Aggiungi il tuo numero di telefono / WhatsApp
+                                </p>
+                                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                                    Serve esclusivamente per inviare il messaggio di verifica del profilo e le richieste di recensione su WhatsApp. Non viene rivenduto a terzi.
+                                </p>
+                                {phoneError && (
+                                    <p className="text-xs text-red-400 mt-1.5" data-testid="privato-missing-phone-error">
+                                        {phoneError}
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 md:w-auto w-full">
+                            <Input
+                                type="tel"
+                                autoComplete="tel"
+                                inputMode="tel"
+                                value={phoneInput}
+                                onChange={(e) => {
+                                    setPhoneInput(e.target.value);
+                                    if (phoneError) setPhoneError("");
+                                }}
+                                placeholder="+39 340 123 4567"
+                                data-testid="privato-missing-phone-input"
+                                aria-invalid={Boolean(phoneError)}
+                                className="bg-navy/80 border-white/15 text-white placeholder:text-slate-500 sm:w-48"
+                            />
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={phoneBusy}
+                                data-testid="privato-missing-phone-save"
+                                className="rounded-full bg-brand hover:bg-brand-dark text-white font-semibold px-5"
+                            >
+                                {phoneBusy ? "Salvataggio…" : "Salva"}
+                            </Button>
+                        </div>
+                    </form>
+                )}
 
                 <Tabs defaultValue={initialTab} className="mt-8">
                     <TabsList className="bg-navy-700 border border-white/10 max-w-full overflow-x-auto justify-start">

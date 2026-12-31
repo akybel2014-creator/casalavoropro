@@ -65,6 +65,7 @@ import {
   isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
+  validateAndNormalizeRegistrationPhoneCore,
   mapAziendaRow,
   mapCompanyReviewRow,
   mapInterventoRow,
@@ -1523,7 +1524,13 @@ apiRouter.post("/auth/register", async (req, res) => {
     res.status(400).json({ detail: "Indirizzo Email PEC non valido" });
     return;
   }
-  const telefono = String(azIn?.telefono || req.body?.telefono || "").trim();
+  const rawTelefono = azIn?.telefono || req.body?.telefono || "";
+  const phoneCheck = validateAndNormalizeRegistrationPhoneCore(rawTelefono);
+  if (!phoneCheck.valid) {
+    res.status(400).json({ detail: phoneCheck.error });
+    return;
+  }
+  const telefono = phoneCheck.normalized;
   let azLocation = normalizeGeoLocationPoint(
     azIn?.location ?? req.body?.location,
     azIn?.lat ?? req.body?.lat,
@@ -1961,6 +1968,47 @@ apiRouter.get("/auth/me", async (req: AuthedRequest, res) => {
       }
     : emptyPro;
   res.json({ authenticated: true, user, azienda: az, pro });
+});
+
+apiRouter.patch("/auth/me/telefono", async (req: AuthedRequest, res) => {
+  const rawUser = getUserFromRequest(req);
+  if (!rawUser) {
+    res.status(401).json({ detail: "Autenticazione richiesta" });
+    return;
+  }
+  const phoneCheck = validateAndNormalizeRegistrationPhoneCore(req.body?.telefono);
+  if (!phoneCheck.valid) {
+    res.status(400).json({ detail: phoneCheck.error });
+    return;
+  }
+  const telefono = phoneCheck.normalized;
+  if (isNeonConfigured()) {
+    try {
+      const updated = await neonQuery(
+        `UPDATE profili SET telefono = $1 WHERE id::text = $2 RETURNING *`,
+        [telefono, String(rawUser.id)]
+      );
+      if (updated.rows.length === 0) {
+        res.status(404).json({ detail: "Profilo non trovato" });
+        return;
+      }
+      const mapped = mapProfiloRow(updated.rows[0]);
+      const memIdx = db.users.findIndex((u) => String(u.id) === String(rawUser.id));
+      if (memIdx >= 0) db.users[memIdx].telefono = telefono;
+      res.json({ user: mapped || { ...cleanUser(rawUser), telefono } });
+      return;
+    } catch (err: any) {
+      res.status(500).json({ detail: sanitizePgError(err, "Errore durante l'aggiornamento del numero di telefono.") });
+      return;
+    }
+  }
+  const memIdx = db.users.findIndex((u) => String(u.id) === String(rawUser.id));
+  if (memIdx >= 0) {
+    db.users[memIdx].telefono = telefono;
+    res.json({ user: cleanUser(db.users[memIdx]) });
+    return;
+  }
+  res.json({ user: cleanUser({ ...rawUser, telefono }) });
 });
 
 apiRouter.post("/auth/refresh", async (req, res) => {

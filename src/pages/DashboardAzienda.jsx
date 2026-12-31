@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api, formatApiError } from "@/lib/api";
+import { validateAndNormalizePhone } from "@/lib/phone";
 import { useAuth } from "@/context/AuthContext";
 import {
     filterSubcategoriesOnCategoryToggle,
@@ -192,10 +193,20 @@ export default function DashboardAzienda() {
 
     const saveProfile = async (e) => {
         e.preventDefault();
+        const rawPhone = String(mine.telefono || "").trim();
+        let normalizedPhone = "";
+        if (rawPhone) {
+            const check = validateAndNormalizePhone(rawPhone);
+            if (!check.valid) {
+                toast.error(check.error);
+                return;
+            }
+            normalizedPhone = check.normalized;
+        }
         setBusy(true);
         try {
             const body = {
-                nome: mine.nome, descrizione: mine.descrizione, telefono: mine.telefono || "",
+                nome: mine.nome, descrizione: mine.descrizione, telefono: normalizedPhone,
                 email: (mine.email || "").trim().toLowerCase(),
                 pec: (mine.pec || "").trim().toLowerCase(),
                 sito: mine.sito || "", piva: mine.piva || "",
@@ -464,6 +475,34 @@ export default function DashboardAzienda() {
                     </div>
                 </div>
 
+                {mine && !String(mine?.telefono || user?.telefono || "").trim() && section !== "profilo" && (
+                    <div
+                        data-testid="azienda-missing-phone-banner"
+                        className="mt-6 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                    >
+                        <div className="flex items-start gap-3">
+                            <Phone className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-sm font-semibold text-white">
+                                    Aggiungi il numero di telefono / WhatsApp
+                                </p>
+                                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                                    Serve esclusivamente per inviare il messaggio di verifica del profilo e le richieste di recensione su WhatsApp. Non viene rivenduto a terzi.
+                                </p>
+                            </div>
+                        </div>
+                        <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => navigate("/dashboard/profilo")}
+                            data-testid="azienda-missing-phone-cta"
+                            className="shrink-0 rounded-full bg-brand hover:bg-brand-dark text-white font-semibold"
+                        >
+                            Aggiungi numero
+                        </Button>
+                    </div>
+                )}
+
                 {!section && (
                     <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="azienda-quick-actions">
                         <HubBox to="/dashboard/nuovo-intervento" testid="box-nuovo-intervento" Icon={Plus} title="Nuovo Intervento" desc="Registra un nuovo lavoro o cantiere" />
@@ -555,8 +594,20 @@ export default function DashboardAzienda() {
                                             <Input required value={mine.nome || ""} onChange={(e) => setMine((m) => ({ ...m, nome: e.target.value }))} data-testid="profile-name-input" className={inputCls} />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label className="text-slate-300">Telefono</Label>
-                                            <Input value={mine.telefono || ""} onChange={(e) => setMine((m) => ({ ...m, telefono: e.target.value }))} data-testid="profile-phone-input" placeholder="+39 …" className={inputCls} />
+                                            <Label className="text-slate-300">Telefono / WhatsApp</Label>
+                                            <Input
+                                                type="tel"
+                                                value={mine.telefono || ""}
+                                                onChange={(e) => setMine((m) => ({ ...m, telefono: e.target.value }))}
+                                                data-testid="profile-phone-input"
+                                                placeholder="+39 340 123 4567"
+                                                className={`${inputCls} ${!String(mine.telefono || "").trim() ? "border-amber-500/50" : ""}`}
+                                            />
+                                            <p className={`text-[11px] leading-relaxed ${!String(mine.telefono || "").trim() ? "text-amber-300" : "text-slate-400"}`}>
+                                                {!String(mine.telefono || "").trim()
+                                                    ? "Aggiungi il numero per ricevere verifica profilo e richieste di recensione su WhatsApp. Non viene rivenduto a terzi."
+                                                    : "Usato esclusivamente per verifica profilo e recensioni su WhatsApp."}
+                                            </p>
                                         </div>
                                         <div className="space-y-2">
                                             <Label className="text-slate-300">Sito web</Label>

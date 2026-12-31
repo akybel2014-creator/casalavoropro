@@ -5514,6 +5514,67 @@ export function isValidOptionalEmailCore(raw: unknown): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
 }
 
+export function validateAndNormalizeRegistrationPhoneCore(rawPhone: unknown): {
+  valid: boolean;
+  digits: string;
+  normalized: string;
+  error: string;
+} {
+  const raw = String(rawPhone ?? "").trim();
+  if (!raw) {
+    return {
+      valid: false,
+      digits: "",
+      normalized: "",
+      error: "Inserisci il numero di telefono/WhatsApp per continuare.",
+    };
+  }
+  if (!/^[+\d\s().\-/]+$/.test(raw)) {
+    return {
+      valid: false,
+      digits: "",
+      normalized: "",
+      error: "Inserisci un numero di telefono valido (es. 340 123 4567 oppure +39 340 123 4567).",
+    };
+  }
+  let cleaned = raw.replace(/[\s().\-/]+/g, "");
+  if (cleaned.startsWith("+")) {
+    cleaned = cleaned.slice(1);
+  } else if (cleaned.startsWith("00")) {
+    cleaned = cleaned.slice(2);
+  }
+  if (!/^\d+$/.test(cleaned) || /^0+$/.test(cleaned)) {
+    return {
+      valid: false,
+      digits: "",
+      normalized: "",
+      error: "Inserisci un numero di telefono valido (es. 340 123 4567 oppure +39 340 123 4567).",
+    };
+  }
+  let digits = cleaned;
+  if (!digits.startsWith("39")) {
+    const isItalianMobile = digits.startsWith("3") && digits.length >= 9 && digits.length <= 10;
+    const isItalianLandline = digits.startsWith("0") && digits.length >= 6 && digits.length <= 11;
+    if (isItalianMobile || isItalianLandline) {
+      digits = `39${digits}`;
+    }
+  }
+  if (digits.length < 9 || digits.length > 15) {
+    return {
+      valid: false,
+      digits: "",
+      normalized: "",
+      error: "Inserisci un numero di telefono valido (es. 340 123 4567 oppure +39 340 123 4567).",
+    };
+  }
+  return {
+    valid: true,
+    digits,
+    normalized: `+${digits}`,
+    error: "",
+  };
+}
+
 export function isLikelyPecAddress(raw: unknown): boolean {
   const addr = String(raw ?? "").trim().toLowerCase();
   if (!addr || !addr.includes("@")) return false;

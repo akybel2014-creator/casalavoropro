@@ -23,6 +23,7 @@ import {
     REGISTRATION_TERMS_VERSION,
     validateTaxIdByLanguage,
 } from "@/lib/partitaIva";
+import { validateAndNormalizePhone } from "@/lib/phone";
 import CorsiFormazioneSelector from "@/components/CorsiFormazioneSelector";
 import RegisterCategorySelector from "@/components/RegisterCategorySelector";
 
@@ -45,13 +46,14 @@ export default function Registrati() {
         }
     }, [isCompanyPrefill]);
 
-    const [form, setForm] = useState({ name: "", email: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
+    const [form, setForm] = useState({ name: "", email: "", telefono: "", password: "", nome: "", zone: "", piva: "", descrizione: "" });
     const [categorie, setCategorie] = useState([]);
     const [sottocategorie, setSottocategorie] = useState([]);
     const pendingSelectionRef = useRef({ macro: "", sub: "" });
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [pivaError, setPivaError] = useState("");
     const [pivaWarning, setPivaWarning] = useState("");
+    const [phoneError, setPhoneError] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
@@ -82,6 +84,13 @@ export default function Registrati() {
                 setPivaError(res.blocking ? res.error : "");
                 setPivaWarning(res.warning || "");
             }
+        }
+        if (k === "telefono" && phoneError) {
+            const check = validateAndNormalizePhone(val, {
+                required: t.register.phoneRequiredError,
+                invalid: t.register.phoneInvalidError,
+            });
+            setPhoneError(check.valid ? "" : check.error);
         }
     };
     const addCat = (c) => {
@@ -151,6 +160,18 @@ export default function Registrati() {
         setError("");
         setPivaError("");
         setPivaWarning("");
+        setPhoneError("");
+
+        const phoneCheck = validateAndNormalizePhone(form.telefono, {
+            required: t.register.phoneRequiredError,
+            invalid: t.register.phoneInvalidError,
+        });
+        if (!phoneCheck.valid) {
+            setPhoneError(phoneCheck.error);
+            setError(phoneCheck.error);
+            toast.error(phoneCheck.error);
+            return;
+        }
 
         let finalCategorie = categorie;
         let finalSottocategorie = sottocategorie;
@@ -197,6 +218,7 @@ export default function Registrati() {
             const payload = {
                 name: form.name.trim(),
                 email: form.email.trim().toLowerCase(),
+                telefono: phoneCheck.normalized,
                 password: form.password,
                 ruolo,
                 role: ruolo,
@@ -212,6 +234,7 @@ export default function Registrati() {
                 }).normalized;
                 payload.azienda = {
                     nome: (form.nome || form.name).trim(),
+                    telefono: phoneCheck.normalized,
                     categorie: finalCategorie,
                     sottocategorie: finalSottocategorie,
                     zone: form.zone.split(",").map((z) => z.trim()).filter(Boolean),
@@ -397,6 +420,40 @@ export default function Registrati() {
                                 </div>
                             </>
                         )}
+
+                        <div className="space-y-2">
+                            <Label htmlFor="register-phone-input" className="text-slate-300">
+                                {t.register.phoneLabel}
+                            </Label>
+                            <Input
+                                id="register-phone-input"
+                                required
+                                type="tel"
+                                autoComplete="tel"
+                                inputMode="tel"
+                                data-testid="register-phone-input"
+                                value={form.telefono}
+                                onChange={set("telefono")}
+                                onBlur={() => {
+                                    const check = validateAndNormalizePhone(form.telefono, {
+                                        required: t.register.phoneRequiredError,
+                                        invalid: t.register.phoneInvalidError,
+                                    });
+                                    setPhoneError(check.valid ? "" : check.error);
+                                }}
+                                placeholder={t.register.phonePlaceholder}
+                                aria-invalid={Boolean(phoneError)}
+                                className={`${inputCls} ${phoneError ? "border-red-500/70" : ""}`}
+                            />
+                            {phoneError && (
+                                <p className="text-xs text-red-400" data-testid="register-phone-error">
+                                    {phoneError}
+                                </p>
+                            )}
+                            <p className="text-[11px] leading-relaxed text-slate-400" data-testid="register-phone-hint">
+                                {t.register.phoneHint}
+                            </p>
+                        </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div className="space-y-2">

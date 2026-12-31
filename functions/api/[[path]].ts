@@ -69,6 +69,7 @@ import {
   isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
+  validateAndNormalizeRegistrationPhoneCore,
   mapAziendaRow,
   mapCompanyReviewRow,
   mapInterventoRow,
@@ -5100,7 +5101,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const rawRole = String(body.ruolo ?? body.role ?? body.type ?? "privato").trim().toLowerCase();
       const role = rawRole === "company" || rawRole === "azienda" ? "azienda" : rawRole === "privato" ? "privato" : "";
       const azIn = body.azienda && typeof body.azienda === "object" ? body.azienda : {};
-      const telefono = String(azIn.telefono || body.telefono || "").trim();
+      const phoneCheck = validateAndNormalizeRegistrationPhoneCore(azIn.telefono || body.telefono || "");
+      const telefono = phoneCheck.normalized;
       const aziendaNome = String(azIn.nome || body.azienda_nome || name).trim() || name;
       const rawCats = Array.isArray(azIn.categorie)
         ? azIn.categorie
@@ -5143,6 +5145,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (password.length < 8) return jsonRes({ detail: "La password deve contenere almeno 8 caratteri" }, 400);
       if (name.length < 2) return jsonRes({ detail: "Inserisci il tuo nome" }, 400);
       if (!role) return jsonRes({ detail: "Ruolo non valido" }, 400);
+      if (!phoneCheck.valid) return jsonRes({ detail: phoneCheck.error }, 400);
       if (role === "azienda" && !aziendaNome) return jsonRes({ detail: "Inserisci il nome dell'azienda" }, 400);
       if (role === "azienda" && categorie.length === 0) {
         return jsonRes({ detail: "Seleziona almeno una categoria di lavoro." }, 400);
@@ -5443,6 +5446,30 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         azienda: az,
         pro: buildProPayload(user.role, az),
       });
+    }
+
+    if (method === "PATCH" && path === "/auth/me/telefono") {
+      if (!isNeonConfiguredCore()) {
+        return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
+      }
+      const user = await getAuthedUser(req, url);
+      if (!user) {
+        return jsonRes({ detail: "Autenticazione richiesta" }, 401);
+      }
+      const body = await readJsonBody(req);
+      const phoneCheck = validateAndNormalizeRegistrationPhoneCore(body?.telefono);
+      if (!phoneCheck.valid) {
+        return jsonRes({ detail: phoneCheck.error }, 400);
+      }
+      const updated = await edgeQuery(
+        `UPDATE profili SET telefono = $1 WHERE id::text = $2 RETURNING *`,
+        [phoneCheck.normalized, String(user.id)]
+      );
+      if (updated.rows.length === 0) {
+        return jsonRes({ detail: "Profilo non trovato" }, 404);
+      }
+      const mapped = mapProfiloRow(updated.rows[0]) || { ...user, telefono: phoneCheck.normalized };
+      return jsonRes({ user: mapped });
     }
 
     if (method === "POST" && path === "/auth/refresh") {

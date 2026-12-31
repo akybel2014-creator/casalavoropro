@@ -417,6 +417,11 @@ export interface TranslationSchema {
     descriptionPlaceholder: string;
     emailLabel: string;
     emailPlaceholder: string;
+    phoneLabel: string;
+    phonePlaceholder: string;
+    phoneHint: string;
+    phoneRequiredError: string;
+    phoneInvalidError: string;
     passwordLabel: string;
     declarationText: string;
     declarationRequiredError: string;
@@ -820,6 +825,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "Cosa fa la tua azienda, esperienze, servizi offerti…",
       emailLabel: "Email",
       emailPlaceholder: "tu@email.it",
+      phoneLabel: "Telefono / WhatsApp *",
+      phonePlaceholder: "+39 340 123 4567",
+      phoneHint: "Serve esclusivamente per inviare il messaggio di verifica del profilo e le richieste di recensione su WhatsApp. Non viene rivenduto a terzi.",
+      phoneRequiredError: "Inserisci il numero di telefono/WhatsApp per continuare.",
+      phoneInvalidError: "Inserisci un numero di telefono valido (es. 340 123 4567 oppure +39 340 123 4567).",
       passwordLabel: "Password (min 8 caratteri)",
       declarationText:
         "Dichiaro sotto la mia responsabilità di essere il titolare o il legale rappresentante autorizzato dell’azienda inserita e che i dati forniti sono veritieri.",
@@ -1520,6 +1530,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "Qué hace tu empresa, experiencia, servicios ofrecidos…",
       emailLabel: "Correo electrónico",
       emailPlaceholder: "tu@email.es",
+      phoneLabel: "Teléfono / WhatsApp *",
+      phonePlaceholder: "+34 600 123 456",
+      phoneHint: "Se usa exclusivamente para enviar el mensaje de verificación del perfil y las solicitudes de reseña por WhatsApp. No se vende a terceros.",
+      phoneRequiredError: "Introduce tu número de teléfono/WhatsApp para continuar.",
+      phoneInvalidError: "Introduce un número de teléfono válido (ej. +34 600 123 456 o +39 340 123 4567).",
       passwordLabel: "Contraseña (mín. 8 caracteres)",
       declarationText:
         "Declaro bajo mi responsabilidad que soy el titular o el representante legal autorizado de la empresa registrada y que los datos proporcionados son veraces.",
@@ -2210,6 +2225,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "Describe what your business does, experience, and services offered…",
       emailLabel: "Email",
       emailPlaceholder: "you@email.com",
+      phoneLabel: "Phone / WhatsApp *",
+      phonePlaceholder: "+39 340 123 4567",
+      phoneHint: "Used exclusively to send your profile verification message and WhatsApp review requests. It is never sold to third parties.",
+      phoneRequiredError: "Please enter your phone/WhatsApp number to continue.",
+      phoneInvalidError: "Please enter a valid phone number (e.g. 340 123 4567 or +39 340 123 4567).",
       passwordLabel: "Password (min 8 characters)",
       declarationText:
         "I declare under my responsibility that I am the owner or authorized legal representative of the registered company and that the information provided is true and accurate.",
@@ -2899,6 +2919,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "O que faz a sua empresa, experiência e serviços prestados…",
       emailLabel: "Email",
       emailPlaceholder: "voce@email.pt",
+      phoneLabel: "Telefone / WhatsApp *",
+      phonePlaceholder: "+351 912 345 678",
+      phoneHint: "Usado exclusivamente para enviar a mensagem de verificação do perfil e pedidos de avaliação no WhatsApp. Não é vendido a terceiros.",
+      phoneRequiredError: "Introduza o número de telefone/WhatsApp para continuar.",
+      phoneInvalidError: "Introduza um número de telefone válido (ex. +351 912 345 678 ou +39 340 123 4567).",
       passwordLabel: "Palavra-passe (mín. 8 caracteres)",
       declarationText:
         "Declaro sob a minha responsabilidade que sou o titular ou o representante legal autorizado da empresa registada e que os dados fornecidos são verdadeiros.",
@@ -3588,6 +3613,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "Activité de votre entreprise, expérience, services proposés…",
       emailLabel: "Email",
       emailPlaceholder: "vous@email.fr",
+      phoneLabel: "Téléphone / WhatsApp *",
+      phonePlaceholder: "+33 6 12 34 56 78",
+      phoneHint: "Utilisé exclusivement pour envoyer le message de vérification du profil et les demandes d'avis sur WhatsApp. Jamais revendu à des tiers.",
+      phoneRequiredError: "Veuillez saisir votre numéro de téléphone/WhatsApp pour continuer.",
+      phoneInvalidError: "Veuillez saisir un numéro de téléphone valide (ex. +33 6 12 34 56 78 ou +39 340 123 4567).",
       passwordLabel: "Mot de passe (min. 8 caractères)",
       declarationText:
         "Je déclare sous ma responsabilité être le titulaire ou le représentant légal autorisé de l'entreprise enregistrée et que les informations fournies sont exactes.",
@@ -4277,6 +4307,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       descriptionPlaceholder: "Leistungen, Erfahrung und Fachgebiete Ihres Betriebs…",
       emailLabel: "E-Mail",
       emailPlaceholder: "sie@email.de",
+      phoneLabel: "Telefon / WhatsApp *",
+      phonePlaceholder: "+49 170 1234567",
+      phoneHint: "Wird ausschließlich für die Profilbestätigung und Bewertungsanfragen per WhatsApp verwendet. Keine Weitergabe an Dritte.",
+      phoneRequiredError: "Bitte geben Sie Ihre Telefon-/WhatsApp-Nummer ein, um fortzufahren.",
+      phoneInvalidError: "Bitte geben Sie eine gültige Telefonnummer ein (z. B. +49 170 1234567 oder +39 340 123 4567).",
       passwordLabel: "Passwort (mind. 8 Zeichen)",
       declarationText:
         "Ich erkläre eigenverantwortlich, Inhaber oder bevollmächtigter gesetzlicher Vertreter des eingetragenen Unternehmens zu sein und dass alle gemachten Angaben wahrheitsgemäß sind.",

@@ -77,9 +77,15 @@ export default function DashboardPrivato() {
     const { user, refreshMe } = useAuth();
     const [searchParams] = useSearchParams();
     const initialTabParam = searchParams.get("tab") || "";
-    const initialTab = ["richieste", "preferite", "noleggi", "vendo", "notifiche"].includes(initialTabParam)
-        ? initialTabParam
-        : "richieste";
+    const validTabs = ["richieste", "preferite", "noleggi", "vendo", "notifiche"];
+    const initialTab = validTabs.includes(initialTabParam) ? initialTabParam : "richieste";
+    const [activeTab, setActiveTab] = useState(initialTab);
+
+    useEffect(() => {
+        if (validTabs.includes(initialTabParam)) {
+            setActiveTab(initialTabParam);
+        }
+    }, [initialTabParam]);
     const [richieste, setRichieste] = useState(null);
     const [notifiche, setNotifiche] = useState([]);
     const [unreadChat, setUnreadChat] = useState({});
@@ -324,7 +330,7 @@ export default function DashboardPrivato() {
                     </form>
                 )}
 
-                <Tabs defaultValue={initialTab} className="mt-8">
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-8">
                     <TabsList className="bg-navy-700 border border-white/10 max-w-full overflow-x-auto justify-start">
                         <TabsTrigger value="richieste" data-testid="dashboard-privato-tab-requests" className="shrink-0 data-[state=active]:text-white">
                             <FileText className="h-4 w-4 mr-1.5" /> Le mie richieste

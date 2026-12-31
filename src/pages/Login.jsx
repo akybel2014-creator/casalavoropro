@@ -19,6 +19,11 @@ export default function Login() {
     const { t, localizePath } = useLanguage();
     const redirectParam = searchParams.get("redirect");
     const isDownloadRedirect = redirectParam === "download-app";
+    const nextParam = searchParams.get("next");
+    const safeNext =
+        typeof nextParam === "string" && nextParam.startsWith("/") && !nextParam.startsWith("//")
+            ? nextParam
+            : null;
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
@@ -52,7 +57,7 @@ export default function Login() {
                 window.location.assign("https://gestionale.applicazione.workers.dev");
                 return;
             }
-            navigate(safeFrom || localizePath(dashboardPathFor(user.role)));
+            navigate(safeFrom || (safeNext ? localizePath(safeNext) : null) || localizePath(dashboardPathFor(user.role)));
         } catch (err) {
             setError(err?.message || formatApiError(err));
         } finally {
@@ -139,7 +144,13 @@ export default function Login() {
                 <p className="mt-6 text-center text-sm text-slate-400">
                     {t.login.noAccount}{" "}
                     <Link
-                        to={localizePath(isDownloadRedirect ? "/registrati?type=company&redirect=download-app" : "/registrati")}
+                        to={localizePath(
+                            isDownloadRedirect
+                                ? "/registrati?type=company&redirect=download-app"
+                                : safeNext
+                                  ? `/registrati?next=${encodeURIComponent(safeNext)}`
+                                  : "/registrati"
+                        )}
                         data-testid="login-to-register-link"
                         className="text-brand font-semibold hover:underline"
                     >

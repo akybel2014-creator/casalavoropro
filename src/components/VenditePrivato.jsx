@@ -121,7 +121,7 @@ function fileToDataUrl(file) {
     });
 }
 
-function ShopSetupCard({ user, shop, onShopSaved, sm }) {
+export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
     const { localizePath } = useLanguage();
     const [form, setForm] = useState(EMPTY_SHOP);
     const [saving, setSaving] = useState(false);
@@ -253,7 +253,11 @@ function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                 ragione_sociale: form.ragione_sociale.trim(),
                 azienda_id: azCheck.value,
             });
-            onShopSaved?.(data?.negozio || null);
+            const savedShop = data?.negozio || null;
+            onShopSaved?.(savedShop);
+            if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("clpro:negozio-updated", { detail: { negozio: savedShop } }));
+            }
             toast.success(sm.shopSavedToast);
         } catch (err) {
             toast.error(formatApiError(err));

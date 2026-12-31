@@ -225,6 +225,8 @@ export interface TranslationSchema {
     forCompanies: string;
     free: string;
     contact: string;
+    openShop: string;
+    manageShop: string;
     more: string;
   };
   auth: {
@@ -630,6 +632,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Per le aziende",
       free: "100% Gratuito",
       contact: "Contatti",
+      openShop: "Apri il tuo negozio",
+      manageShop: "Gestisci negozio",
       more: "Altro",
     },
     auth: {
@@ -1335,6 +1339,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Para empresas",
       free: "100% Gratis",
       contact: "Contacto",
+      openShop: "Abre tu tienda",
+      manageShop: "Gestionar tienda",
       more: "Más",
     },
     auth: {
@@ -2030,6 +2036,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "For companies",
       free: "100% Free",
       contact: "Contact",
+      openShop: "Open your shop",
+      manageShop: "Manage shop",
       more: "More",
     },
     auth: {
@@ -2724,6 +2732,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Para empresas",
       free: "100% Gratuito",
       contact: "Contactos",
+      openShop: "Abre a tua loja",
+      manageShop: "Gerir loja",
       more: "Mais",
     },
     auth: {
@@ -3418,6 +3428,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Pour les entreprises",
       free: "100% Gratuit",
       contact: "Contact",
+      openShop: "Ouvrir votre boutique",
+      manageShop: "Gérer la boutique",
       more: "Plus",
     },
     auth: {
@@ -4112,6 +4124,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationSchema> = {
       forCompanies: "Für Betriebe",
       free: "100% Kostenlos",
       contact: "Kontakt",
+      openShop: "Eigenen Shop öffnen",
+      manageShop: "Shop verwalten",
       more: "Mehr",
     },
     auth: {

@@ -4,6 +4,12 @@ import multer from "multer";
 import jwt from "jsonwebtoken";
 import QRCode from "qrcode";
 import {
+  invalidateListingTranslationsCache,
+  localizeListingItemsForRead,
+  resolveRequestTranslationLang,
+  translateListingToItalianSilently,
+} from "./translate.ts";
+import {
   db,
   newId,
   nowIso,
@@ -5441,9 +5447,16 @@ apiRouter.get("/annunci", async (req, res) => {
       }
 
       const hasMore = rows.length > limit;
-      const items = rows
+      const mappedItems = rows
         .slice(0, limit)
-        .map((r) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)));
+        .map((r) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)))
+        .filter(Boolean);
+      const reqLang = resolveRequestTranslationLang({
+        queryLang: req.query.lang ?? req.query.locale,
+        headerLang: req.headers["x-lang"],
+        cookieHeader: req.headers.cookie,
+      });
+      const items = await localizeListingItemsForRead(mappedItems as any[], reqLang, neonQuery);
 
       if (paginated) {
         res.json({ items, has_more: hasMore });
@@ -5547,7 +5560,13 @@ apiRouter.get("/annunci", async (req, res) => {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map(({ owner_id, ...rest }) => rest);
 
-  const paged = filtered.slice(offset, offset + limit);
+  const rawPaged = filtered.slice(offset, offset + limit);
+  const reqLangMem = resolveRequestTranslationLang({
+    queryLang: req.query.lang ?? req.query.locale,
+    headerLang: req.headers["x-lang"],
+    cookieHeader: req.headers.cookie,
+  });
+  const paged = await localizeListingItemsForRead(rawPaged as any[], reqLangMem, null);
   if (paginated) {
     res.json({ items: paged, has_more: offset + limit < filtered.length });
   } else {
@@ -5574,11 +5593,15 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     return;
   }
   const b = req.body || {};
-  const titolo = String(b.titolo || "").trim();
+  let titolo = String(b.titolo || "").trim();
+  let descrizione = String(b.descrizione || "").trim();
   if (titolo.length < 2) {
     res.status(400).json({ detail: "Inserisci un titolo valido per l'annuncio." });
     return;
   }
+  const writeTr = await translateListingToItalianSilently(titolo, descrizione);
+  titolo = writeTr.titolo;
+  descrizione = writeTr.descrizione;
   const rawTipo = String(b.tipo || "").trim().toLowerCase();
   if (!(TIPI_ANNUNCI as readonly string[]).includes(rawTipo)) {
     res.status(400).json({ detail: "Tipo annuncio non valido" });
@@ -5649,7 +5672,7 @@ apiRouter.post("/annunci", requireRoles("azienda"), async (req: AuthedRequest, r
     id: newUuidOrHex(),
     tipo,
     titolo,
-    descrizione: String(b.descrizione || "").trim(),
+    descrizione,
     categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
     sottocategoria: resolvedCatFields.sottocategoria,
     categoria_id: categoriaId,
@@ -5994,11 +6017,15 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
 apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRequest, res) => {
   res.setHeader("Cache-Control", "no-store");
   const b = req.body || {};
-  const titolo = String(b.titolo || "").trim();
+  let titolo = String(b.titolo || "").trim();
+  let descrizione = String(b.descrizione || "").trim();
   if (titolo.length < 2) {
     res.status(400).json({ detail: "Inserisci un titolo valido per il prodotto." });
     return;
   }
+  const writeTrPriv = await translateListingToItalianSilently(titolo, descrizione);
+  titolo = writeTrPriv.titolo;
+  descrizione = writeTrPriv.descrizione;
   const prezzo = Number(b.prezzo);
   if (!Number.isFinite(prezzo) || prezzo < 0) {
     res.status(400).json({ detail: "Inserisci un prezzo valido." });
@@ -6041,7 +6068,7 @@ apiRouter.post("/annunci/privato", requireRoles("privato"), async (req: AuthedRe
     id: newUuidOrHex(),
     tipo: (condizione === "nuovo" ? "nuovo" : "usato") as "nuovo" | "usato",
     titolo,
-    descrizione: String(b.descrizione || "").trim(),
+    descrizione,
     categoria: resolvedCatFields.categoria || String(b.categoria).trim(),
     sottocategoria: resolvedCatFields.sottocategoria,
     categoria_id: categoriaId,
@@ -6201,7 +6228,14 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
           return;
         }
         const row = pmRows[0];
-        res.json(mapProdottoMarketplaceRow({ ...row, citta: row.citta || (Array.isArray(row.azienda_zone) ? row.azienda_zone[0] : "") }));
+        const mappedPm = mapProdottoMarketplaceRow({ ...row, citta: row.citta || (Array.isArray(row.azienda_zone) ? row.azienda_zone[0] : "") });
+        const reqLangPm = resolveRequestTranslationLang({
+          queryLang: req.query.lang ?? req.query.locale,
+          headerLang: req.headers["x-lang"],
+          cookieHeader: req.headers.cookie,
+        });
+        const outPm = mappedPm ? (await localizeListingItemsForRead([mappedPm as any], reqLangPm, neonQuery))[0] : mappedPm;
+        res.json(outPm);
         return;
       }
 
@@ -6260,7 +6294,14 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
         res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
-      res.json(mapMercatinoRow(rows[0], true));
+      const mappedMerc = mapMercatinoRow(rows[0], true);
+      const reqLangMerc = resolveRequestTranslationLang({
+        queryLang: req.query.lang ?? req.query.locale,
+        headerLang: req.headers["x-lang"],
+        cookieHeader: req.headers.cookie,
+      });
+      const outMerc = mappedMerc ? (await localizeListingItemsForRead([mappedMerc as any], reqLangMerc, neonQuery))[0] : mappedMerc;
+      res.json(outMerc);
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento dell'annuncio.") });
@@ -6273,7 +6314,13 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
     return;
   }
   const { owner_id, ...out } = a;
-  res.json(out);
+  const reqLangMemDet = resolveRequestTranslationLang({
+    queryLang: req.query.lang ?? req.query.locale,
+    headerLang: req.headers["x-lang"],
+    cookieHeader: req.headers.cookie,
+  });
+  const localizedDet = (await localizeListingItemsForRead([out as any], reqLangMemDet, null))[0] || out;
+  res.json(localizedDet);
 });
 
 apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin"), async (req: AuthedRequest, res) => {
@@ -6349,6 +6396,14 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           b.iva_inclusa !== undefined
             ? normalizeIvaInclusaCore(b.iva_inclusa, false)
             : normalizeIvaInclusaCore(curPm.iva_inclusa, false);
+        let nextTitoloPm = b.titolo !== undefined ? String(b.titolo).trim() : String(curPm.titolo || "").trim();
+        let nextDescPm = b.descrizione !== undefined ? String(b.descrizione).trim() : String(curPm.descrizione || "").trim();
+        const pmTextChanged = b.titolo !== undefined || b.descrizione !== undefined;
+        if (pmTextChanged) {
+          const pmTr = await translateListingToItalianSilently(nextTitoloPm, nextDescPm);
+          nextTitoloPm = pmTr.titolo;
+          nextDescPm = pmTr.descrizione;
+        }
         const upd = await neonQuery(
           `UPDATE prodotti_marketplace SET
              titolo = $1,
@@ -6366,8 +6421,8 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
            WHERE id = $13
            RETURNING *`,
           [
-            b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo,
-            b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
+            nextTitoloPm,
+            nextDescPm,
             catFields.categoria || curPm.categoria,
             catFields.sottocategoria,
             nextCatId,
@@ -6381,6 +6436,9 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
             pmNumId,
           ]
         );
+        if (pmTextChanged) {
+          await invalidateListingTranslationsCache(neonQuery, `pm-${pmNumId}`);
+        }
         res.json(
           mapProdottoMarketplaceRow({
             ...upd.rows[0],
@@ -6425,7 +6483,14 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           ? String(b.email_contatto || "").trim().toLowerCase()
           : String(cur.email_contatto || "").trim().toLowerCase();
       const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
-      const nextTitolo = b.titolo !== undefined ? String(b.titolo).trim() : String(cur.titolo || "").trim();
+      let nextTitolo = b.titolo !== undefined ? String(b.titolo).trim() : String(cur.titolo || "").trim();
+      let nextDescrizione = b.descrizione !== undefined ? String(b.descrizione).trim() : String(cur.descrizione || "").trim();
+      const mercTextChanged = b.titolo !== undefined || b.descrizione !== undefined;
+      if (mercTextChanged) {
+        const mercTr = await translateListingToItalianSilently(nextTitolo, nextDescrizione);
+        nextTitolo = mercTr.titolo;
+        nextDescrizione = mercTr.descrizione;
+      }
       if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitolo) !== normalizeDuplicateTitleKeyCore(cur.titolo)) {
         const isDupEdit = await findDuplicateMercatinoExpress({
           titolo: nextTitolo,
@@ -6528,7 +6593,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
          RETURNING *`,
         [
           nextTitolo,
-          b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
+          nextDescrizione,
           catFields.categoria || cur.categoria,
           catFields.sottocategoria,
           nextCatId,
@@ -6556,6 +6621,9 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
           cur.id,
         ]
       );
+      if (mercTextChanged) {
+        await invalidateListingTranslationsCache(neonQuery, String(cur.id));
+      }
       res.json(mapMercatinoRow(updated.rows[0], false));
       return;
     } catch (err: any) {
@@ -6573,8 +6641,14 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
     res.status(403).json({ detail: "Permesso negato" });
     return;
   }
-  if (b.titolo !== undefined) a.titolo = String(b.titolo).trim();
-  if (b.descrizione !== undefined) a.descrizione = String(b.descrizione).trim();
+  if (b.titolo !== undefined || b.descrizione !== undefined) {
+    const rawNextTitleMem = b.titolo !== undefined ? String(b.titolo).trim() : String(a.titolo || "").trim();
+    const rawNextDescMem = b.descrizione !== undefined ? String(b.descrizione).trim() : String(a.descrizione || "").trim();
+    const memTr = await translateListingToItalianSilently(rawNextTitleMem, rawNextDescMem);
+    a.titolo = memTr.titolo;
+    a.descrizione = memTr.descrizione;
+    await invalidateListingTranslationsCache(null, String(a.id));
+  }
   if (b.categoria !== undefined || b.sottocategoria !== undefined || b.categoria_slug !== undefined) {
     const catFields = buildResolvedAnnuncioCategoryFields(
       b.categoria !== undefined ? b.categoria : a.categoria,
@@ -13405,9 +13479,16 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
         })
         .sort((a, b) => String(b?.created_at || "").localeCompare(String(a?.created_at || "")));
 
+      const reqLangShop = resolveRequestTranslationLang({
+        queryLang: req.query.lang ?? req.query.locale,
+        headerLang: req.headers["x-lang"],
+        cookieHeader: req.headers.cookie,
+      });
+      const localizedProdotti = await localizeListingItemsForRead(prodotti as any[], reqLangShop, neonQuery);
+
       res.json({
         negozio: mapNegozioRow(shop, false),
-        prodotti,
+        prodotti: localizedProdotti,
       });
       return;
     } catch (err: any) {
@@ -13443,7 +13524,13 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
       negozio_citta: shop.citta,
       negozio_provincia: shop.provincia,
     }));
-  res.json({ negozio: mapNegozioRow(shop, false), prodotti });
+  const reqLangShopMem = resolveRequestTranslationLang({
+    queryLang: req.query.lang ?? req.query.locale,
+    headerLang: req.headers["x-lang"],
+    cookieHeader: req.headers.cookie,
+  });
+  const localizedProdottiMem = await localizeListingItemsForRead(prodotti as any[], reqLangShopMem, null);
+  res.json({ negozio: mapNegozioRow(shop, false), prodotti: localizedProdottiMem });
 });
 
 // ============================================================

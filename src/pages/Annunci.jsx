@@ -75,7 +75,7 @@ const PAGE_SIZE = 24;
 export default function Annunci({ tipo = "noleggio" }) {
     const [params, setParams] = useSearchParams();
     const { user } = useAuth();
-    const { t, localizePath } = useLanguage();
+    const { t, localizePath, lang } = useLanguage();
     const sm = t?.shopManager ?? getTranslation("it").shopManager;
     const isAzienda = user?.role === "azienda";
     const copySection = t.annunciPage[tipo] || t.annunciPage.noleggio;
@@ -188,6 +188,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             if (categoriaSlug) query.set("categoria_slug", categoriaSlug);
             if (debouncedFilters.min) query.set("prezzo_min", debouncedFilters.min);
             if (debouncedFilters.max) query.set("prezzo_max", debouncedFilters.max);
+            if (lang) query.set("lang", lang);
 
             const { data } = await api.get(`/annunci?${query.toString()}`);
             const listaSicura = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
@@ -221,7 +222,7 @@ export default function Annunci({ tipo = "noleggio" }) {
             setLoading(false);
             setLoadingMore(false);
         }
-    }, [tipo, condizione, tipoVenditore, categoria, sottocategoria, categoriaSlug, debouncedFilters]);
+    }, [tipo, condizione, tipoVenditore, categoria, sottocategoria, categoriaSlug, debouncedFilters, lang]);
 
     useEffect(() => {
         setPage(0);

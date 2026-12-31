@@ -89,7 +89,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
             className="group flex flex-col h-full overflow-hidden rounded-2xl border border-white/10 bg-navy-700/60 hover:-translate-y-1.5 hover:border-brand/50 hover:shadow-xl hover:shadow-brand/10 transition-[transform,border-color,box-shadow] duration-300 animate-in fade-in slide-in-from-bottom-4"
         >
             <Link
-                to={`/annunci/${itemId}`}
+                to={localizePath(`/annunci/${itemId}`)}
                 className="relative flex items-center justify-center h-48 sm:h-52 overflow-hidden bg-navy-900/95 p-2.5 sm:p-3"
                 data-testid={`annuncio-img-link-${itemId}`}
             >
@@ -323,7 +323,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                             size="sm"
                             className="rounded-full bg-white/5 border border-white/10 text-white hover:bg-brand hover:border-brand font-semibold text-xs px-3.5"
                         >
-                            <Link to={`/annunci/${a.id}`} data-testid={`annuncio-cta-${a.id}`}>
+                            <Link to={localizePath(`/annunci/${a.id}`)} data-testid={`annuncio-cta-${a.id}`}>
                                 {isNoleggio ? "Scheda" : "Dettagli"} <ArrowRight className="h-3.5 w-3.5 ml-1" />
                             </Link>
                         </Button>

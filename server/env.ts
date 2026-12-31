@@ -115,6 +115,9 @@ export const serverEnv = {
   get indexNowKey(): string {
     return readEnv("INDEXNOW_KEY");
   },
+  get translateWebhookUrl(): string {
+    return readEnv("TRANSLATE_WEBHOOK_URL");
+  },
   get publicAppUrl(): string {
     const raw = readEnv("PUBLIC_APP_URL");
     if (!raw) return "https://casalavoropro.com";

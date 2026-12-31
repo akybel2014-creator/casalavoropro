@@ -3266,6 +3266,15 @@ const NEON_FEATURE_DDL_STATEMENTS: readonly string[] = [
   `ALTER TABLE mercatino
     ADD COLUMN IF NOT EXISTS quantita INTEGER NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS consegna TEXT NOT NULL DEFAULT 'ritiro'`,
+  `CREATE TABLE IF NOT EXISTS annunci_traduzioni (
+    annuncio_id TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    titolo TEXT NOT NULL,
+    descrizione TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (annuncio_id, lang)
+  )`,
   `INSERT INTO statistiche_sito (id, count) VALUES ('homepage_visits', 0) ON CONFLICT (id) DO NOTHING`,
 ];
 

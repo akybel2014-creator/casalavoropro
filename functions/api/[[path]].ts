@@ -9,6 +9,12 @@ import {
 import { getMediaHealthStatus } from "../../server/media.ts";
 import { INDEXNOW_ENDPOINT, isValidIndexNowKey, submitIndexNowUrls } from "../../server/indexnow.ts";
 import {
+  invalidateListingTranslationsCache,
+  localizeListingItemsForRead,
+  resolveRequestTranslationLang,
+  translateListingToItalianSilently,
+} from "../../server/translate.ts";
+import {
   generateTemporaryPassword,
   isValidEmail,
   resolveBaseAppOrigin,
@@ -6695,9 +6701,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
 
       const hasMore = rows.length > limit;
-      const items = rows
+      const mappedItems = rows
         .slice(0, limit)
-        .map((r: any) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)));
+        .map((r: any) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)))
+        .filter(Boolean);
+      const reqLang = resolveRequestTranslationLang({
+        queryLang: url.searchParams.get("lang") ?? url.searchParams.get("locale"),
+        headerLang: req.headers.get("x-lang"),
+        cookieHeader: req.headers.get("cookie"),
+      });
+      const items = await localizeListingItemsForRead(mappedItems as any[], reqLang, edgeQuery);
 
       return jsonRes(paginated ? { items, has_more: hasMore } : items);
     }
@@ -6887,8 +6900,12 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes({ detail: "Database Neon non configurato sul server." }, 503);
       const b = await readJsonBody(req);
-      const titolo = String(b.titolo || "").trim();
+      let titolo = String(b.titolo || "").trim();
+      let descrizione = String(b.descrizione || "").trim();
       if (titolo.length < 2) return jsonRes({ detail: "Inserisci un titolo valido per il prodotto." }, 400);
+      const writeTr = await translateListingToItalianSilently(titolo, descrizione);
+      titolo = writeTr.titolo;
+      descrizione = writeTr.descrizione;
 
       if (path === "/annunci/privato") {
         if (user.role !== "privato") return jsonRes({ detail: "Permesso negato" }, 403);
@@ -6956,7 +6973,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               dbId,
               condizione === "nuovo" ? "nuovo" : "usato",
               titolo,
-              String(b.descrizione || "").trim(),
+              descrizione,
               resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
               resolvedCatFields.sottocategoria,
               categoriaId,
@@ -7094,7 +7111,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             dbId,
             tipo,
             titolo,
-            String(b.descrizione || "").trim(),
+            descrizione,
             resolvedCatFields.categoria || resolveAnnuncioCategoryCore(String(b.categoria).trim()),
             resolvedCatFields.sottocategoria,
             categoriaId,
@@ -7176,12 +7193,17 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             [pmNumId]
           );
           if (!pmRows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-          return jsonRes(
-            mapProdottoMarketplaceRow({
-              ...pmRows[0],
-              citta: pmRows[0].citta || (Array.isArray(pmRows[0].azienda_zone) ? pmRows[0].azienda_zone[0] : ""),
-            })
-          );
+          const mappedPm = mapProdottoMarketplaceRow({
+            ...pmRows[0],
+            citta: pmRows[0].citta || (Array.isArray(pmRows[0].azienda_zone) ? pmRows[0].azienda_zone[0] : ""),
+          });
+          const reqLangPm = resolveRequestTranslationLang({
+            queryLang: url.searchParams.get("lang") ?? url.searchParams.get("locale"),
+            headerLang: req.headers.get("x-lang"),
+            cookieHeader: req.headers.get("cookie"),
+          });
+          const outPm = mappedPm ? (await localizeListingItemsForRead([mappedPm as any], reqLangPm, edgeQuery))[0] : mappedPm;
+          return jsonRes(outPm);
         }
 
         const schemaMeta = await getEdgeSchemaMeta().catch(() => null);
@@ -7236,7 +7258,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           }
         }
         if (!rows[0]) return jsonRes({ detail: "Annuncio non trovato" }, 404);
-        return jsonRes(mapMercatinoRow(rows[0], true));
+        const mappedMerc = mapMercatinoRow(rows[0], true);
+        const reqLangMerc = resolveRequestTranslationLang({
+          queryLang: url.searchParams.get("lang") ?? url.searchParams.get("locale"),
+          headerLang: req.headers.get("x-lang"),
+          cookieHeader: req.headers.get("cookie"),
+        });
+        const outMerc = mappedMerc ? (await localizeListingItemsForRead([mappedMerc as any], reqLangMerc, edgeQuery))[0] : mappedMerc;
+        return jsonRes(outMerc);
       }
 
       const user = await getAuthedUser(req, url);
@@ -7305,7 +7334,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             b.iva_inclusa,
             Boolean(curPm.iva_inclusa)
           );
-          const nextTitlePm = b.titolo !== undefined ? String(b.titolo).trim() : curPm.titolo;
+          let nextTitlePm = b.titolo !== undefined ? String(b.titolo).trim() : String(curPm.titolo || "").trim();
+          let nextDescPm = b.descrizione !== undefined ? String(b.descrizione).trim() : String(curPm.descrizione || "").trim();
+          const pmTextChanged = b.titolo !== undefined || b.descrizione !== undefined;
+          if (pmTextChanged) {
+            const pmTr = await translateListingToItalianSilently(nextTitlePm, nextDescPm);
+            nextTitlePm = pmTr.titolo;
+            nextDescPm = pmTr.descrizione;
+          }
           if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitlePm) !== normalizeDuplicateTitleKeyCore(String(curPm.titolo || ""))) {
             const dupPm = await findDuplicateMercatinoEdge({
               titolo: nextTitlePm,
@@ -7328,7 +7364,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              WHERE id = $13 RETURNING *`,
             [
               nextTitlePm,
-              b.descrizione !== undefined ? String(b.descrizione).trim() : curPm.descrizione,
+              nextDescPm,
               catFields.categoria || curPm.categoria,
               catFields.sottocategoria,
               nextCatId,
@@ -7342,6 +7378,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
               pmNumId,
             ]
           );
+          if (pmTextChanged) {
+            await invalidateListingTranslationsCache(edgeQuery, `pm-${pmNumId}`);
+          }
           return jsonRes(
             mapProdottoMarketplaceRow({
               ...upd.rows[0],
@@ -7388,7 +7427,14 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ? String(b.email_contatto || "").trim().toLowerCase()
             : String(cur.email_contatto || "").trim().toLowerCase();
         const isMarketItem = String(cur.tipo || "noleggio").toLowerCase() !== "noleggio";
-        const nextTitoloAnn = b.titolo !== undefined ? String(b.titolo).trim() : cur.titolo;
+        let nextTitoloAnn = b.titolo !== undefined ? String(b.titolo).trim() : String(cur.titolo || "").trim();
+        let nextDescAnn = b.descrizione !== undefined ? String(b.descrizione).trim() : String(cur.descrizione || "").trim();
+        const mercTextChanged = b.titolo !== undefined || b.descrizione !== undefined;
+        if (mercTextChanged) {
+          const mercTr = await translateListingToItalianSilently(nextTitoloAnn, nextDescAnn);
+          nextTitoloAnn = mercTr.titolo;
+          nextDescAnn = mercTr.descrizione;
+        }
         if (b.titolo !== undefined && normalizeDuplicateTitleKeyCore(nextTitoloAnn) !== normalizeDuplicateTitleKeyCore(String(cur.titolo || ""))) {
           const dupAnn = await findDuplicateMercatinoEdge({
             titolo: nextTitoloAnn,
@@ -7467,7 +7513,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
            WHERE id::text = $27 RETURNING *`,
           [
             nextTitoloAnn,
-            b.descrizione !== undefined ? String(b.descrizione).trim() : cur.descrizione,
+            nextDescAnn,
             catFields.categoria || cur.categoria,
             catFields.sottocategoria,
             nextCatId,
@@ -7495,6 +7541,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             cur.id,
           ]
         );
+        if (mercTextChanged) {
+          await invalidateListingTranslationsCache(edgeQuery, String(cur.id));
+        }
         return jsonRes(mapMercatinoRow(updated.rows[0], false));
       }
 
@@ -9227,9 +9276,16 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         })
         .sort((a, b) => String(b?.created_at || "").localeCompare(String(a?.created_at || "")));
 
+      const reqLangShop = resolveRequestTranslationLang({
+        queryLang: url.searchParams.get("lang") ?? url.searchParams.get("locale"),
+        headerLang: req.headers.get("x-lang"),
+        cookieHeader: req.headers.get("cookie"),
+      });
+      const localizedProdotti = await localizeListingItemsForRead(prodotti as any[], reqLangShop, edgeQuery);
+
       return jsonRes({
         negozio: mapNegozioRow(shop, false),
-        prodotti,
+        prodotti: localizedProdotti,
       });
     }
 

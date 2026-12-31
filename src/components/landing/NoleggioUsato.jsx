@@ -5,6 +5,7 @@ import { Recycle, ShieldCheck, Clock, Tag, ArrowRight, BadgeCheck, ArrowUpRight 
 import { Button } from "@/components/ui/button";
 import { api, extractApiList } from "@/lib/api";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
+import { useLanguage } from "@/context/LanguageContext";
 
 const fade = {
     initial: { opacity: 0, y: 28 },
@@ -158,6 +159,7 @@ function formatListingLoadError(err) {
 }
 
 export default function NoleggioUsato() {
+    const { lang } = useLanguage();
     const [noleggio, setNoleggio] = useState(null);
     const [usato, setUsato] = useState(null);
     const [noleggioError, setNoleggioError] = useState(null);
@@ -195,7 +197,7 @@ export default function NoleggioUsato() {
             loadMetaFallback(isAlive);
         };
 
-        api.get("/annunci?tipo=noleggio&limit=4")
+        api.get("/annunci?tipo=noleggio&limit=4", { params: { lang } })
             .then(({ data }) => {
                 if (!isAlive()) return;
                 const list = extractApiList(data).slice(0, 4);
@@ -203,7 +205,7 @@ export default function NoleggioUsato() {
                 setNoleggio(list);
                 setNoleggioError(null);
                 setNoleggioCached(false);
-                writeListingCache(CACHE_KEYS.noleggio, list);
+                if (lang === "it") writeListingCache(CACHE_KEYS.noleggio, list);
             })
             .catch((err) => {
                 console.warn("[NoleggioUsato] Errore caricamento noleggio:", {
@@ -213,7 +215,7 @@ export default function NoleggioUsato() {
                 if (!isAlive()) return;
                 setNoleggioError(formatListingLoadError(err));
                 if (hasItemsRef.current.noleggio) return;
-                const cached = readListingCache(CACHE_KEYS.noleggio);
+                const cached = lang === "it" ? readListingCache(CACHE_KEYS.noleggio) : [];
                 if (cached.length > 0) {
                     hasItemsRef.current.noleggio = true;
                     setNoleggioCached(true);
@@ -224,7 +226,7 @@ export default function NoleggioUsato() {
                 }
             });
 
-        api.get("/annunci?tipo=usato&limit=4")
+        api.get("/annunci?tipo=usato&limit=4", { params: { lang } })
             .then(({ data }) => {
                 if (!isAlive()) return;
                 const list = extractApiList(data).slice(0, 4);
@@ -232,7 +234,7 @@ export default function NoleggioUsato() {
                 setUsato(list);
                 setUsatoError(null);
                 setUsatoCached(false);
-                writeListingCache(CACHE_KEYS.usato, list);
+                if (lang === "it") writeListingCache(CACHE_KEYS.usato, list);
             })
             .catch((err) => {
                 console.warn("[NoleggioUsato] Errore caricamento marketplace:", {
@@ -242,7 +244,7 @@ export default function NoleggioUsato() {
                 if (!isAlive()) return;
                 setUsatoError(formatListingLoadError(err));
                 if (hasItemsRef.current.usato) return;
-                const cached = readListingCache(CACHE_KEYS.usato);
+                const cached = lang === "it" ? readListingCache(CACHE_KEYS.usato) : [];
                 if (cached.length > 0) {
                     hasItemsRef.current.usato = true;
                     setUsatoCached(true);
@@ -252,7 +254,7 @@ export default function NoleggioUsato() {
                     triggerMetaFallback();
                 }
             });
-    }, [loadMetaFallback]);
+    }, [loadMetaFallback, lang]);
 
     useEffect(() => {
         let alive = true;

@@ -5,6 +5,7 @@ import { Stars } from "@/components/StarRating";
 import { api, formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
 import { annuncioImg, prezzoLabel, ContattoAzienda, resolveFotoPath } from "@/components/AnnuncioCard";
 import { formatAnnuncioPrice, buildQuickWhatsAppUrl, buildQuickMailtoUrl } from "@/lib/serviceCategories";
 import { BlurImage } from "@/components/BlurImage";
@@ -15,6 +16,7 @@ export default function AnnuncioDettaglio() {
     const { id } = useParams();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const { lang, localizePath } = useLanguage();
     const [a, setA] = useState(null);
     const [error, setError] = useState("");
     const [active, setActive] = useState(0);
@@ -24,7 +26,7 @@ export default function AnnuncioDettaglio() {
         let alive = true;
         const load = async () => {
             try {
-                const { data } = await api.get(`/annunci/${id}`);
+                const { data } = await api.get(`/annunci/${id}`, { params: { lang } });
                 if (alive) setA(data);
             } catch (e) {
                 if (alive) setError(formatApiError(e));
@@ -35,7 +37,7 @@ export default function AnnuncioDettaglio() {
             if (alive) setRecensioni(data || []);
         }).catch(() => {});
         return () => { alive = false; };
-    }, [id]);
+    }, [id, lang]);
 
     const images = a ? (a.foto?.length ? a.foto.map((f) => resolveFotoPath(f.path)).filter(Boolean) : [annuncioImg(a)]) : [];
     const noleggio = !!a && !["vendita", "usato", "marketplace", "nuovo"].includes(String(a.tipo || "").toLowerCase());
@@ -47,7 +49,7 @@ export default function AnnuncioDettaglio() {
     const priceInfo = a ? formatAnnuncioPrice(a) : null;
     const comuneRitiro = a ? (a.comune || a.zona) : null;
     const privato = !!a && (a.venditore_privato || (!a.azienda_id && !a.azienda_nome));
-    const back = noleggio ? "/noleggio" : "/marketplace";
+    const back = localizePath(noleggio ? "/noleggio" : "/marketplace");
 
     const richiedi = () => {
         if (noleggio) {

@@ -32,7 +32,7 @@ function ShopLogo({ name, logoUrl }) {
 
 export default function NegozioPubblico() {
     const { slug } = useParams();
-    const { t, localizePath } = useLanguage();
+    const { t, localizePath, lang } = useLanguage();
     const sm = t?.shopManager ?? getTranslation("it").shopManager;
 
     const [loading, setLoading] = useState(true);
@@ -47,7 +47,7 @@ export default function NegozioPubblico() {
             setError("");
             try {
                 const { data } = await api.get(`/negozi/${encodeURIComponent(slug || "")}`, {
-                    params: { _t: Date.now() },
+                    params: { _t: Date.now(), lang },
                 });
                 if (cancelled) return;
                 setNegozio(data?.negozio || null);
@@ -65,7 +65,7 @@ export default function NegozioPubblico() {
         return () => {
             cancelled = true;
         };
-    }, [slug]);
+    }, [slug, lang]);
 
     useEffect(() => {
         if (typeof document === "undefined") return undefined;

@@ -38,6 +38,7 @@ import { AziendaAvatar, VerifiedBadge, parseAziendaDescrizione } from "@/compone
 import ReviewCard from "@/components/ReviewCard";
 import { AnnuncioCard } from "@/components/AnnuncioCard";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
 import { BlurImage } from "@/components/BlurImage";
@@ -57,6 +58,7 @@ export default function AziendaDettaglio() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const { lang } = useLanguage();
     const [a, setA] = useState(null);
     const [recensioni, setRecensioni] = useState([]);
     const [offerte, setOfferte] = useState([]);
@@ -124,9 +126,17 @@ export default function AziendaDettaglio() {
                 if (alive) setOfferte(Array.isArray(data) ? data : []);
             })
             .catch(() => {});
+        return () => {
+            alive = false;
+        };
+    }, [id]);
+
+    useEffect(() => {
+        if (!id) return undefined;
+        let alive = true;
         Promise.allSettled([
-            api.get(`/annunci?tipo=usato&azienda_id=${encodeURIComponent(id)}&limit=48`),
-            api.get(`/annunci?tipo=noleggio&azienda_id=${encodeURIComponent(id)}&limit=48`),
+            api.get(`/annunci?tipo=usato&azienda_id=${encodeURIComponent(id)}&limit=48`, { params: { lang } }),
+            api.get(`/annunci?tipo=noleggio&azienda_id=${encodeURIComponent(id)}&limit=48`, { params: { lang } }),
         ]).then(([usatoRes, noleggioRes]) => {
             if (!alive) return;
             const extract = (res) => {
@@ -146,7 +156,7 @@ export default function AziendaDettaglio() {
         return () => {
             alive = false;
         };
-    }, [id]);
+    }, [id, lang]);
 
     useEffect(() => {
         if (!wantAutoReview || !verifyTargetId) return undefined;

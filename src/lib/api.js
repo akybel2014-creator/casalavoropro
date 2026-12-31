@@ -68,6 +68,35 @@ api.interceptors.request.use((config) => {
     } catch {
         // Ignore storage errors
     }
+    try {
+        const method = String(config.method || "get").toLowerCase();
+        if (method === "get" && typeof window !== "undefined") {
+            const rawUrl = String(config.url || "");
+            const cleanPath = rawUrl.split("?")[0];
+            const isPublicAnnunciList =
+                cleanPath === "/annunci" ||
+                (cleanPath.startsWith("/annunci/") &&
+                    !cleanPath.startsWith("/annunci/mine") &&
+                    !cleanPath.startsWith("/annunci/meta") &&
+                    !/\/(foto|recensioni|prenotazioni)(\/|$)/.test(cleanPath));
+            const isPublicShop = cleanPath.startsWith("/negozi/");
+            const hasExplicitLang =
+                /[?&](lang|locale)=/i.test(rawUrl) ||
+                Boolean(config.params && (config.params.lang || config.params.locale));
+
+            if ((isPublicAnnunciList || isPublicShop) && !hasExplicitLang) {
+                const pathMatch = String(window.location.pathname || "").match(/^\/(es|en|pt|fr|de)(?:\/|$)/i);
+                const cookieMatch = String(document.cookie || "").match(/(?:^|;\s*)clpro_lang=(es|en|pt|fr|de)(?:;|$)/i);
+                if (pathMatch?.[1]) {
+                    config.params = { ...(config.params || {}), lang: pathMatch[1].toLowerCase() };
+                } else if (cookieMatch?.[1]) {
+                    config.params = { ...(config.params || {}), lang: "it" };
+                }
+            }
+        }
+    } catch {
+        // Ignore language detection errors
+    }
     return config;
 });
 

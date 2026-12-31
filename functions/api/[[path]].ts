@@ -6161,7 +6161,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const azOrderCreated = resolveOrderCreatedAtExpr(schemaMeta, "aziende");
         const scope = await resolveOwnedMercatinoScopeEdge(user, schemaMeta);
         const includeShops = hasOptionalShopColumns(schemaMeta);
-        const runMercMineQuery = (withShops: boolean) => {
+        const runMercMineQuery = (withShops: boolean, orderExpr = mercOrderCreated) => {
           const shopSelect = withShops
             ? `neg.slug::text AS negozio_slug,
                neg.nome::text AS negozio_nome,
@@ -6190,7 +6190,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                  ${shopJoin}
                  WHERE m.owner_id::text = ANY($1::text[])
                     OR m.azienda_id::text = ANY($2::text[])
-                 ORDER BY ${mercOrderCreated} DESC
+                 ORDER BY ${orderExpr} DESC
                  LIMIT 250`,
                 [scope.ownerIds, scope.aziendaIds]
               )
@@ -6204,7 +6204,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                  LEFT JOIN aziende az ON m.azienda_id IS NOT NULL AND az.id::text = m.azienda_id::text
                  ${shopJoin}
                  WHERE m.owner_id::text = ANY($1::text[])
-                 ORDER BY ${mercOrderCreated} DESC
+                 ORDER BY ${orderExpr} DESC
                  LIMIT 250`,
                 [scope.ownerIds]
               );
@@ -6220,8 +6220,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             code === "42P01" ||
             code === "42703" ||
             ((msg.includes("column") || msg.includes("relation")) && msg.includes("does not exist"));
-          if (includeShops && isMissingSchema) {
-            const fallbackMerc = await runMercMineQuery(false);
+          if (isMissingSchema) {
+            const safeOrder = msg.includes("created_at") ? "m.id" : mercOrderCreated;
+            const fallbackMerc = await runMercMineQuery(false, safeOrder);
             mercRows = fallbackMerc.rows;
           } else {
             throw mercErr;
@@ -9021,100 +9022,91 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           return code === "42703" || (msg.includes("column") && msg.includes("does not exist"));
         };
         const now = nowIsoCore();
-        if (existing) {
-          let updatedRow: any = null;
+        const loadNegozioCols = async (): Promise<Set<string>> => {
           try {
-            const { rows } = await edgeQuery(
-              `UPDATE negozi SET
-                 slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
-                 tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10,
-                 ritiro_mano = $11, spedizione = $12, ragione_sociale = $13, azienda_id = $14,
-                 updated_at = $15::timestamptz
-               WHERE owner_id::text = $16 RETURNING *`,
-              [
-                finalSlug,
-                nome,
-                bio,
-                finalLogo,
-                citta,
-                provincia,
-                tipoVenditore,
-                telefono,
-                emailContatto,
-                attivo,
-                finalRitiroMano,
-                finalSpedizione,
-                finalRagioneSociale,
-                finalAziendaId,
-                now,
-                user.id,
-              ]
+            const colRes = await edgeQuery(
+              `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'negozi'`
             );
-            updatedRow = rows[0];
-          } catch (upErr: any) {
-            if (!isMissingColErr(upErr)) throw upErr;
-            const { rows } = await edgeQuery(
-              `UPDATE negozi SET
-                 slug = $1, nome = $2, bio = $3, logo_url = $4, citta = $5, provincia = $6,
-                 tipo_venditore = $7, telefono = $8, email_contatto = $9, attivo = $10, updated_at = $11::timestamptz
-               WHERE owner_id::text = $12 RETURNING *`,
-              [finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now, user.id]
-            );
-            updatedRow = rows[0];
+            return new Set((colRes.rows || []).map((r: any) => String(r?.column_name || "").toLowerCase()).filter(Boolean));
+          } catch {
+            return new Set<string>();
           }
-          return jsonRes({ negozio: mapNegozioRow(updatedRow, false) });
-        }
+        };
+        const execNegozioSave = async (cols: Set<string>, isUpdate: boolean) => {
+          const has = (col: string) => cols.size === 0 || cols.has(col);
+          if (isUpdate) {
+            const entries: Array<[string, string, unknown]> = [
+              ["slug", "", finalSlug],
+              ["nome", "", nome],
+              ["bio", "", bio],
+              ["logo_url", "", finalLogo],
+              ["citta", "", citta],
+              ["provincia", "", provincia],
+              ["tipo_venditore", "", tipoVenditore],
+              ["telefono", "", telefono],
+              ["email_contatto", "", emailContatto],
+              ["attivo", "", attivo],
+            ];
+            if (has("ritiro_mano")) entries.push(["ritiro_mano", "", finalRitiroMano]);
+            if (has("spedizione")) entries.push(["spedizione", "", finalSpedizione]);
+            if (has("ragione_sociale")) entries.push(["ragione_sociale", "", finalRagioneSociale]);
+            if (has("azienda_id")) entries.push(["azienda_id", "", finalAziendaId]);
+            if (has("updated_at")) entries.push(["updated_at", "::timestamptz", now]);
+            const setSql = entries.map(([col, cast], i) => `${col} = $${i + 1}${cast}`).join(", ");
+            const params = [...entries.map(([, , val]) => val), user.id];
+            const { rows } = await edgeQuery(
+              `UPDATE negozi SET ${setSql} WHERE owner_id::text = $${entries.length + 1} RETURNING *`,
+              params
+            );
+            return rows[0];
+          }
+          const entries: Array<[string, string, unknown]> = [
+            ["id", "", newUuidOrHex()],
+            ["owner_id", "", user.id],
+            ["slug", "", finalSlug],
+            ["nome", "", nome],
+            ["bio", "", bio],
+            ["logo_url", "", finalLogo],
+            ["citta", "", citta],
+            ["provincia", "", provincia],
+            ["tipo_venditore", "", tipoVenditore],
+            ["telefono", "", telefono],
+            ["email_contatto", "", emailContatto],
+            ["attivo", "", attivo],
+          ];
+          if (has("ritiro_mano")) entries.push(["ritiro_mano", "", finalRitiroMano]);
+          if (has("spedizione")) entries.push(["spedizione", "", finalSpedizione]);
+          if (has("ragione_sociale")) entries.push(["ragione_sociale", "", finalRagioneSociale]);
+          if (has("azienda_id")) entries.push(["azienda_id", "", finalAziendaId]);
+          if (has("created_at")) entries.push(["created_at", "::timestamptz", now]);
+          if (has("updated_at")) entries.push(["updated_at", "::timestamptz", now]);
+          const colSql = entries.map(([col]) => col).join(", ");
+          const valSql = entries.map(([, cast], i) => `$${i + 1}${cast}`).join(", ");
+          const { rows } = await edgeQuery(
+            `INSERT INTO negozi (${colSql}) VALUES (${valSql}) RETURNING *`,
+            entries.map(([, , val]) => val)
+          );
+          return rows[0];
+        };
 
-        let insertedRow: any = null;
+        const isUpdate = Boolean(existing);
+        let negozioCols = await loadNegozioCols();
+        let savedRow: any = null;
         try {
-          const { rows } = await edgeQuery(
-            `INSERT INTO negozi (
-               id, owner_id, slug, nome, bio, logo_url, citta, provincia,
-               tipo_venditore, telefono, email_contatto, attivo,
-               ritiro_mano, spedizione, ragione_sociale, azienda_id,
-               created_at, updated_at
-             ) VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8,
-               $9, $10, $11, $12,
-               $13, $14, $15, $16,
-               $17::timestamptz, $17::timestamptz
-             ) RETURNING *`,
-            [
-              newUuidOrHex(),
-              user.id,
-              finalSlug,
-              nome,
-              bio,
-              finalLogo,
-              citta,
-              provincia,
-              tipoVenditore,
-              telefono,
-              emailContatto,
-              attivo,
-              finalRitiroMano,
-              finalSpedizione,
-              finalRagioneSociale,
-              finalAziendaId,
-              now,
-            ]
-          );
-          insertedRow = rows[0];
-        } catch (insErr: any) {
-          if (!isMissingColErr(insErr)) throw insErr;
-          const { rows } = await edgeQuery(
-            `INSERT INTO negozi (
-               id, owner_id, slug, nome, bio, logo_url, citta, provincia,
-               tipo_venditore, telefono, email_contatto, attivo, created_at, updated_at
-             ) VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8,
-               $9, $10, $11, $12, $13::timestamptz, $13::timestamptz
-             ) RETURNING *`,
-            [newUuidOrHex(), user.id, finalSlug, nome, bio, finalLogo, citta, provincia, tipoVenditore, telefono, emailContatto, attivo, now]
-          );
-          insertedRow = rows[0];
+          savedRow = await execNegozioSave(negozioCols, isUpdate);
+        } catch (saveErr: any) {
+          if (!isMissingColErr(saveErr)) throw saveErr;
+          await ensureNeonSchemaEdge(true).catch(() => {});
+          negozioCols = await loadNegozioCols();
+          if (negozioCols.size === 0) {
+            negozioCols = new Set([
+              "id", "owner_id", "slug", "nome", "bio", "logo_url", "citta",
+              "provincia", "tipo_venditore", "telefono", "email_contatto", "attivo",
+            ]);
+          }
+          savedRow = await execNegozioSave(negozioCols, isUpdate);
         }
-        return jsonRes({ negozio: mapNegozioRow(insertedRow, false) }, 201);
+        return jsonRes({ negozio: mapNegozioRow(savedRow, false) }, isUpdate ? 200 : 201);
       }
     }
 
@@ -9168,40 +9160,55 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         }
       }
 
-      const { rows: prodRows } = await edgeQuery(
-        `SELECT m.*,
-                COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
-                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS email_contatto,
-                COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS azienda_email,
-                $4::text AS negozio_slug,
-                $5::text AS negozio_nome,
-                $6::text AS negozio_logo_url,
-                $7::text AS negozio_tipo_venditore,
-                $8::text AS negozio_citta,
-                $9::text AS negozio_provincia
-         FROM mercatino m
-         WHERE (
-           m.owner_id::text = $1
-           OR (cardinality($10::text[]) > 0 AND m.azienda_id::text = ANY($10::text[]))
-         )
-           AND COALESCE(m.attivo, TRUE) = TRUE
-           AND COALESCE(m.disponibile, TRUE) = TRUE
-           AND COALESCE(m.venduto, FALSE) = FALSE
-         ORDER BY ${mercOrderCreated} DESC
-         LIMIT 200`,
-        [
-          shopOwnerId,
-          String(shop.telefono || ""),
-          String(shop.email_contatto || ""),
-          shopMeta.slug,
-          shopMeta.nome,
-          shopMeta.logoUrl,
-          shopMeta.tipoVenditore,
-          shopMeta.citta,
-          shopMeta.provincia,
-          ownerAziendaIds,
-        ]
-      );
+      const runShopMercQuery = (orderExpr: string) =>
+        edgeQuery(
+          `SELECT m.*,
+                  COALESCE(NULLIF(BTRIM(m.telefono_whatsapp), ''), NULLIF(BTRIM(m.contatto_telefono), ''), $2, '')::text AS telefono_whatsapp,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS email_contatto,
+                  COALESCE(NULLIF(BTRIM(m.email_contatto), ''), $3, '')::text AS azienda_email,
+                  $4::text AS negozio_slug,
+                  $5::text AS negozio_nome,
+                  $6::text AS negozio_logo_url,
+                  $7::text AS negozio_tipo_venditore,
+                  $8::text AS negozio_citta,
+                  $9::text AS negozio_provincia
+           FROM mercatino m
+           WHERE (
+             m.owner_id::text = $1
+             OR (cardinality($10::text[]) > 0 AND m.azienda_id::text = ANY($10::text[]))
+           )
+             AND COALESCE(m.attivo, TRUE) = TRUE
+             AND COALESCE(m.disponibile, TRUE) = TRUE
+             AND COALESCE(m.venduto, FALSE) = FALSE
+           ORDER BY ${orderExpr} DESC
+           LIMIT 200`,
+          [
+            shopOwnerId,
+            String(shop.telefono || ""),
+            String(shop.email_contatto || ""),
+            shopMeta.slug,
+            shopMeta.nome,
+            shopMeta.logoUrl,
+            shopMeta.tipoVenditore,
+            shopMeta.citta,
+            shopMeta.provincia,
+            ownerAziendaIds,
+          ]
+        );
+      let prodRows: any[] = [];
+      try {
+        const shopMercRes = await runShopMercQuery(mercOrderCreated);
+        prodRows = shopMercRes.rows;
+      } catch (shopMercErr: any) {
+        const code = String(shopMercErr?.code || shopMercErr?.pgCode || shopMercErr?.sourceError?.code || "").toUpperCase();
+        const msg = String(shopMercErr?.message || "").toLowerCase();
+        if (code === "42703" && msg.includes("created_at")) {
+          const fallbackRes = await runShopMercQuery("m.id");
+          prodRows = fallbackRes.rows;
+        } else {
+          throw shopMercErr;
+        }
+      }
       const mercItems = prodRows.map((r: any) => mapMercatinoRow(r, true));
 
       let pmItems: any[] = [];

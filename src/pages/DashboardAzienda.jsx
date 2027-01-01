@@ -33,12 +33,22 @@ import RichiestaFotoGallery from "@/components/RichiestaFotoGallery";
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
 
 // Box arancione d'azione rapida: sfondo scuro profondo, testo bianco, bordo arancione pieno.
-function HubBox({ to, testid, Icon, title, desc }) {
+function HubBox({ to, testid, Icon, title, desc, badge }) {
     const cls =
-        "group rounded-2xl border-2 border-brand p-6 sm:p-7 text-left shadow-lg shadow-brand/5 transition-colors hover:bg-brand/10";
+        "group relative rounded-2xl border-2 border-brand p-6 sm:p-7 text-left shadow-lg shadow-brand/5 transition-colors hover:bg-brand/10";
     const inner = (
         <>
-            <Icon className="h-8 w-8 text-brand" />
+            <div className="flex items-start justify-between gap-2">
+                <Icon className="h-8 w-8 text-brand" />
+                {Number(badge) > 0 && (
+                    <span
+                        data-testid={`${testid}-badge`}
+                        className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-md bg-brand px-2 text-xs font-bold text-white"
+                    >
+                        {badge}
+                    </span>
+                )}
+            </div>
             <p className="mt-4 font-display font-bold text-white text-lg sm:text-xl leading-tight">{title}</p>
             <p className="mt-1 text-sm text-slate-300">{desc}</p>
         </>
@@ -143,7 +153,7 @@ export default function DashboardAzienda() {
         if (!user?.id || user.role !== "azienda") return;
         const [mRes, fRes, uRes] = await Promise.allSettled([
             api.get("/aziende/mine"),
-            api.get("/richieste/feed"),
+            api.get("/aziende/me/richieste"),
             api.get("/chat/unread-count"),
         ]);
 
@@ -510,6 +520,14 @@ export default function DashboardAzienda() {
                         <HubBox to="/dashboard/profilo" testid="box-profilo" Icon={Building2} title="Profilo Aziendale" desc="Dati ditta, galleria foto, verifica ed emergenze" />
                         <HubBox to="/dashboard/annunci" testid="box-annunci" Icon={Truck} title="I Miei Annunci" desc="Gestisci le tue inserzioni di lavoro, usato e noleggio" />
                         <HubBox to="/dashboard/preferiti" testid="box-preferiti" Icon={Heart} title="Preferiti" desc="Gli annunci di noleggio e usato che hai salvato" />
+                        <HubBox
+                            to="/dashboard/richieste"
+                            testid="box-richieste-preventivo"
+                            Icon={Briefcase}
+                            title="Richieste di Preventivo"
+                            desc="Visualizza le richieste compatibili e invia preventivi"
+                            badge={Array.isArray(feed) ? feed.filter((r) => !r.risposto && r.stato !== "chiusa").length : 0}
+                        />
                     </div>
                 )}
 
@@ -528,37 +546,91 @@ export default function DashboardAzienda() {
                     )}
 
                     {section === "richieste" && (<div className="mt-6 space-y-4" data-testid="azienda-leads-list">
-                        {feed && feed.length === 0 && (
-                            <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center">
-                                <Briefcase className="h-10 w-10 text-slate-500 mx-auto" />
-                                <h3 className="mt-4 font-display font-bold text-white text-lg">Nessuna richiesta aperta nella tua zona</h3>
-                                <p className="mt-1 text-sm text-slate-400">Le richieste della tua categoria appariranno qui. Aggiorna le categorie nel profilo per riceverne di piu.</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                            <div>
+                                <h2 className="font-display text-xl font-bold text-white">Richieste di Preventivo</h2>
+                                <p className="text-xs sm:text-sm text-slate-400">
+                                    Richieste aperte compatibili con categorie e zone della tua azienda.
+                                </p>
+                            </div>
+                            {Array.isArray(feed) && (
+                                <span className="rounded-md border border-brand/40 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand">
+                                    {feed.filter((r) => !r.risposto && r.stato !== "chiusa").length} aperte
+                                </span>
+                            )}
+                        </div>
+                        {feed === null && (
+                            <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#101726] p-10 text-slate-300">
+                                <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-brand" />
+                                <span className="text-sm">Caricamento richieste…</span>
                             </div>
                         )}
-                        {feed && feed.map((r) => (
-                            <div key={r.id} className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-7" data-testid={`lead-card-${r.id}`}>
+                        {feed && feed.length === 0 && (
+                            <div className="rounded-2xl border border-white/10 bg-[#101726] p-10 text-center">
+                                <Briefcase className="h-9 w-9 text-slate-500 mx-auto" />
+                                <h3 className="mt-4 font-display font-bold text-white text-lg">Nessuna richiesta aperta nella tua zona</h3>
+                                <p className="mt-1 text-sm text-slate-400">Le richieste compatibili con categorie e zone della tua azienda appariranno qui.</p>
+                            </div>
+                        )}
+                        {feed && feed.map((r) => {
+                            const formattedDate = r.created_at
+                                ? new Date(r.created_at).toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" })
+                                : "";
+                            const statusLabel = r.risposto
+                                ? "Preventivo inviato"
+                                : r.stato === "chiusa"
+                                  ? "Chiusa"
+                                  : r.stato === "in_lavorazione"
+                                    ? "In lavorazione"
+                                    : "Aperta";
+                            const zonaLabel = r.zona || [r.comune, r.provincia].filter(Boolean).join(" ");
+                            return (
+                            <div key={r.id} className="rounded-2xl border border-white/10 bg-[#101726] p-6" data-testid={`lead-card-${r.id}`}>
                                 <div className="flex flex-wrap items-start justify-between gap-3">
-                                    <div>
-                                        <h3 className="font-display font-bold text-white text-lg">
-                                            {r.titolo}
-                                            {r.urgente && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white align-middle"><Siren className="h-3 w-3 inline" /> URGENTE</span>}
-                                        </h3>
-                                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-                                            <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-brand" /> {r.zona}</span>
-                                            <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5">{r.categoria}</span>
-                                            {r.sottocategoria && (
-                                                <span className="rounded-full bg-brand/15 border border-brand/30 px-2 py-0.5 text-brand">{r.sottocategoria}</span>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <h3 className="font-display font-bold text-white text-lg">
+                                                {r.titolo}
+                                            </h3>
+                                            {r.urgente && (
+                                                <span className="inline-flex items-center gap-1 rounded-md bg-brand px-2 py-0.5 text-[11px] font-bold text-white">
+                                                    <Siren className="h-3 w-3 inline" /> URGENTE
+                                                </span>
                                             )}
+                                            <span
+                                                data-testid={`lead-status-${r.id}`}
+                                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                                    r.risposto
+                                                        ? "border-brand/40 bg-brand/15 text-brand"
+                                                        : r.stato === "chiusa"
+                                                          ? "border-white/15 bg-white/5 text-slate-400"
+                                                          : "border-white/15 bg-[#070B14] text-slate-200"
+                                                }`}
+                                            >
+                                                {statusLabel}
+                                            </span>
+                                        </div>
+                                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400">
+                                            {zonaLabel && (
+                                                <span className="flex items-center gap-1 text-slate-300">
+                                                    <MapPin className="h-3.5 w-3.5 text-brand" /> {zonaLabel}
+                                                </span>
+                                            )}
+                                            <span className="rounded-md bg-[#070B14] border border-white/10 px-2 py-0.5 text-slate-300">{r.categoria}</span>
+                                            {r.sottocategoria && (
+                                                <span className="rounded-md bg-brand/10 border border-brand/30 px-2 py-0.5 text-brand">{r.sottocategoria}</span>
+                                            )}
+                                            {formattedDate && <span>{formattedDate}</span>}
                                             {r.budget && <span>Budget: {r.budget}</span>}
                                             <span>Cliente: {r.client_name}</span>
                                             {r.client_verified && (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                                                    <ShieldCheck className="h-3 w-3" /> Privato verificato
+                                                <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/15 px-2 py-0.5 text-[11px] font-medium text-slate-200">
+                                                    <ShieldCheck className="h-3 w-3 text-brand" /> Verificato
                                                 </span>
                                             )}
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-2 shrink-0">
                                         {r.risposto && r.risposta_id && (
                                             <>
                                                 <ChatDialog rispostaId={r.risposta_id} titolo={r.titolo} counterpart={r.client_name} senderRole="azienda" />
@@ -570,8 +642,8 @@ export default function DashboardAzienda() {
                                             </>
                                         )}
                                         {r.risposto ? (
-                                            <span className="rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-semibold px-3 py-1.5" data-testid={`lead-responded-${r.id}`}>
-                                                <Check className="h-3.5 w-3.5 inline mr-1" /> Preventivo inviato
+                                            <span className="inline-flex items-center rounded-lg border border-brand/40 bg-brand/15 text-brand text-xs font-semibold px-3 py-1.5" data-testid={`lead-responded-${r.id}`}>
+                                                <Check className="h-3.5 w-3.5 mr-1" /> Preventivo inviato
                                             </span>
                                         ) : (
                                             <RispondiDialog richiesta={r} onDone={load} />
@@ -581,7 +653,8 @@ export default function DashboardAzienda() {
                                 <p className="mt-3 text-sm text-slate-300 leading-relaxed">{r.descrizione}</p>
                                 <RichiestaFotoGallery foto={r.foto} titolo={r.titolo} />
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>)}
 
                     {section === "profilo" && (<div className="mt-6 space-y-6">

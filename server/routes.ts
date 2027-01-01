@@ -67,10 +67,14 @@ import {
   isCompanyProfiloRow,
   isIntegerColumn,
   isJsonColumn,
+  QUOTES_DASHBOARD_LINK,
+  buildPreventivoFromRichiestaCore,
+  getNotificationDedupeModeCore,
   isNeonConfigured,
   isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
+  isValidUuid,
   validateAndNormalizeRegistrationPhoneCore,
   mapAziendaRow,
   mapCompanyReviewRow,
@@ -85,6 +89,7 @@ import {
   mapProfiloToAziendaFallback,
   mapRichiestaRow,
   mapRispostaRow,
+  matchesAziendaZoneCore,
   mergeAziendeWithProfiliFallback,
   neonQuery,
   neonQueryRaw,
@@ -111,6 +116,7 @@ import {
   parseImportPayload,
   parsePlatformReviewInputCore,
   parseReviewRatingValue,
+  parseZonaComuneProvinciaCore,
   resolveAnnuncioCategoryCore,
   resolveAziendaLocaleAndCountryCore,
   resolveOrderCreatedAtExpr,
@@ -662,13 +668,352 @@ async function findDuplicateMercatinoExpress(opts: {
 }
 
 async function notifyPersistent(userId: string, titolo: string, testo: string, link = "") {
-  notify(userId, titolo, testo, link);
-  if (isNeonConfigured() && userId) {
-    await neonQuery(
-      `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
-       VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
-      [newUuidOrHex(), userId, titolo, testo, link]
-    ).catch(() => {});
+  const cleanUserId = String(userId || "").trim();
+  const cleanTitolo = String(titolo || "").trim();
+  const cleanTesto = String(testo || "").trim();
+  if (!cleanUserId) return;
+
+  const dedupeMode = getNotificationDedupeModeCore(cleanTitolo);
+  const titleLow = cleanTitolo.toLowerCase();
+  const textLow = cleanTesto.toLowerCase();
+
+  if (dedupeMode) {
+    const dupMem = db.notifiche.some(
+      (n) =>
+        String(n.user_id || "") === cleanUserId &&
+        String(n.titolo || "").trim().toLowerCase() === titleLow &&
+        (dedupeMode === "permanent" || String(n.testo || "").trim().toLowerCase() === textLow)
+    );
+    if (!dupMem) {
+      notify(cleanUserId, cleanTitolo, cleanTesto, link);
+    }
+  } else {
+    notify(cleanUserId, cleanTitolo, cleanTesto, link);
+  }
+
+  if (isNeonConfigured()) {
+    try {
+      if (dedupeMode === "permanent") {
+        const dupRes = await neonQuery(
+          `SELECT 1 FROM notifiche
+           WHERE user_id::text = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+           LIMIT 1`,
+          [cleanUserId, cleanTitolo]
+        );
+        if (dupRes.rows.length > 0) return;
+      } else if (dedupeMode === "by_text") {
+        const dupRes = await neonQuery(
+          `SELECT 1 FROM notifiche
+           WHERE user_id::text = $1
+             AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+             AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))
+           LIMIT 1`,
+          [cleanUserId, cleanTitolo, cleanTesto]
+        );
+        if (dupRes.rows.length > 0) return;
+      }
+      await neonQuery(
+        `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
+         VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
+        [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+      );
+    } catch {
+      // Non bloccare il flusso chiamante se la notifica fallisce
+    }
+  }
+}
+
+async function insertPreventivoFromRichiestaPersistent(input: {
+  richiesta_id?: string | null;
+  utente_id?: string | null;
+  azienda_id?: string | null;
+  titolo?: string | null;
+  client_name?: string | null;
+  categoria?: string | null;
+  sottocategoria?: string | null;
+  zona?: string | null;
+  comune?: string | null;
+  provincia?: string | null;
+  budget?: unknown;
+  descrizione?: string | null;
+  foto?: unknown;
+}) {
+  if (!isNeonConfigured()) return;
+  try {
+    const colRes = await neonQuery(
+      `SELECT column_name, data_type, udt_name, column_default
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'preventivi'`
+    );
+    const cols = new Map<string, { dataType: string; udtName: string; hasDefault: boolean }>();
+    for (const r of colRes.rows) {
+      const name = String(r?.column_name || "").trim().toLowerCase();
+      if (!name) continue;
+      cols.set(name, {
+        dataType: String(r?.data_type || "").toLowerCase(),
+        udtName: String(r?.udt_name || "").toLowerCase(),
+        hasDefault: r?.column_default !== null && r?.column_default !== undefined,
+      });
+    }
+    if (cols.size === 0) {
+      console.warn("[preventivi] tabella public.preventivi non trovata; sincronizzazione saltata.");
+      return;
+    }
+
+    const mapped = buildPreventivoFromRichiestaCore(input);
+
+    const execInsert = async (clienteVal: string | null, aziendaVal: string | null) => {
+      const entries: Array<[string, string, unknown]> = [];
+      const idMeta = cols.get("id");
+      if (idMeta && !idMeta.hasDefault) {
+        const nextId = isValidUuid(input.richiesta_id) ? String(input.richiesta_id).trim() : newUuidOrHex();
+        entries.push(["id", idMeta.udtName === "uuid" ? "::uuid" : "", nextId]);
+      }
+      if (cols.has("oggetto")) {
+        entries.push(["oggetto", "", mapped.oggetto]);
+      }
+      const clienteMeta = cols.get("cliente_id");
+      if (clienteMeta) {
+        const safeCliente = clienteVal && isValidUuid(clienteVal) ? clienteVal : null;
+        entries.push(["cliente_id", clienteMeta.udtName === "uuid" ? "::uuid" : "", safeCliente]);
+      }
+      const azMeta = cols.get("azienda_id");
+      if (azMeta) {
+        const safeAz =
+          aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null;
+        entries.push(["azienda_id", azMeta.udtName === "uuid" ? "::uuid" : "", safeAz]);
+      }
+      const dettagliMeta = cols.get("dettagli");
+      if (dettagliMeta) {
+        const isJson =
+          dettagliMeta.udtName === "jsonb" ||
+          dettagliMeta.udtName === "json" ||
+          dettagliMeta.dataType.includes("json");
+        entries.push(["dettagli", isJson ? "::jsonb" : "", JSON.stringify(mapped.dettagli)]);
+      }
+      const totaleMeta = cols.get("totale");
+      if (totaleMeta) {
+        const isNum =
+          totaleMeta.dataType.includes("numeric") ||
+          totaleMeta.dataType.includes("double") ||
+          totaleMeta.dataType.includes("real") ||
+          totaleMeta.dataType.includes("integer");
+        entries.push(["totale", isNum ? "::numeric" : "", mapped.totale]);
+      }
+      if (cols.has("stato")) {
+        entries.push(["stato", "", mapped.stato]);
+      }
+      const createdMeta = cols.get("created_at");
+      if (createdMeta && !createdMeta.hasDefault) {
+        entries.push(["created_at", "::timestamptz", nowIso()]);
+      }
+      if (entries.length === 0) return;
+
+      const colSql = entries.map(([col]) => col).join(", ");
+      const valSql = entries.map(([, cast], idx) => `$${idx + 1}${cast}`).join(", ");
+      await neonQuery(
+        `INSERT INTO public.preventivi (${colSql}) VALUES (${valSql})`,
+        entries.map(([, , val]) => val)
+      );
+    };
+
+    try {
+      await execInsert(mapped.cliente_id, mapped.azienda_id);
+    } catch (firstErr: any) {
+      const code = String(firstErr?.code || firstErr?.pgCode || firstErr?.sourceError?.code || "").toUpperCase();
+      const msg = String(firstErr?.message || "").toLowerCase();
+      if (code === "23503" || code === "22P02") {
+        const dropCliente = msg.includes("cliente");
+        await execInsert(dropCliente ? null : mapped.cliente_id, null);
+      } else {
+        throw firstErr;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[preventivi] sincronizzazione da richieste non riuscita:", sanitizePgError(err, "errore DB"));
+  }
+}
+
+async function upsertPreventivoFromRispostaPersistent(input: {
+  richiesta_id: string;
+  risposta_id: string;
+  azienda_id: string;
+  azienda_nome: string;
+  cliente_id: string;
+  titolo: string;
+  categoria?: string;
+  sottocategoria?: string;
+  zona?: string;
+  client_name?: string;
+  descrizione?: string;
+  foto?: unknown;
+  budget?: unknown;
+  prezzo: number;
+  durata_giorni: number;
+  messaggio: string;
+}) {
+  if (!isNeonConfigured()) return;
+  try {
+    const colRes = await neonQuery(
+      `SELECT column_name, data_type, udt_name, column_default
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'preventivi'`
+    );
+    const cols = new Map<string, { dataType: string; udtName: string; hasDefault: boolean }>();
+    for (const r of colRes.rows) {
+      const name = String(r?.column_name || "").trim().toLowerCase();
+      if (!name) continue;
+      cols.set(name, {
+        dataType: String(r?.data_type || "").toLowerCase(),
+        udtName: String(r?.udt_name || "").toLowerCase(),
+        hasDefault: r?.column_default !== null && r?.column_default !== undefined,
+      });
+    }
+    if (cols.size === 0) return;
+
+    const loc = parseZonaComuneProvinciaCore(input.zona);
+    const dettagliObj = {
+      richiesta_id: input.richiesta_id,
+      risposta_id: input.risposta_id,
+      azienda_nome: input.azienda_nome,
+      categoria: String(input.categoria || "").trim(),
+      sottocategoria: String(input.sottocategoria || "").trim(),
+      comune: loc.comune,
+      provincia: loc.provincia,
+      zona: loc.zona,
+      budget: input.budget === null || input.budget === undefined ? "" : String(input.budget).trim(),
+      client_name: String(input.client_name || "").trim(),
+      descrizione: String(input.descrizione || "").trim(),
+      foto: Array.isArray(input.foto) ? input.foto : [],
+      durata_giorni: input.durata_giorni,
+      messaggio: input.messaggio,
+    };
+    const safeCliente = isValidUuid(input.cliente_id) ? input.cliente_id.trim() : null;
+    const oggetto = String(input.titolo || "Preventivo").trim().slice(0, 240);
+    const azMeta = cols.get("azienda_id");
+    const isJsonDettagli = (() => {
+      const dm = cols.get("dettagli");
+      return Boolean(dm && (dm.udtName === "jsonb" || dm.udtName === "json" || dm.dataType.includes("json")));
+    })();
+    const isNumTotale = (() => {
+      const tm = cols.get("totale");
+      return Boolean(
+        tm &&
+          (tm.dataType.includes("numeric") ||
+            tm.dataType.includes("double") ||
+            tm.dataType.includes("real") ||
+            tm.dataType.includes("integer"))
+      );
+    })();
+
+    let existingId: string | null = null;
+    let existingDettagli: Record<string, any> = {};
+    if (cols.has("id") && isJsonDettagli) {
+      const lookupRes = await neonQuery(
+        `SELECT id::text AS id, dettagli, ${cols.has("azienda_id") ? "azienda_id::text AS azienda_id" : "NULL::text AS azienda_id"}
+         FROM public.preventivi
+         WHERE dettagli->>'richiesta_id' = $1
+         ${cols.has("azienda_id") ? "AND (azienda_id::text = $2 OR azienda_id IS NULL)" : ""}
+         ORDER BY ${cols.has("azienda_id") ? "(azienda_id::text = $2) DESC," : ""} id DESC
+         LIMIT 1`,
+        cols.has("azienda_id") ? [input.richiesta_id, input.azienda_id] : [input.richiesta_id]
+      ).catch(() => ({ rows: [] as any[] }));
+      if (lookupRes.rows[0]?.id) {
+        existingId = String(lookupRes.rows[0].id);
+        const parsedPrev = normalizeJsonb(lookupRes.rows[0].dettagli, {}, "object");
+        if (parsedPrev && typeof parsedPrev === "object" && !Array.isArray(parsedPrev)) {
+          existingDettagli = parsedPrev as Record<string, any>;
+        }
+      }
+    }
+    const mergedDettagli = { ...existingDettagli, ...dettagliObj };
+
+    const execSave = async (clienteVal: string | null, aziendaVal: string | null) => {
+      if (existingId && cols.has("id")) {
+        const sets: string[] = [];
+        const params: unknown[] = [];
+        let idx = 1;
+        if (cols.has("oggetto")) {
+          sets.push(`oggetto = $${idx++}`);
+          params.push(oggetto);
+        }
+        const cm = cols.get("cliente_id");
+        if (cm) {
+          sets.push(`cliente_id = $${idx++}${cm.udtName === "uuid" ? "::uuid" : ""}`);
+          params.push(clienteVal && isValidUuid(clienteVal) ? clienteVal : null);
+        }
+        if (azMeta) {
+          sets.push(`azienda_id = $${idx++}${azMeta.udtName === "uuid" ? "::uuid" : ""}`);
+          params.push(aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null);
+        }
+        if (cols.has("dettagli")) {
+          sets.push(`dettagli = $${idx++}${isJsonDettagli ? "::jsonb" : ""}`);
+          params.push(JSON.stringify(mergedDettagli));
+        }
+        if (cols.has("totale")) {
+          sets.push(`totale = $${idx++}${isNumTotale ? "::numeric" : ""}`);
+          params.push(input.prezzo);
+        }
+        if (cols.has("stato")) {
+          sets.push(`stato = $${idx++}`);
+          params.push("inviato");
+        }
+        if (cols.has("updated_at")) {
+          sets.push(`updated_at = NOW()`);
+        }
+        if (sets.length === 0) return;
+        params.push(existingId);
+        await neonQuery(`UPDATE public.preventivi SET ${sets.join(", ")} WHERE id::text = $${idx}`, params);
+        return;
+      }
+
+      const entries: Array<[string, string, unknown]> = [];
+      const idMeta = cols.get("id");
+      if (idMeta && !idMeta.hasDefault) {
+        entries.push(["id", idMeta.udtName === "uuid" ? "::uuid" : "", newUuidOrHex()]);
+      }
+      if (cols.has("oggetto")) entries.push(["oggetto", "", oggetto]);
+      const cm = cols.get("cliente_id");
+      if (cm) {
+        entries.push(["cliente_id", cm.udtName === "uuid" ? "::uuid" : "", clienteVal && isValidUuid(clienteVal) ? clienteVal : null]);
+      }
+      if (azMeta) {
+        entries.push([
+          "azienda_id",
+          azMeta.udtName === "uuid" ? "::uuid" : "",
+          aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null,
+        ]);
+      }
+      if (cols.has("dettagli")) {
+        entries.push(["dettagli", isJsonDettagli ? "::jsonb" : "", JSON.stringify(mergedDettagli)]);
+      }
+      if (cols.has("totale")) {
+        entries.push(["totale", isNumTotale ? "::numeric" : "", input.prezzo]);
+      }
+      if (cols.has("stato")) entries.push(["stato", "", "inviato"]);
+      const createdMeta = cols.get("created_at");
+      if (createdMeta && !createdMeta.hasDefault) {
+        entries.push(["created_at", "::timestamptz", nowIso()]);
+      }
+      if (entries.length === 0) return;
+      const colSql = entries.map(([col]) => col).join(", ");
+      const valSql = entries.map(([, cast], i) => `$${i + 1}${cast}`).join(", ");
+      await neonQuery(`INSERT INTO public.preventivi (${colSql}) VALUES (${valSql})`, entries.map(([, , v]) => v));
+    };
+
+    try {
+      await execSave(safeCliente, input.azienda_id);
+    } catch (firstErr: any) {
+      const code = String(firstErr?.code || firstErr?.pgCode || firstErr?.sourceError?.code || "").toUpperCase();
+      const msg = String(firstErr?.message || "").toLowerCase();
+      if (code === "23503" || code === "22P02") {
+        await execSave(msg.includes("cliente") ? null : safeCliente, null);
+      } else {
+        throw firstErr;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[preventivi] aggiornamento da risposta non riuscito:", sanitizePgError(err, "errore DB"));
   }
 }
 
@@ -3355,7 +3700,7 @@ apiRouter.get("/aziende/:azienda_id/offerte-lavoro", async (req, res) => {
 // ---------- RICHIESTE, PREVENTIVI, RECENSIONI & CHAT ----------
 
 apiRouter.post("/richieste", requireRoles("privato"), upload.array("files", 6), async (req: AuthedRequest, res) => {
-  let { titolo, categoria, sottocategoria, zona, budget, descrizione, urgente = false, foto_base64 } = req.body || {};
+  let { titolo, categoria, sottocategoria, zona, comune, provincia, azienda_id, budget, descrizione, urgente = false, foto_base64 } = req.body || {};
 
   categoria = String(categoria || "").trim();
   if (!categoria || categoria.length < 2) {
@@ -3477,34 +3822,71 @@ apiRouter.post("/richieste", requireRoles("privato"), upload.array("files", 6), 
           doc.created_at,
         ]
       );
+      const explicitAzRaw = String(azienda_id || "").trim();
+      let targetAziendaId: string | null = null;
+      if (explicitAzRaw) {
+        const azCheck = await neonQuery(
+          `SELECT id::text AS id FROM aziende WHERE id::text = $1 AND COALESCE(suspended, FALSE) = FALSE LIMIT 1`,
+          [explicitAzRaw]
+        ).catch(() => ({ rows: [] as any[] }));
+        targetAziendaId = azCheck.rows[0]?.id ? String(azCheck.rows[0].id) : null;
+      }
+
       const azRes = await neonQuery(
-        `SELECT owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
+        `SELECT id::text AS id, owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
       );
-      for (const a of azRes.rows) {
-        if (
-          matchesAziendaCategory(
-            normalizeTextArray(a.categorie),
-            doc.categoria,
-            normalizeTextArray(a.sottocategorie),
-            doc.sottocategoria || ""
-          )
-        ) {
-          await notifyPersistent(
-            String(a.owner_id),
-            doc.urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
-            `${req.user!.name} cerca: ${doc.titolo} (${doc.zona})${doc.foto.length > 0 ? ` · ${doc.foto.length} foto allegate` : ""}`,
-            "/dashboard"
-          );
-        }
+      const matchedAz = azRes.rows.filter((a) =>
+        matchesAziendaCategory(
+          normalizeTextArray(a.categorie),
+          doc.categoria,
+          normalizeTextArray(a.sottocategorie),
+          doc.sottocategoria || ""
+        )
+      );
+      if (!targetAziendaId && matchedAz.length === 1 && matchedAz[0]?.id) {
+        targetAziendaId = String(matchedAz[0].id);
+      }
+
+      await insertPreventivoFromRichiestaPersistent({
+        richiesta_id: doc.id,
+        utente_id: doc.client_id,
+        azienda_id: targetAziendaId,
+        titolo: doc.titolo,
+        client_name: doc.client_name,
+        categoria: doc.categoria,
+        sottocategoria: doc.sottocategoria,
+        zona: doc.zona,
+        comune: comune ? String(comune).trim() : "",
+        provincia: provincia ? String(provincia).trim() : "",
+        budget: doc.budget,
+        descrizione: doc.descrizione,
+        foto: doc.foto,
+      });
+
+      const notifiedOwners = new Set<string>();
+      for (const a of matchedAz) {
+        const ownerId = String(a.owner_id || "").trim();
+        if (!ownerId || notifiedOwners.has(ownerId)) continue;
+        notifiedOwners.add(ownerId);
+        await notifyPersistent(
+          ownerId,
+          doc.urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
+          `${req.user!.name} cerca: ${doc.titolo} (${doc.zona})${doc.foto.length > 0 ? ` · ${doc.foto.length} foto allegate` : ""}`,
+          QUOTES_DASHBOARD_LINK
+        );
       }
     } else {
+      const notifiedOwners = new Set<string>();
       for (const a of db.aziende) {
         if (matchesAziendaCategory(a.categorie, doc.categoria, a.sottocategorie || [], doc.sottocategoria || "")) {
+          const ownerId = String(a.owner_id || "").trim();
+          if (!ownerId || notifiedOwners.has(ownerId)) continue;
+          notifiedOwners.add(ownerId);
           notify(
-            a.owner_id,
+            ownerId,
             doc.urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
             `${req.user!.name} cerca: ${doc.titolo} (${doc.zona})${doc.foto.length > 0 ? ` · ${doc.foto.length} foto allegate` : ""}`,
-            "/dashboard"
+            QUOTES_DASHBOARD_LINK
           );
         }
       }
@@ -3825,6 +4207,161 @@ apiRouter.get("/richieste/feed", async (req: AuthedRequest, res) => {
   res.json(reqs);
 });
 
+apiRouter.get("/aziende/me/richieste", requireRoles("azienda"), async (req: AuthedRequest, res) => {
+  if (isNeonConfigured()) {
+    try {
+      const resolved = await resolveAziendaForUserExpress(req.user!);
+      const az = resolved.mapped;
+      if (!az) {
+        res.json([]);
+        return;
+      }
+      const azId = String(az.id);
+      const azCats = normalizeTextArray(az.categorie);
+      const azSubcats = normalizeTextArray(az.sottocategorie);
+      const azZoneContext = {
+        zone: az.zone,
+        indirizzo: az.indirizzo,
+        indirizzo_2: az.indirizzo_2,
+        indirizzo_3: az.indirizzo_3,
+        location: az.location,
+      };
+      // Leggi sempre zone/indirizzo/location aggiornati da public.aziende (mai colonne inesistenti come provincia/comune)
+      if (!resolved.isSyntheticProfilo) {
+        const azGeoRes = await neonQuery(
+          `SELECT zone, indirizzo, indirizzo_2, indirizzo_3, location, categorie, sottocategorie
+           FROM public.aziende WHERE id::text = $1 LIMIT 1`,
+          [azId]
+        ).catch(() => ({ rows: [] as any[] }));
+        if (azGeoRes.rows[0]) {
+          const g = azGeoRes.rows[0];
+          azZoneContext.zone = g.zone ?? azZoneContext.zone;
+          azZoneContext.indirizzo = g.indirizzo ?? azZoneContext.indirizzo;
+          azZoneContext.indirizzo_2 = g.indirizzo_2 ?? azZoneContext.indirizzo_2;
+          azZoneContext.indirizzo_3 = g.indirizzo_3 ?? azZoneContext.indirizzo_3;
+          azZoneContext.location = g.location ?? azZoneContext.location;
+          if (Array.isArray(g.categorie) && g.categorie.length > 0) {
+            azCats.splice(0, azCats.length, ...normalizeTextArray(g.categorie));
+          }
+          if (Array.isArray(g.sottocategorie) && g.sottocategorie.length > 0) {
+            azSubcats.splice(0, azSubcats.length, ...normalizeTextArray(g.sottocategorie));
+          }
+        }
+      }
+
+      const [reqRes, rispRes, prevRes] = await Promise.all([
+        neonQuery(
+          `SELECT rq.id, rq.client_id, rq.client_name, rq.titolo, rq.categoria, rq.sottocategoria, rq.zona, rq.budget, rq.descrizione, rq.urgente, rq.stato, rq.risposte_count, rq.risposta_accettata, rq.foto, rq.created_at,
+                  COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                  (COALESCE(p.suspended, FALSE) = TRUE OR COALESCE(p.attivo, TRUE) = FALSE OR COALESCE(p.active, TRUE) = FALSE) AS client_suspended
+           FROM public.richieste rq
+           LEFT JOIN public.profili p ON p.id::text = rq.client_id::text
+           ORDER BY rq.created_at DESC
+           LIMIT 150`
+        ).catch(() => ({ rows: [] as any[] })),
+        neonQuery(`SELECT id::text AS id, richiesta_id::text AS richiesta_id, prezzo, durata_giorni, stato FROM public.risposte WHERE azienda_id::text = $1`, [azId]).catch(() => ({
+          rows: [] as any[],
+        })),
+        neonQuery(
+          `SELECT dettagli->>'richiesta_id' AS richiesta_id, stato, totale
+           FROM public.preventivi
+           WHERE azienda_id::text = $1 AND dettagli->>'richiesta_id' IS NOT NULL`,
+          [azId]
+        ).catch(() => ({ rows: [] as any[] })),
+      ]);
+
+      const respondedMap = new Map<string, any>(
+        rispRes.rows.map((x) => [String(x.richiesta_id), x])
+      );
+      const prevMap = new Map<string, { stato: string; totale: number | null }>();
+      for (const pv of prevRes.rows) {
+        const rid = String(pv?.richiesta_id || "").trim();
+        if (!rid) continue;
+        prevMap.set(rid, {
+          stato: String(pv?.stato || ""),
+          totale: pv?.totale !== null && pv?.totale !== undefined && Number.isFinite(Number(pv.totale)) ? Number(pv.totale) : null,
+        });
+      }
+      const suspendedByReq = new Map<string, boolean>(reqRes.rows.map((x) => [String(x.id), Boolean(x.client_suspended)]));
+      const verifiedByReq = new Map<string, boolean>(reqRes.rows.map((x) => [String(x.id), Boolean(x.client_verified)]));
+
+      const out = reqRes.rows
+        .map((r) => mapRichiestaRow(r))
+        .filter((r): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
+        .filter((r) => {
+          if (respondedMap.has(r.id)) return true;
+          if (suspendedByReq.get(r.id)) return false;
+          if (r.stato === "chiusa") return false;
+          const catOk = matchesAziendaCategory(azCats, r.categoria, azSubcats, r.sottocategoria || "");
+          if (!catOk) return false;
+          return matchesAziendaZoneCore(azZoneContext, r.zona);
+        })
+        .map((r) => {
+          const resp = respondedMap.get(r.id);
+          const pv = prevMap.get(r.id);
+          const loc = parseZonaComuneProvinciaCore(r.zona);
+          return {
+            ...r,
+            comune: loc.comune,
+            provincia: loc.provincia,
+            client_verified: Boolean(verifiedByReq.get(r.id)),
+            risposto: Boolean(resp),
+            risposta_id: resp ? String(resp.id) : null,
+            preventivo_stato: pv?.stato || (resp ? "inviato" : null),
+            preventivo_totale: pv?.totale ?? (resp ? Number(resp.prezzo) || null : null),
+          };
+        });
+      res.json(out);
+      return;
+    } catch (err: any) {
+      console.warn("[aziende/me/richieste] errore query:", sanitizePgError(err, "errore DB"));
+      res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle richieste di preventivo.") });
+      return;
+    }
+  }
+
+  const resolvedMem = await resolveAziendaForUserExpress(req.user!);
+  const az = resolvedMem.mapped;
+  if (!az) {
+    res.json([]);
+    return;
+  }
+  const mieRisposte = db.risposte.filter((r) => r.azienda_id === az.id);
+  const respondedMap = new Map(mieRisposte.map((r) => [r.richiesta_id, r]));
+  const reqs = db.richieste
+    .filter((r) => {
+      if (respondedMap.has(r.id)) return true;
+      const clientUser = db.users.find((cu) => cu.id === r.client_id);
+      if (clientUser && (clientUser.suspended || clientUser.attivo === false || clientUser.active === false)) {
+        return false;
+      }
+      if (r.stato === "chiusa") return false;
+      const catOk = matchesAziendaCategory(az.categorie, r.categoria, az.sottocategorie || [], r.sottocategoria || "");
+      if (!catOk) return false;
+      return matchesAziendaZoneCore(
+        { zone: az.zone, indirizzo: az.indirizzo, location: az.location },
+        r.zona
+      );
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((r) => {
+      const clientUser = db.users.find((cu) => cu.id === r.client_id);
+      const resp = respondedMap.get(r.id);
+      const loc = parseZonaComuneProvinciaCore(r.zona);
+      return {
+        ...r,
+        comune: loc.comune,
+        provincia: loc.provincia,
+        client_verified: Boolean(clientUser?.verified ?? clientUser?.verificato ?? false),
+        risposto: Boolean(resp),
+        risposta_id: resp?.id || null,
+        preventivo_stato: resp ? "inviato" : null,
+        preventivo_totale: resp ? Number(resp.prezzo) || null : null,
+      };
+    });
+  res.json(reqs);
+});
+
 apiRouter.post("/richieste/:richiesta_id/risposte", requireRoles("azienda"), async (req: AuthedRequest, res) => {
   const prezzo = Number(req.body?.prezzo);
   const durata_giorni = Number(req.body?.durata_giorni);
@@ -3846,9 +4383,11 @@ apiRouter.post("/richieste/:richiesta_id/risposte", requireRoles("azienda"), asy
         res.status(404).json({ detail: "Profilo azienda non trovato" });
         return;
       }
-      const reqRes = await neonQuery(`SELECT id, client_id, titolo, stato, risposte_count FROM richieste WHERE id::text = $1 LIMIT 1`, [
-        req.params.richiesta_id,
-      ]);
+      const reqRes = await neonQuery(
+        `SELECT id, client_id, client_name, titolo, categoria, sottocategoria, zona, budget, descrizione, foto, stato, risposte_count
+         FROM richieste WHERE id::text = $1 LIMIT 1`,
+        [req.params.richiesta_id]
+      );
       const r = reqRes.rows[0];
       if (!r) {
         res.status(404).json({ detail: "Richiesta non trovata" });
@@ -3887,11 +4426,29 @@ apiRouter.post("/richieste/:richiesta_id/risposte", requireRoles("azienda"), asy
         `UPDATE richieste SET risposte_count = COALESCE(risposte_count, 0) + 1, stato = 'in_lavorazione' WHERE id::text = $1`,
         [doc.richiesta_id]
       );
+      await upsertPreventivoFromRispostaPersistent({
+        richiesta_id: doc.richiesta_id,
+        risposta_id: doc.id,
+        azienda_id: doc.azienda_id,
+        azienda_nome: doc.azienda_nome,
+        cliente_id: String(r.client_id || ""),
+        titolo: String(r.titolo || ""),
+        categoria: String(r.categoria || ""),
+        sottocategoria: String(r.sottocategoria || ""),
+        zona: String(r.zona || ""),
+        client_name: String(r.client_name || ""),
+        descrizione: String(r.descrizione || ""),
+        foto: normalizeJsonb(r.foto, [], "foto"),
+        budget: r.budget,
+        prezzo: doc.prezzo,
+        durata_giorni: doc.durata_giorni,
+        messaggio: doc.messaggio,
+      });
       await notifyPersistent(
         String(r.client_id),
         "Nuovo preventivo ricevuto",
         `${doc.azienda_nome} ha inviato un preventivo per: ${r.titolo}`,
-        "/area-privato"
+        "/area-privato?tab=richieste"
       );
       db.risposte.unshift(doc);
       res.json(doc);
@@ -4017,7 +4574,7 @@ apiRouter.post("/risposte/:risposta_id/accetta", requireRoles("privato"), async 
           String(azRes.rows[0].owner_id),
           "Preventivo accettato",
           `Il cliente ha accettato il tuo preventivo per: ${r.titolo}`,
-          "/dashboard"
+          QUOTES_DASHBOARD_LINK
         );
       }
       res.json({ ok: true });

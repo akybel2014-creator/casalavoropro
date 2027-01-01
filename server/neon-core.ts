@@ -6616,5 +6616,290 @@ export function mapNegozioRow(r: any, includeOwner = false) {
   }
   return out;
 }
+export const QUOTES_DASHBOARD_LINK = "/dashboard/richieste";
 
+export function parseZonaComuneProvinciaCore(
+  zonaRaw: unknown,
+  comuneRaw?: unknown,
+  provinciaRaw?: unknown
+): { comune: string; provincia: string; zona: string } {
+  const zona = String(zonaRaw ?? "").trim();
+  const explicitComune = String(comuneRaw ?? "").trim();
+  const explicitProvincia = String(provinciaRaw ?? "").trim().toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+
+  if (explicitComune || explicitProvincia) {
+    return {
+      comune: explicitComune || zona,
+      provincia: explicitProvincia,
+      zona: zona || [explicitComune, explicitProvincia].filter(Boolean).join(" "),
+    };
+  }
+
+  // Es. "Milano (MI)", "Milano, MI", "Milano - MI", "Milano MI"
+  const matchParen = zona.match(/^(.+?)\s*\(\s*([A-Za-z]{2})\s*\)\s*$/);
+  if (matchParen) {
+    return {
+      comune: matchParen[1].trim(),
+      provincia: matchParen[2].toUpperCase(),
+      zona,
+    };
+  }
+  const matchSep = zona.match(/^(.+?)\s*[,-]\s*([A-Za-z]{2})\s*$/);
+  if (matchSep) {
+    return {
+      comune: matchSep[1].trim(),
+      provincia: matchSep[2].toUpperCase(),
+      zona,
+    };
+  }
+  const matchSpace = zona.match(/^(.+?)\s+([A-Z]{2})$/);
+  if (matchSpace) {
+    return {
+      comune: matchSpace[1].trim(),
+      provincia: matchSpace[2].toUpperCase(),
+      zona,
+    };
+  }
+  return { comune: zona, provincia: "", zona };
+}
+
+export function parseOptionalBudgetTotalCore(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 0 && raw < 100000000 ? Math.round(raw * 100) / 100 : null;
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // Rimuovi simbolo valuta e parola euro/eur
+  const cleaned = s
+    .replace(/€|euro?\b/gi, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!cleaned) return null;
+  // Escludi intervalli o espressioni non numeriche (es. "500-1000", "1000/1500", "da definire")
+  if (!/^\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?$|^\d+(?:[.,]\d{1,2})?$/.test(cleaned)) {
+    return null;
+  }
+  let normalized = cleaned;
+  const hasDot = normalized.includes(".");
+  const hasComma = normalized.includes(",");
+  if (hasDot && hasComma) {
+    if (normalized.lastIndexOf(",") > normalized.lastIndexOf(".")) {
+      normalized = normalized.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = normalized.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    normalized = /,\d{1,2}$/.test(normalized)
+      ? normalized.replace(",", ".")
+      : normalized.replace(/,/g, "");
+  } else if (hasDot && /\.\d{3}$/.test(normalized)) {
+    normalized = normalized.replace(/\./g, "");
+  }
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num < 0 || num >= 100000000) return null;
+  return Math.round(num * 100) / 100;
+}
+
+export interface PreventivoRichiestaInput {
+  richiesta_id?: string | null;
+  utente_id?: string | null;
+  azienda_id?: string | null;
+  titolo?: string | null;
+  client_name?: string | null;
+  categoria?: string | null;
+  sottocategoria?: string | null;
+  zona?: string | null;
+  comune?: string | null;
+  provincia?: string | null;
+  budget?: unknown;
+  descrizione?: string | null;
+  foto?: unknown;
+}
+
+export function buildPreventivoFromRichiestaCore(input: PreventivoRichiestaInput) {
+  const titolo = String(input.titolo ?? "").trim();
+  const clientName = String(input.client_name ?? "").trim();
+  const loc = parseZonaComuneProvinciaCore(input.zona, input.comune, input.provincia);
+  const oggetto =
+    titolo ||
+    `${clientName || "Cliente"} cerca: ${String(input.categoria || "Intervento").trim()}${
+      loc.comune ? ` (${loc.comune})` : ""
+    }`;
+  const rawUserId = String(input.utente_id ?? "").trim();
+  const clienteId = isValidUuid(rawUserId) ? rawUserId : null;
+  const rawAzId = String(input.azienda_id ?? "").trim();
+  const aziendaId = rawAzId || null;
+  const budgetStr = input.budget === null || input.budget === undefined ? "" : String(input.budget).trim();
+  const totale = parseOptionalBudgetTotalCore(input.budget);
+  const fotoArr = Array.isArray(input.foto) ? input.foto : [];
+
+  return {
+    oggetto: oggetto.slice(0, 240),
+    cliente_id: clienteId,
+    azienda_id: aziendaId,
+    dettagli: {
+      ...(input.richiesta_id ? { richiesta_id: String(input.richiesta_id) } : {}),
+      categoria: String(input.categoria ?? "").trim(),
+      sottocategoria: String(input.sottocategoria ?? "").trim(),
+      comune: loc.comune,
+      provincia: loc.provincia,
+      zona: loc.zona,
+      budget: budgetStr,
+      client_name: clientName,
+      descrizione: String(input.descrizione ?? "").trim(),
+      foto: fotoArr,
+    },
+    totale,
+    stato: "richiesta" as const,
+  };
+}
+
+export function getNotificationDedupeModeCore(titolo: string): "permanent" | "by_text" | null {
+  const key = String(titolo || "").trim().toLowerCase();
+  if (key === "benvenuto su casalavoropro") return "permanent";
+  if (
+    key === "nuova richiesta di preventivo" ||
+    key === "richiesta urgente di preventivo" ||
+    key === "nuovo preventivo ricevuto"
+  ) {
+    return "by_text";
+  }
+  return null;
+}
+
+const BROAD_ZONE_MARKERS = new Set([
+  "tutta italia",
+  "italia",
+  "nazionale",
+  "ovunque",
+  "tutte",
+  "all",
+  "italy",
+]);
+
+const ZONE_STOP_WORDS = new Set([
+  "via",
+  "viale",
+  "corso",
+  "piazza",
+  "piazzale",
+  "largo",
+  "vicolo",
+  "strada",
+  "localita",
+  "loc",
+  "frazione",
+  "fraz",
+  "zona",
+  "provincia",
+  "comune",
+  "citta",
+  "regione",
+  "italia",
+  "italy",
+  "n",
+  "nr",
+  "snc",
+]);
+
+function normalizeZoneTextCore(raw: unknown): string {
+  return String(raw ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractZoneStringsFromLocationCore(location: unknown): string[] {
+  if (!location) return [];
+  if (typeof location === "string") {
+    const trimmed = location.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return extractZoneStringsFromLocationCore(JSON.parse(trimmed));
+      } catch {
+        return [trimmed];
+      }
+    }
+    return [trimmed];
+  }
+  if (typeof location !== "object" || Array.isArray(location)) return [];
+  const obj = location as Record<string, unknown>;
+  const out: string[] = [];
+  for (const key of ["citta", "comune", "provincia", "zona", "zone", "indirizzo", "address", "display_name", "label", "city", "town", "county", "state", "region"]) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      out.push(val.trim());
+    } else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim()) out.push(item.trim());
+      }
+    }
+  }
+  return out;
+}
+
+export function matchesAziendaZoneCore(
+  az: { zone?: unknown; indirizzo?: unknown; indirizzo_2?: unknown; indirizzo_3?: unknown; location?: unknown },
+  reqZonaRaw: unknown
+): boolean {
+  const reqZona = String(reqZonaRaw ?? "").trim();
+  if (!reqZona) return true;
+
+  const azZonesArr = normalizeTextArray(az?.zone);
+  const rawSources = [
+    ...azZonesArr,
+    String(az?.indirizzo ?? "").trim(),
+    String(az?.indirizzo_2 ?? "").trim(),
+    String(az?.indirizzo_3 ?? "").trim(),
+    ...extractZoneStringsFromLocationCore(az?.location),
+  ].filter(Boolean);
+
+  const normalizedSources = rawSources
+    .map((s) => normalizeZoneTextCore(s))
+    .filter(Boolean);
+
+  // Se l'azienda non ha configurato zone/indirizzo/location testuali, non nascondere richieste utili.
+  if (normalizedSources.length === 0) return true;
+
+  // Se l'azienda copre tutta Italia, mostra tutte le richieste.
+  for (const src of normalizedSources) {
+    if (BROAD_ZONE_MARKERS.has(src)) return true;
+  }
+
+  const parsedReq = parseZonaComuneProvinciaCore(reqZona);
+  const reqNormFull = normalizeZoneTextCore(reqZona);
+  const reqComuneNorm = normalizeZoneTextCore(parsedReq.comune);
+  const reqProvNorm = normalizeZoneTextCore(parsedReq.provincia);
+
+  if (reqProvNorm.length === 2) {
+    const provRe = new RegExp(`\\b${reqProvNorm}\\b`);
+    if (normalizedSources.some((src) => provRe.test(src))) return true;
+  }
+
+  const reqTokens = Array.from(
+    new Set(
+      `${reqComuneNorm} ${reqNormFull}`
+        .split(" ")
+        .filter((tok) => tok.length >= 3 && !/^\d+$/.test(tok) && !ZONE_STOP_WORDS.has(tok))
+    )
+  );
+
+  if (reqComuneNorm.length >= 3 && normalizedSources.some((src) => src.includes(reqComuneNorm))) {
+    return true;
+  }
+
+  for (const tok of reqTokens) {
+    const tokRe = new RegExp(`\\b${tok}\\b`);
+    if (normalizedSources.some((src) => tokRe.test(src) || (tok.length >= 5 && src.includes(tok)))) {
+      return true;
+    }
+  }
+
+  return false;
+}
 

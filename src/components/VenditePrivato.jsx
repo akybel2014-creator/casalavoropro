@@ -3,11 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
     AlertCircle,
-    Building2,
-    Check,
     CheckCircle2,
-    Copy,
-    ExternalLink,
     Eye,
     EyeOff,
     FileUp,
@@ -19,8 +15,6 @@ import {
     Phone,
     Plus,
     RotateCcw,
-    Save,
-    Store,
     Tag,
     Trash2,
     Truck,
@@ -283,63 +277,26 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
         <form
             onSubmit={handleSave}
             data-testid="my-shop-card"
-            className="rounded-3xl border border-white/10 bg-[#101726] p-5 sm:p-6 text-[#F8FAFC] shadow-xl space-y-5"
+            className="rounded-2xl border border-white/10 bg-[#101726] p-5 sm:p-6 text-[#F8FAFC] space-y-5"
         >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-start gap-3">
-                    <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF6A00]/15 text-[#FF6A00]">
-                        <Store className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
-                                {sm.myShopTitle}
-                            </h2>
-                            <span
-                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                                    isArtisan
-                                        ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
-                                        : "border-white/15 bg-white/5 text-slate-200"
-                                }`}
-                            >
-                                {isArtisan ? "Artigiano / Azienda" : sm.vendorPrivate}
-                            </span>
-                            <span
-                                data-testid="shop-status-badge"
-                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                                    form.attivo
-                                        ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]"
-                                        : "border-amber-400/35 bg-amber-500/10 text-amber-300"
-                                }`}
-                            >
-                                {form.attivo ? (
-                                    <Eye className="h-3 w-3" aria-hidden="true" />
-                                ) : (
-                                    <EyeOff className="h-3 w-3" aria-hidden="true" />
-                                )}
-                                {form.attivo ? "Attiva" : "In pausa"}
-                            </span>
-                        </div>
-                        <p className="mt-0.5 text-xs sm:text-sm text-slate-400">{sm.myShopSubtitle}</p>
-                    </div>
-                </div>
+            <div className="border-b border-white/10 pb-4">
+                <h2 className="font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
+                    {sm.myShopTitle}
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-slate-400">{sm.myShopSubtitle}</p>
             </div>
 
-            {/* Anteprima link pubblico */}
             <div
                 data-testid="shop-link-preview-bar"
-                className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-white/10 bg-[#070B14] px-4 py-3"
+                className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-white/10 bg-[#070B14] px-4 py-3"
             >
-                <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                    <Link2 className="h-4 w-4 text-[#FF6A00] shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                        <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-                            Link pubblico vetrina
-                        </p>
-                        <p className="truncate font-mono text-xs sm:text-sm text-[#F8FAFC]" title={displayRelativeUrl}>
-                            {displayRelativeUrl}
-                        </p>
-                    </div>
+                <div className="min-w-0 flex-1">
+                    <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                        Link pubblico
+                    </p>
+                    <p className="truncate font-mono text-xs sm:text-sm text-[#F8FAFC]" title={displayRelativeUrl}>
+                        {displayRelativeUrl}
+                    </p>
                 </div>
 
                 {savedSlug ? (
@@ -350,19 +307,13 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             size="sm"
                             onClick={handleCopyPublicLink}
                             data-testid="shop-copy-link-btn"
-                            className="h-9 rounded-xl border-white/15 bg-white/5 text-xs font-semibold text-[#F8FAFC] hover:border-[#FF6A00]/60 hover:bg-white/10 hover:text-white gap-1.5"
+                            className={`h-9 rounded-lg border text-xs font-semibold transition-colors ${
+                                copiedLink
+                                    ? "border-[#FF6A00]/60 bg-[#FF6A00]/10 text-[#FF6A00] hover:bg-[#FF6A00]/15 hover:text-[#FF6A00]"
+                                    : "border-white/15 bg-transparent text-[#F8FAFC] hover:border-white/30 hover:bg-white/5 hover:text-white"
+                            }`}
                         >
-                            {copiedLink ? (
-                                <>
-                                    <Check className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-                                    Copiato
-                                </>
-                            ) : (
-                                <>
-                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Copia link
-                                </>
-                            )}
+                            {copiedLink ? "Copiato" : "Copia link"}
                         </Button>
 
                         {isShopLive ? (
@@ -371,20 +322,16 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 data-testid="shop-public-preview-link"
-                                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 px-3.5 text-xs font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                                className="inline-flex h-9 items-center justify-center rounded-lg border border-[#FF6A00]/50 bg-[#FF6A00]/10 px-3.5 text-xs font-semibold text-[#FF6A00] transition-colors hover:bg-[#FF6A00]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
                             >
-                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                                 Apri vetrina
                             </Link>
                         ) : (
                             <span
                                 data-testid="shop-paused-hint"
-                                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 text-xs font-medium text-amber-200"
+                                className="inline-flex h-9 items-center rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-400"
                             >
-                                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                                {!form.attivo
-                                    ? "Salva come Attiva per aprire"
-                                    : "Vetrina in pausa (salva)"}
+                                {!form.attivo ? "Salva come attiva per aprire" : "In pausa — salva"}
                             </span>
                         )}
                     </div>
@@ -394,11 +341,10 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Logo uploader */}
                 <div className="lg:col-span-3 flex sm:flex-col items-center sm:items-start gap-4">
-                    <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-[#070B14] flex items-center justify-center">
+                    <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#070B14] flex items-center justify-center">
                         {logoBusy ? (
-                            <Loader2 className="h-6 w-6 animate-spin text-[#FF6A00]" aria-hidden="true" />
+                            <Loader2 className="h-5 w-5 animate-spin text-[#FF6A00]" aria-hidden="true" />
                         ) : resolvedLogo ? (
                             <img src={resolvedLogo} alt={form.nome || sm.myShopTitle} className="h-full w-full object-cover" />
                         ) : (
@@ -420,9 +366,8 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 }
                             }}
                             data-testid="shop-logo-upload"
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                            className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-[#070B14] px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
                         >
-                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                             {resolvedLogo ? sm.changeLogo : sm.uploadLogo}
                             <input type="file" accept="image/*" hidden onChange={handleLogoSelect} disabled={logoBusy || saving} />
                         </label>
@@ -431,16 +376,14 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 type="button"
                                 data-testid="shop-logo-remove"
                                 onClick={() => setField("logo_url", "")}
-                                className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#070B14] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-red-400/40 hover:text-red-300 hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                                className="inline-flex items-center rounded-lg border border-white/10 bg-transparent px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-white/25 hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
                             >
-                                <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 Rimuovi logo
                             </button>
                         )}
                     </div>
                 </div>
 
-                {/* Form fields */}
                 <div className="lg:col-span-9 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="space-y-1.5 sm:col-span-1">
                         <Label htmlFor="shop-name" className="text-slate-300 text-xs">{sm.shopNameLabel}</Label>
@@ -471,12 +414,10 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                         aria-checked={active}
                                         data-testid={`shop-type-${opt.value}`}
                                         onClick={() => setField("tipo_venditore", opt.value)}
-                                        className={`h-10 rounded-xl border px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                        className={`h-10 rounded-lg border px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
                                             active
-                                                ? opt.value === "artigiano"
-                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
-                                                    : "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                                ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25 hover:text-[#F8FAFC]"
                                         }`}
                                     >
                                         {opt.label}
@@ -489,12 +430,11 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                     {isArtisan && (
                         <div
                             data-testid="shop-artisan-extra-fields"
-                            className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-2xl border border-[#10B981]/25 bg-[#070B14]/70 p-4"
+                            className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-white/10 bg-[#070B14] p-4"
                         >
                             <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
-                                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]">
-                                    <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Dati aziendali facoltativi
+                                <p className="text-xs font-semibold text-slate-200">
+                                    Dati aziendali (facoltativi)
                                 </p>
                                 {myAzienda && (
                                     <button
@@ -507,7 +447,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                                 azienda_id: myAzienda.id,
                                             }));
                                         }}
-                                        className="text-xs font-semibold text-[#FF6A00] hover:text-white underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded"
+                                        className="text-xs font-semibold text-[#FF6A00] hover:text-[#F8FAFC] underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded"
                                     >
                                         Collega la mia scheda
                                     </button>
@@ -515,7 +455,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             </div>
                             <div className="space-y-1.5">
                                 <Label htmlFor="shop-ragione-sociale" className="text-slate-300 text-xs">
-                                    Ragione sociale (facoltativa)
+                                    Ragione sociale
                                 </Label>
                                 <Input
                                     id="shop-ragione-sociale"
@@ -529,7 +469,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             </div>
                             <div className="space-y-1.5">
                                 <Label htmlFor="shop-azienda-id" className="text-slate-300 text-xs">
-                                    Collegamento scheda aziendale (facoltativo)
+                                    Scheda aziendale (ID o link)
                                 </Label>
                                 <Input
                                     id="shop-azienda-id"
@@ -544,16 +484,14 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                         </div>
                     )}
 
-                    {/* Stato visibilità vetrina */}
                     <div className="space-y-1.5">
                         <Label className="text-slate-300 text-xs">Visibilità vetrina</Label>
                         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Visibilità vetrina">
                             {[
-                                { value: true, label: "Attiva", icon: Eye },
-                                { value: false, label: "In pausa", icon: EyeOff },
+                                { value: true, label: "Attiva" },
+                                { value: false, label: "In pausa" },
                             ].map((opt) => {
                                 const active = Boolean(form.attivo) === opt.value;
-                                const OptIcon = opt.icon;
                                 return (
                                     <button
                                         key={String(opt.value)}
@@ -562,15 +500,14 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                         aria-checked={active}
                                         data-testid={`shop-visibility-${opt.value ? "attiva" : "pausa"}`}
                                         onClick={() => setField("attivo", opt.value)}
-                                        className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                        className={`inline-flex h-10 items-center justify-center rounded-lg border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
                                             active
                                                 ? opt.value
-                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
-                                                    : "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                                    ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
+                                                    : "border-white/30 bg-white/10 text-[#F8FAFC]"
+                                                : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
                                         }`}
                                     >
-                                        <OptIcon className="h-3.5 w-3.5" aria-hidden="true" />
                                         {opt.label}
                                     </button>
                                 );
@@ -578,16 +515,15 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                         </div>
                     </div>
 
-                    {/* Modalità consegna rapide */}
                     <div className="space-y-1.5">
                         <Label className="text-slate-300 text-xs">Modalità consegna</Label>
                         <div className="grid grid-cols-2 gap-2">
                             <label
                                 data-testid="shop-delivery-ritiro"
-                                className={`flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
+                                className={`flex h-10 cursor-pointer items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
                                     form.ritiro_mano
                                         ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                        : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                        : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
                                 }`}
                             >
                                 <input
@@ -596,16 +532,15 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                     onChange={(e) => setField("ritiro_mano", e.target.checked)}
                                     className="sr-only"
                                 />
-                                {form.ritiro_mano && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                                 Ritiro a mano
                             </label>
 
                             <label
                                 data-testid="shop-delivery-spedizione"
-                                className={`flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
+                                className={`flex h-10 cursor-pointer items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
                                     form.spedizione
                                         ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                        : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25"
+                                        : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
                                 }`}
                             >
                                 <input
@@ -614,11 +549,6 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                     onChange={(e) => setField("spedizione", e.target.checked)}
                                     className="sr-only"
                                 />
-                                {form.spedizione ? (
-                                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                ) : (
-                                    <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                                )}
                                 Spedizione
                             </label>
                         </div>
@@ -694,9 +624,9 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             type="submit"
                             disabled={saving || logoBusy}
                             data-testid="shop-save-button"
-                            className="rounded-xl bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                            className="rounded-lg bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
                         >
-                            {saving ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" /> : <Save className="h-4 w-4 mr-1.5" aria-hidden="true" />}
+                            {saving && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" />}
                             {saving ? sm.savingShop : sm.saveShop}
                         </Button>
                     </div>

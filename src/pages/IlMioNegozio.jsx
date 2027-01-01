@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Loader2, Package } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth, dashboardPathFor } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
@@ -71,9 +71,8 @@ export default function IlMioNegozio() {
                     {user?.role === "privato" && (
                         <Link
                             to={localizePath("/area-privato?tab=vendo")}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[#FF6A00]/50 hover:text-[#FF6A00]"
+                            className="inline-flex items-center rounded-lg border border-white/10 bg-[#101726] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
                         >
-                            <Package className="h-3.5 w-3.5" aria-hidden="true" />
                             I miei annunci
                         </Link>
                     )}
@@ -82,14 +81,14 @@ export default function IlMioNegozio() {
                 {error && (
                     <div
                         role="alert"
-                        className="rounded-2xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+                        className="rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-200"
                     >
                         {error}
                     </div>
                 )}
 
                 {loading ? (
-                    <div className="flex items-center justify-center rounded-3xl border border-white/10 bg-[#101726] p-12 text-slate-300">
+                    <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#101726] p-12 text-slate-300">
                         <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[#FF6A00]" aria-hidden="true" />
                         <span>{t?.common?.loading || "Caricamento…"}</span>
                     </div>

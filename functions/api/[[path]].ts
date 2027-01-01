@@ -71,10 +71,14 @@ import {
   isCompanyProfiloRow,
   isIntegerColumn,
   isJsonColumn,
+  QUOTES_DASHBOARD_LINK,
+  buildPreventivoFromRichiestaCore,
+  getNotificationDedupeModeCore,
   isNeonConfiguredCore,
   isNeonQuotaErrorCore,
   isValidAnnuncioCategory,
   isValidOptionalEmailCore,
+  isValidUuid,
   validateAndNormalizeRegistrationPhoneCore,
   mapAziendaRow,
   mapCompanyReviewRow,
@@ -89,6 +93,7 @@ import {
   mapProfiloToAziendaFallback,
   mapRichiestaRow,
   mapRispostaRow,
+  matchesAziendaZoneCore,
   mergeAziendeWithProfiliFallback,
   newUuidOrHex,
   normalizeCompanyEmailAndPec,
@@ -115,6 +120,7 @@ import {
   parseImportPayload,
   parsePlatformReviewInputCore,
   parseReviewRatingValue,
+  parseZonaComuneProvinciaCore,
   resolveAnnuncioCategoryCore,
   resolveAziendaLocaleAndCountryCore,
   resolveOrderCreatedAtExpr,
@@ -1179,17 +1185,74 @@ async function findDuplicateMercatinoEdge(params: {
 }
 
 async function notifyEdge(userId: string, titolo: string, testo: string, link = "") {
-  if (!userId) return;
-  await edgeQuery(
-    `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
-     VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
-    [newUuidOrHex(), userId, titolo, testo, link]
-  ).catch(() => {});
+  const cleanUserId = String(userId || "").trim();
+  const cleanTitolo = String(titolo || "").trim();
+  const cleanTesto = String(testo || "").trim();
+  if (!cleanUserId) return;
+  try {
+    const dedupeMode = getNotificationDedupeModeCore(cleanTitolo);
+    if (dedupeMode === "permanent") {
+      const dupRes = await edgeQuery(
+        `SELECT 1 FROM notifiche
+         WHERE user_id::text = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+         LIMIT 1`,
+        [cleanUserId, cleanTitolo]
+      );
+      if (dupRes.rows.length > 0) return;
+    } else if (dedupeMode === "by_text") {
+      const dupRes = await edgeQuery(
+        `SELECT 1 FROM notifiche
+         WHERE user_id::text = $1
+           AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+           AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))
+         LIMIT 1`,
+        [cleanUserId, cleanTitolo, cleanTesto]
+      );
+      if (dupRes.rows.length > 0) return;
+    }
+    await edgeQuery(
+      `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
+       VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
+      [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+    );
+  } catch {
+    // Non bloccare il flusso chiamante se la notifica fallisce
+  }
 }
 
 async function notifyManyEdge(userIds: string[], titolo: string, testo: string, link = "") {
-  const uniqueIds = Array.from(new Set(userIds.map((u) => String(u || "").trim()).filter(Boolean)));
+  const cleanTitolo = String(titolo || "").trim();
+  const cleanTesto = String(testo || "").trim();
+  let uniqueIds = Array.from(new Set(userIds.map((u) => String(u || "").trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return;
+
+  const dedupeMode = getNotificationDedupeModeCore(cleanTitolo);
+  if (dedupeMode) {
+    try {
+      const dupQuery =
+        dedupeMode === "permanent"
+          ? edgeQuery(
+              `SELECT DISTINCT user_id::text AS uid FROM notifiche
+               WHERE user_id::text = ANY($1::text[])
+                 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))`,
+              [uniqueIds, cleanTitolo]
+            )
+          : edgeQuery(
+              `SELECT DISTINCT user_id::text AS uid FROM notifiche
+               WHERE user_id::text = ANY($1::text[])
+                 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+                 AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))`,
+              [uniqueIds, cleanTitolo, cleanTesto]
+            );
+      const dupRes = await dupQuery;
+      const alreadyNotified = new Set(dupRes.rows.map((r: any) => String(r?.uid || "").trim()).filter(Boolean));
+      uniqueIds = uniqueIds.filter((uid) => !alreadyNotified.has(uid));
+      if (uniqueIds.length === 0) return;
+    } catch {
+      // Procedi comunque se la verifica deduplica non riesce
+    }
+  }
+
   const CHUNK_SIZE = 100;
   for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
     const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
@@ -1198,13 +1261,307 @@ async function notifyManyEdge(userIds: string[], titolo: string, testo: string, 
     let idx = 1;
     for (const uid of chunk) {
       placeholders.push(`($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, NOW())`);
-      params.push(newUuidOrHex(), uid, titolo, testo, link);
+      params.push(newUuidOrHex(), uid, cleanTitolo, cleanTesto, link);
     }
     await edgeQuery(
       `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
        VALUES ${placeholders.join(", ")}`,
       params
     ).catch(() => {});
+  }
+}
+
+async function insertPreventivoFromRichiestaEdge(input: {
+  richiesta_id?: string | null;
+  utente_id?: string | null;
+  azienda_id?: string | null;
+  titolo?: string | null;
+  client_name?: string | null;
+  categoria?: string | null;
+  sottocategoria?: string | null;
+  zona?: string | null;
+  comune?: string | null;
+  provincia?: string | null;
+  budget?: unknown;
+  descrizione?: string | null;
+  foto?: unknown;
+}) {
+  if (!isNeonConfiguredCore()) return;
+  try {
+    const colRes = await edgeQuery(
+      `SELECT column_name, data_type, udt_name, column_default
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'preventivi'`
+    );
+    const cols = new Map<string, { dataType: string; udtName: string; hasDefault: boolean }>();
+    for (const r of colRes.rows) {
+      const name = String(r?.column_name || "").trim().toLowerCase();
+      if (!name) continue;
+      cols.set(name, {
+        dataType: String(r?.data_type || "").toLowerCase(),
+        udtName: String(r?.udt_name || "").toLowerCase(),
+        hasDefault: r?.column_default !== null && r?.column_default !== undefined,
+      });
+    }
+    if (cols.size === 0) {
+      console.warn("[preventivi] tabella public.preventivi non trovata; sincronizzazione saltata.");
+      return;
+    }
+
+    const mapped = buildPreventivoFromRichiestaCore(input);
+
+    const execInsert = async (clienteVal: string | null, aziendaVal: string | null) => {
+      const entries: Array<[string, string, unknown]> = [];
+      const idMeta = cols.get("id");
+      if (idMeta && !idMeta.hasDefault) {
+        const nextId = isValidUuid(input.richiesta_id) ? String(input.richiesta_id).trim() : newUuidOrHex();
+        entries.push(["id", idMeta.udtName === "uuid" ? "::uuid" : "", nextId]);
+      }
+      if (cols.has("oggetto")) {
+        entries.push(["oggetto", "", mapped.oggetto]);
+      }
+      const clienteMeta = cols.get("cliente_id");
+      if (clienteMeta) {
+        const safeCliente = clienteVal && isValidUuid(clienteVal) ? clienteVal : null;
+        entries.push(["cliente_id", clienteMeta.udtName === "uuid" ? "::uuid" : "", safeCliente]);
+      }
+      const azMeta = cols.get("azienda_id");
+      if (azMeta) {
+        const safeAz =
+          aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null;
+        entries.push(["azienda_id", azMeta.udtName === "uuid" ? "::uuid" : "", safeAz]);
+      }
+      const dettagliMeta = cols.get("dettagli");
+      if (dettagliMeta) {
+        const isJson =
+          dettagliMeta.udtName === "jsonb" ||
+          dettagliMeta.udtName === "json" ||
+          dettagliMeta.dataType.includes("json");
+        entries.push(["dettagli", isJson ? "::jsonb" : "", JSON.stringify(mapped.dettagli)]);
+      }
+      const totaleMeta = cols.get("totale");
+      if (totaleMeta) {
+        const isNum =
+          totaleMeta.dataType.includes("numeric") ||
+          totaleMeta.dataType.includes("double") ||
+          totaleMeta.dataType.includes("real") ||
+          totaleMeta.dataType.includes("integer");
+        entries.push(["totale", isNum ? "::numeric" : "", mapped.totale]);
+      }
+      if (cols.has("stato")) {
+        entries.push(["stato", "", mapped.stato]);
+      }
+      const createdMeta = cols.get("created_at");
+      if (createdMeta && !createdMeta.hasDefault) {
+        entries.push(["created_at", "::timestamptz", nowIsoCore()]);
+      }
+      if (entries.length === 0) return;
+
+      const colSql = entries.map(([col]) => col).join(", ");
+      const valSql = entries.map(([, cast], idx) => `$${idx + 1}${cast}`).join(", ");
+      await edgeQuery(
+        `INSERT INTO public.preventivi (${colSql}) VALUES (${valSql})`,
+        entries.map(([, , val]) => val)
+      );
+    };
+
+    try {
+      await execInsert(mapped.cliente_id, mapped.azienda_id);
+    } catch (firstErr: any) {
+      const code = String(firstErr?.code || firstErr?.pgCode || firstErr?.sourceError?.code || "").toUpperCase();
+      const msg = String(firstErr?.message || "").toLowerCase();
+      if (code === "23503" || code === "22P02") {
+        const dropCliente = msg.includes("cliente");
+        await execInsert(dropCliente ? null : mapped.cliente_id, null);
+      } else {
+        throw firstErr;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[preventivi] sincronizzazione da richieste non riuscita:", sanitizePgError(err, "errore DB"));
+  }
+}
+
+async function upsertPreventivoFromRispostaEdge(input: {
+  richiesta_id: string;
+  risposta_id: string;
+  azienda_id: string;
+  azienda_nome: string;
+  cliente_id: string;
+  titolo: string;
+  categoria?: string;
+  sottocategoria?: string;
+  zona?: string;
+  client_name?: string;
+  descrizione?: string;
+  foto?: unknown;
+  budget?: unknown;
+  prezzo: number;
+  durata_giorni: number;
+  messaggio: string;
+}) {
+  if (!isNeonConfiguredCore()) return;
+  try {
+    const colRes = await edgeQuery(
+      `SELECT column_name, data_type, udt_name, column_default
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'preventivi'`
+    );
+    const cols = new Map<string, { dataType: string; udtName: string; hasDefault: boolean }>();
+    for (const r of colRes.rows) {
+      const name = String(r?.column_name || "").trim().toLowerCase();
+      if (!name) continue;
+      cols.set(name, {
+        dataType: String(r?.data_type || "").toLowerCase(),
+        udtName: String(r?.udt_name || "").toLowerCase(),
+        hasDefault: r?.column_default !== null && r?.column_default !== undefined,
+      });
+    }
+    if (cols.size === 0) return;
+
+    const loc = parseZonaComuneProvinciaCore(input.zona);
+    const dettagliObj = {
+      richiesta_id: input.richiesta_id,
+      risposta_id: input.risposta_id,
+      azienda_nome: input.azienda_nome,
+      categoria: String(input.categoria || "").trim(),
+      sottocategoria: String(input.sottocategoria || "").trim(),
+      comune: loc.comune,
+      provincia: loc.provincia,
+      zona: loc.zona,
+      budget: input.budget === null || input.budget === undefined ? "" : String(input.budget).trim(),
+      client_name: String(input.client_name || "").trim(),
+      descrizione: String(input.descrizione || "").trim(),
+      foto: Array.isArray(input.foto) ? input.foto : [],
+      durata_giorni: input.durata_giorni,
+      messaggio: input.messaggio,
+    };
+    const safeCliente = isValidUuid(input.cliente_id) ? input.cliente_id.trim() : null;
+    const oggetto = String(input.titolo || "Preventivo").trim().slice(0, 240);
+    const azMeta = cols.get("azienda_id");
+    const isJsonDettagli = (() => {
+      const dm = cols.get("dettagli");
+      return Boolean(dm && (dm.udtName === "jsonb" || dm.udtName === "json" || dm.dataType.includes("json")));
+    })();
+    const isNumTotale = (() => {
+      const tm = cols.get("totale");
+      return Boolean(
+        tm &&
+          (tm.dataType.includes("numeric") ||
+            tm.dataType.includes("double") ||
+            tm.dataType.includes("real") ||
+            tm.dataType.includes("integer"))
+      );
+    })();
+
+    let existingId: string | null = null;
+    let existingDettagli: Record<string, any> = {};
+    if (cols.has("id") && isJsonDettagli) {
+      const lookupRes = await edgeQuery(
+        `SELECT id::text AS id, dettagli, ${cols.has("azienda_id") ? "azienda_id::text AS azienda_id" : "NULL::text AS azienda_id"}
+         FROM public.preventivi
+         WHERE dettagli->>'richiesta_id' = $1
+         ${cols.has("azienda_id") ? "AND (azienda_id::text = $2 OR azienda_id IS NULL)" : ""}
+         ORDER BY ${cols.has("azienda_id") ? "(azienda_id::text = $2) DESC," : ""} id DESC
+         LIMIT 1`,
+        cols.has("azienda_id") ? [input.richiesta_id, input.azienda_id] : [input.richiesta_id]
+      ).catch(() => ({ rows: [] as any[] }));
+      if (lookupRes.rows[0]?.id) {
+        existingId = String(lookupRes.rows[0].id);
+        const parsedPrev = normalizeJsonb(lookupRes.rows[0].dettagli, {}, "object");
+        if (parsedPrev && typeof parsedPrev === "object" && !Array.isArray(parsedPrev)) {
+          existingDettagli = parsedPrev as Record<string, any>;
+        }
+      }
+    }
+    const mergedDettagli = { ...existingDettagli, ...dettagliObj };
+
+    const execSave = async (clienteVal: string | null, aziendaVal: string | null) => {
+      if (existingId && cols.has("id")) {
+        const sets: string[] = [];
+        const params: unknown[] = [];
+        let idx = 1;
+        if (cols.has("oggetto")) {
+          sets.push(`oggetto = $${idx++}`);
+          params.push(oggetto);
+        }
+        const cm = cols.get("cliente_id");
+        if (cm) {
+          sets.push(`cliente_id = $${idx++}${cm.udtName === "uuid" ? "::uuid" : ""}`);
+          params.push(clienteVal && isValidUuid(clienteVal) ? clienteVal : null);
+        }
+        if (azMeta) {
+          sets.push(`azienda_id = $${idx++}${azMeta.udtName === "uuid" ? "::uuid" : ""}`);
+          params.push(aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null);
+        }
+        if (cols.has("dettagli")) {
+          sets.push(`dettagli = $${idx++}${isJsonDettagli ? "::jsonb" : ""}`);
+          params.push(JSON.stringify(mergedDettagli));
+        }
+        if (cols.has("totale")) {
+          sets.push(`totale = $${idx++}${isNumTotale ? "::numeric" : ""}`);
+          params.push(input.prezzo);
+        }
+        if (cols.has("stato")) {
+          sets.push(`stato = $${idx++}`);
+          params.push("inviato");
+        }
+        if (cols.has("updated_at")) {
+          sets.push(`updated_at = NOW()`);
+        }
+        if (sets.length === 0) return;
+        params.push(existingId);
+        await edgeQuery(`UPDATE public.preventivi SET ${sets.join(", ")} WHERE id::text = $${idx}`, params);
+        return;
+      }
+
+      const entries: Array<[string, string, unknown]> = [];
+      const idMeta = cols.get("id");
+      if (idMeta && !idMeta.hasDefault) {
+        entries.push(["id", idMeta.udtName === "uuid" ? "::uuid" : "", newUuidOrHex()]);
+      }
+      if (cols.has("oggetto")) entries.push(["oggetto", "", oggetto]);
+      const cm = cols.get("cliente_id");
+      if (cm) {
+        entries.push(["cliente_id", cm.udtName === "uuid" ? "::uuid" : "", clienteVal && isValidUuid(clienteVal) ? clienteVal : null]);
+      }
+      if (azMeta) {
+        entries.push([
+          "azienda_id",
+          azMeta.udtName === "uuid" ? "::uuid" : "",
+          aziendaVal && (azMeta.udtName !== "uuid" || isValidUuid(aziendaVal)) ? aziendaVal : null,
+        ]);
+      }
+      if (cols.has("dettagli")) {
+        entries.push(["dettagli", isJsonDettagli ? "::jsonb" : "", JSON.stringify(mergedDettagli)]);
+      }
+      if (cols.has("totale")) {
+        entries.push(["totale", isNumTotale ? "::numeric" : "", input.prezzo]);
+      }
+      if (cols.has("stato")) entries.push(["stato", "", "inviato"]);
+      const createdMeta = cols.get("created_at");
+      if (createdMeta && !createdMeta.hasDefault) {
+        entries.push(["created_at", "::timestamptz", nowIsoCore()]);
+      }
+      if (entries.length === 0) return;
+      const colSql = entries.map(([col]) => col).join(", ");
+      const valSql = entries.map(([, cast], i) => `$${i + 1}${cast}`).join(", ");
+      await edgeQuery(`INSERT INTO public.preventivi (${colSql}) VALUES (${valSql})`, entries.map(([, , v]) => v));
+    };
+
+    try {
+      await execSave(safeCliente, input.azienda_id);
+    } catch (firstErr: any) {
+      const code = String(firstErr?.code || firstErr?.pgCode || firstErr?.sourceError?.code || "").toUpperCase();
+      const msg = String(firstErr?.message || "").toLowerCase();
+      if (code === "23503" || code === "22P02") {
+        await execSave(msg.includes("cliente") ? null : safeCliente, null);
+      } else {
+        throw firstErr;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[preventivi] aggiornamento da risposta non riuscito:", sanitizePgError(err, "errore DB"));
   }
 }
 
@@ -8048,24 +8405,53 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
          RETURNING *`,
         [docId, user.id, user.name, titolo, categoria, sottocategoria, zona, String(body.budget || ""), descrizione, urgente, JSON.stringify(fotoList), createdAt]
       );
+      const explicitAzRaw = String(body.azienda_id || "").trim();
+      let targetAziendaId: string | null = null;
+      if (explicitAzRaw) {
+        const azCheck = await edgeQuery(
+          `SELECT id::text AS id FROM aziende WHERE id::text = $1 AND COALESCE(suspended, FALSE) = FALSE LIMIT 1`,
+          [explicitAzRaw]
+        ).catch(() => ({ rows: [] as any[] }));
+        targetAziendaId = azCheck.rows[0]?.id ? String(azCheck.rows[0].id) : null;
+      }
+
       const azRes = await edgeQuery(
-        `SELECT owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
+        `SELECT id::text AS id, owner_id, categorie, sottocategorie FROM aziende WHERE COALESCE(suspended, FALSE) = FALSE AND owner_id IS NOT NULL AND BTRIM(owner_id::text) <> ''`
       );
-      const targetOwnerIds = azRes.rows
-        .filter((a: any) =>
-          matchesAziendaCategoryEdge(
-            normalizeTextArray(a.categorie),
-            categoria,
-            normalizeTextArray(a.sottocategorie),
-            sottocategoria
-          )
+      const matchedAz = azRes.rows.filter((a: any) =>
+        matchesAziendaCategoryEdge(
+          normalizeTextArray(a.categorie),
+          categoria,
+          normalizeTextArray(a.sottocategorie),
+          sottocategoria
         )
-        .map((a: any) => String(a.owner_id));
+      );
+      if (!targetAziendaId && matchedAz.length === 1 && matchedAz[0]?.id) {
+        targetAziendaId = String(matchedAz[0].id);
+      }
+
+      await insertPreventivoFromRichiestaEdge({
+        richiesta_id: docId,
+        utente_id: user.id,
+        azienda_id: targetAziendaId,
+        titolo,
+        client_name: user.name,
+        categoria,
+        sottocategoria,
+        zona,
+        comune: body.comune ? String(body.comune).trim() : "",
+        provincia: body.provincia ? String(body.provincia).trim() : "",
+        budget: body.budget,
+        descrizione,
+        foto: fotoList,
+      });
+
+      const targetOwnerIds = matchedAz.map((a: any) => String(a.owner_id));
       await notifyManyEdge(
         targetOwnerIds,
         urgente ? "Richiesta URGENTE di preventivo" : "Nuova richiesta di preventivo",
         `${user.name} cerca: ${titolo} (${zona})${fotoList.length > 0 ? ` · ${fotoList.length} foto allegate` : ""}`,
-        "/dashboard"
+        QUOTES_DASHBOARD_LINK
       );
       return jsonRes(mapRichiestaRow(ins.rows[0]));
     }
@@ -8207,6 +8593,113 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       }
     }
 
+    if (method === "GET" && path === "/aziende/me/richieste") {
+      const user = await getAuthedUser(req, url);
+      if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
+      if (user.role !== "azienda") return jsonRes({ detail: "Permesso negato" }, 403);
+      if (!isNeonConfiguredCore()) return jsonRes([]);
+      try {
+        const resolved = await resolveAziendaForUserEdge(user);
+        const az = resolved.mapped;
+        if (!az) return jsonRes([]);
+        const azId = String(az.id);
+        const azCats = normalizeTextArray(az.categorie);
+        const azSubcats = normalizeTextArray(az.sottocategorie);
+        const azZoneContext = {
+          zone: az.zone,
+          indirizzo: az.indirizzo,
+          indirizzo_2: az.indirizzo_2,
+          indirizzo_3: az.indirizzo_3,
+          location: az.location,
+        };
+        if (!resolved.isSyntheticProfilo) {
+          const azGeoRes = await edgeQuery(
+            `SELECT zone, indirizzo, indirizzo_2, indirizzo_3, location, categorie, sottocategorie
+             FROM public.aziende WHERE id::text = $1 LIMIT 1`,
+            [azId]
+          ).catch(() => ({ rows: [] as any[] }));
+          if (azGeoRes.rows[0]) {
+            const g = azGeoRes.rows[0];
+            azZoneContext.zone = g.zone ?? azZoneContext.zone;
+            azZoneContext.indirizzo = g.indirizzo ?? azZoneContext.indirizzo;
+            azZoneContext.indirizzo_2 = g.indirizzo_2 ?? azZoneContext.indirizzo_2;
+            azZoneContext.indirizzo_3 = g.indirizzo_3 ?? azZoneContext.indirizzo_3;
+            azZoneContext.location = g.location ?? azZoneContext.location;
+            if (Array.isArray(g.categorie) && g.categorie.length > 0) {
+              azCats.splice(0, azCats.length, ...normalizeTextArray(g.categorie));
+            }
+            if (Array.isArray(g.sottocategorie) && g.sottocategorie.length > 0) {
+              azSubcats.splice(0, azSubcats.length, ...normalizeTextArray(g.sottocategorie));
+            }
+          }
+        }
+
+        const [reqRes, rispRes, prevRes] = await Promise.all([
+          edgeQuery(
+            `SELECT rq.id, rq.client_id, rq.client_name, rq.titolo, rq.categoria, rq.sottocategoria, rq.zona, rq.budget, rq.descrizione, rq.urgente, rq.stato, rq.risposte_count, rq.risposta_accettata, rq.foto, rq.created_at,
+                    COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
+                    (COALESCE(p.suspended, FALSE) = TRUE OR COALESCE(p.attivo, TRUE) = FALSE OR COALESCE(p.active, TRUE) = FALSE) AS client_suspended
+             FROM public.richieste rq
+             LEFT JOIN public.profili p ON p.id::text = rq.client_id::text
+             ORDER BY rq.created_at DESC
+             LIMIT 150`
+          ).catch(() => ({ rows: [] as any[] })),
+          edgeQuery(`SELECT id::text AS id, richiesta_id::text AS richiesta_id, prezzo, durata_giorni, stato FROM public.risposte WHERE azienda_id::text = $1`, [azId]).catch(() => ({
+            rows: [] as any[],
+          })),
+          edgeQuery(
+            `SELECT dettagli->>'richiesta_id' AS richiesta_id, stato, totale
+             FROM public.preventivi
+             WHERE azienda_id::text = $1 AND dettagli->>'richiesta_id' IS NOT NULL`,
+            [azId]
+          ).catch(() => ({ rows: [] as any[] })),
+        ]);
+
+        const respondedMap = new Map<string, any>(rispRes.rows.map((x: any) => [String(x.richiesta_id), x]));
+        const prevMap = new Map<string, { stato: string; totale: number | null }>();
+        for (const pv of prevRes.rows) {
+          const rid = String(pv?.richiesta_id || "").trim();
+          if (!rid) continue;
+          prevMap.set(rid, {
+            stato: String(pv?.stato || ""),
+            totale: pv?.totale !== null && pv?.totale !== undefined && Number.isFinite(Number(pv.totale)) ? Number(pv.totale) : null,
+          });
+        }
+        const suspendedByReq = new Map<string, boolean>(reqRes.rows.map((x: any) => [String(x.id), Boolean(x.client_suspended)]));
+        const verifiedByReq = new Map<string, boolean>(reqRes.rows.map((x: any) => [String(x.id), Boolean(x.client_verified)]));
+
+        const out = reqRes.rows
+          .map((r: any) => mapRichiestaRow(r))
+          .filter((r: any): r is NonNullable<ReturnType<typeof mapRichiestaRow>> => Boolean(r))
+          .filter((r: any) => {
+            if (respondedMap.has(r.id)) return true;
+            if (suspendedByReq.get(r.id)) return false;
+            if (r.stato === "chiusa") return false;
+            const catOk = matchesAziendaCategoryEdge(azCats, r.categoria, azSubcats, r.sottocategoria || "");
+            if (!catOk) return false;
+            return matchesAziendaZoneCore(azZoneContext, r.zona);
+          })
+          .map((r: any) => {
+            const resp = respondedMap.get(r.id);
+            const pv = prevMap.get(r.id);
+            const loc = parseZonaComuneProvinciaCore(r.zona);
+            return {
+              ...r,
+              comune: loc.comune,
+              provincia: loc.provincia,
+              client_verified: Boolean(verifiedByReq.get(r.id)),
+              risposto: Boolean(resp),
+              risposta_id: resp ? String(resp.id) : null,
+              preventivo_stato: pv?.stato || (resp ? "inviato" : null),
+              preventivo_totale: pv?.totale ?? (resp ? Number(resp.prezzo) || null : null),
+            };
+          });
+        return jsonRes(out);
+      } catch (err: any) {
+        return jsonRes({ detail: sanitizePgError(err, "Errore nel caricamento delle richieste di preventivo.") }, 500);
+      }
+    }
+
     const reqRisposteMatch = path.match(/^\/richieste\/([^/]+)\/risposte$/);
     if (reqRisposteMatch && (method === "GET" || method === "POST")) {
       const user = await getAuthedUser(req, url);
@@ -8231,7 +8724,11 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       if (messaggio.length < 10) return jsonRes({ detail: "Il messaggio deve avere almeno 10 caratteri" }, 400);
       const az = await ensureRealAziendaRowForUserEdge(user);
       if (!az) return jsonRes({ detail: "Profilo azienda non trovato" }, 404);
-      const rRes = await edgeQuery(`SELECT id, client_id, titolo, stato FROM richieste WHERE id::text = $1 LIMIT 1`, [richiestaId]);
+      const rRes = await edgeQuery(
+        `SELECT id, client_id, client_name, titolo, categoria, sottocategoria, zona, budget, descrizione, foto, stato
+         FROM richieste WHERE id::text = $1 LIMIT 1`,
+        [richiestaId]
+      );
       const r = rRes.rows[0];
       if (!r) return jsonRes({ detail: "Richiesta non trovata" }, 404);
       if (r.stato === "chiusa") return jsonRes({ detail: "Richiesta gia chiusa" }, 400);
@@ -8255,7 +8752,25 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         [doc.id, doc.richiesta_id, doc.azienda_id, doc.azienda_nome, doc.azienda_verified, doc.prezzo, doc.durata_giorni, doc.messaggio, doc.created_at]
       );
       await edgeQuery(`UPDATE richieste SET risposte_count = COALESCE(risposte_count, 0) + 1, stato = 'in_lavorazione' WHERE id::text = $1`, [doc.richiesta_id]);
-      await notifyEdge(String(r.client_id), "Nuovo preventivo ricevuto", `${doc.azienda_nome} ha inviato un preventivo per: ${r.titolo}`, "/area-privato");
+      await upsertPreventivoFromRispostaEdge({
+        richiesta_id: doc.richiesta_id,
+        risposta_id: doc.id,
+        azienda_id: doc.azienda_id,
+        azienda_nome: doc.azienda_nome,
+        cliente_id: String(r.client_id || ""),
+        titolo: String(r.titolo || ""),
+        categoria: String(r.categoria || ""),
+        sottocategoria: String(r.sottocategoria || ""),
+        zona: String(r.zona || ""),
+        client_name: String(r.client_name || ""),
+        descrizione: String(r.descrizione || ""),
+        foto: normalizeJsonb(r.foto, [], "foto"),
+        budget: r.budget,
+        prezzo: doc.prezzo,
+        durata_giorni: doc.durata_giorni,
+        messaggio: doc.messaggio,
+      });
+      await notifyEdge(String(r.client_id), "Nuovo preventivo ricevuto", `${doc.azienda_nome} ha inviato un preventivo per: ${r.titolo}`, "/area-privato?tab=richieste");
       return jsonRes(doc);
     }
 
@@ -8277,7 +8792,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       await edgeQuery(`UPDATE richieste SET stato = 'chiusa', risposta_accettata = $1 WHERE id::text = $2`, [String(risp.id), String(r.id)]);
       const azRes = await edgeQuery(`SELECT owner_id FROM aziende WHERE id::text = $1 LIMIT 1`, [String(risp.azienda_id)]);
       if (azRes.rows[0]?.owner_id) {
-        await notifyEdge(String(azRes.rows[0].owner_id), "Preventivo accettato", `Il cliente ha accettato il tuo preventivo per: ${r.titolo}`, "/dashboard");
+        await notifyEdge(String(azRes.rows[0].owner_id), "Preventivo accettato", `Il cliente ha accettato il tuo preventivo per: ${r.titolo}`, QUOTES_DASHBOARD_LINK);
       }
       return jsonRes({ ok: true });
     }

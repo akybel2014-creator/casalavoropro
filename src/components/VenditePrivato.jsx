@@ -44,7 +44,7 @@ import {
 } from "@/lib/serviceCategories";
 
 const inputCls =
-    "bg-[#070B14] border-white/10 text-[#F8FAFC] placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-[#FF6A00]";
+    "bg-navy/70 border-white/10 text-[#F8FAFC] placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-brand";
 const MAX = 10;
 const LEVEL_NONE_VALUE = "__none__";
 const EMPTY = {
@@ -277,7 +277,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
         <form
             onSubmit={handleSave}
             data-testid="my-shop-card"
-            className="rounded-2xl border border-white/10 bg-[#101726] p-5 sm:p-6 text-[#F8FAFC] space-y-5"
+            className="rounded-2xl border border-white/10 bg-navy-700/60 p-5 sm:p-6 text-[#F8FAFC] space-y-5"
         >
             <div className="border-b border-white/10 pb-4">
                 <h2 className="font-display text-lg sm:text-xl font-bold text-[#F8FAFC]">
@@ -288,7 +288,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
 
             <div
                 data-testid="shop-link-preview-bar"
-                className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-white/10 bg-[#070B14] px-4 py-3"
+                className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-white/10 bg-navy/70 px-4 py-3"
             >
                 <div className="min-w-0 flex-1">
                     <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
@@ -342,7 +342,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-3 flex sm:flex-col items-center sm:items-start gap-4">
-                    <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#070B14] flex items-center justify-center">
+                    <div className="relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-navy/70 flex items-center justify-center">
                         {logoBusy ? (
                             <Loader2 className="h-5 w-5 animate-spin text-[#FF6A00]" aria-hidden="true" />
                         ) : resolvedLogo ? (
@@ -366,7 +366,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 }
                             }}
                             data-testid="shop-logo-upload"
-                            className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-[#070B14] px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                            className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-navy/70 px-3 py-1.5 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-brand/60 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                             {resolvedLogo ? sm.changeLogo : sm.uploadLogo}
                             <input type="file" accept="image/*" hidden onChange={handleLogoSelect} disabled={logoBusy || saving} />
@@ -417,7 +417,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                         className={`h-10 rounded-lg border px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
                                             active
                                                 ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                                : "border-white/10 bg-[#070B14] text-slate-300 hover:border-white/25 hover:text-[#F8FAFC]"
+                                                : "border-white/10 bg-navy/70 text-slate-300 hover:border-white/25 hover:text-[#F8FAFC]"
                                         }`}
                                     >
                                         {opt.label}
@@ -430,7 +430,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                     {isArtisan && (
                         <div
                             data-testid="shop-artisan-extra-fields"
-                            className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-white/10 bg-[#070B14] p-4"
+                            className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-white/10 bg-navy/70 p-4"
                         >
                             <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-xs font-semibold text-slate-200">
@@ -505,7 +505,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                                 ? opt.value
                                                     ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
                                                     : "border-white/30 bg-white/10 text-[#F8FAFC]"
-                                                : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
+                                                : "border-white/10 bg-navy/70 text-slate-400 hover:border-white/25 hover:text-slate-200"
                                         }`}
                                     >
                                         {opt.label}
@@ -523,7 +523,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 className={`flex h-10 cursor-pointer items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
                                     form.ritiro_mano
                                         ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                        : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
+                                        : "border-white/10 bg-navy/70 text-slate-400 hover:border-white/25 hover:text-slate-200"
                                 }`}
                             >
                                 <input
@@ -540,7 +540,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                                 className={`flex h-10 cursor-pointer items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[#FF6A00] ${
                                     form.spedizione
                                         ? "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                        : "border-white/10 bg-[#070B14] text-slate-400 hover:border-white/25 hover:text-slate-200"
+                                        : "border-white/10 bg-navy/70 text-slate-400 hover:border-white/25 hover:text-slate-200"
                                 }`}
                             >
                                 <input
@@ -624,7 +624,7 @@ export function ShopSetupCard({ user, shop, onShopSaved, sm }) {
                             type="submit"
                             disabled={saving || logoBusy}
                             data-testid="shop-save-button"
-                            className="rounded-lg bg-[#FF6A00] hover:bg-[#e55f00] text-white font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                            className="rounded-lg bg-brand hover:bg-brand-dark text-white font-semibold px-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                         >
                             {saving && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" />}
                             {saving ? sm.savingShop : sm.saveShop}
@@ -928,7 +928,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent className="bg-[#101726] border-white/10 text-[#F8FAFC] max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogContent className="bg-navy-700 border-white/10 text-[#F8FAFC] max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle className="font-display font-black text-xl">
                         {edit ? sm.editProduct : sm.newProduct}
@@ -951,7 +951,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                             <Label className="text-slate-300 text-xs">Categoria</Label>
                             <Select value={f.categoria} onValueChange={handleCategoryChange}>
                                 <SelectTrigger data-testid="vendi-categoria" className={inputCls}><SelectValue placeholder="Scegli" /></SelectTrigger>
-                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                <SelectContent className="bg-navy-700 border-white/10 text-[#F8FAFC]">
                                     {(Array.isArray(effectiveMeta?.categorie) ? effectiveMeta.categorie : []).map((c) => (
                                         <SelectItem key={c} value={c}>{c}</SelectItem>
                                     ))}
@@ -968,7 +968,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                                     disabled={!f.categoria}
                                 >
                                     <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder="Facoltativa" /></SelectTrigger>
-                                    <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                    <SelectContent className="bg-navy-700 border-white/10 text-[#F8FAFC]">
                                         <SelectItem value={LEVEL_NONE_VALUE}>Tutte / Nessuna</SelectItem>
                                         {cascade.levels[0].options.map((opt) => (
                                             <SelectItem key={opt.slug} value={opt.slug}>{opt.nome}</SelectItem>
@@ -994,7 +994,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                                         disabled={!f.categoria}
                                     >
                                         <SelectTrigger data-testid="vendi-sottocategoria" className={inputCls}><SelectValue placeholder={f.categoria ? "Facoltativa" : "Scegli categoria"} /></SelectTrigger>
-                                        <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                        <SelectContent className="bg-navy-700 border-white/10 text-[#F8FAFC]">
                                             {sottocats.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                                             <SelectItem value="__custom__">Altra / Personalizzata…</SelectItem>
                                         </SelectContent>
@@ -1035,10 +1035,8 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                                         }
                                         className={`h-10 rounded-lg border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
                                             f.condizione === opt.v
-                                                ? opt.v === "nuovo"
-                                                    ? "border-[#10B981] bg-[#10B981]/15 text-[#10B981]"
-                                                    : "border-[#FF6A00] bg-[#FF6A00]/15 text-[#FF6A00]"
-                                                : "border-white/10 bg-[#070B14] text-slate-300"
+                                                ? "border-brand bg-brand/15 text-brand"
+                                                : "border-white/10 bg-navy/70 text-slate-300"
                                         }`}
                                     >
                                         {opt.l}
@@ -1066,7 +1064,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                             <Label className="text-slate-300 text-xs">{sm.deliveryField}</Label>
                             <Select value={f.consegna} onValueChange={(v) => set("consegna", v)}>
                                 <SelectTrigger data-testid="vendi-consegna" className={inputCls}><SelectValue /></SelectTrigger>
-                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                <SelectContent className="bg-navy-700 border-white/10 text-[#F8FAFC]">
                                     <SelectItem value="ritiro">{sm.deliveryPickup}</SelectItem>
                                     <SelectItem value="spedizione">{sm.deliveryShipping}</SelectItem>
                                     <SelectItem value="entrambi">{sm.deliveryBoth}</SelectItem>
@@ -1105,7 +1103,7 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                             <Label className="text-slate-300 text-xs">Stato usato</Label>
                             <Select value={f.stato} onValueChange={(v) => set("stato", v)}>
                                 <SelectTrigger data-testid="vendi-stato" className={inputCls}><SelectValue /></SelectTrigger>
-                                <SelectContent className="bg-[#101726] border-white/10 text-[#F8FAFC]">
+                                <SelectContent className="bg-navy-700 border-white/10 text-[#F8FAFC]">
                                     {(Array.isArray(effectiveMeta?.stati_usato) ? effectiveMeta.stati_usato : []).map((s) => (
                                         <SelectItem key={s} value={s}>{s}</SelectItem>
                                     ))}
@@ -1115,21 +1113,21 @@ function VendiDialog({ meta, record, shop, sm, onSaved, trigger }) {
                     )}
 
                     {/* Foto */}
-                    <div className="space-y-3 rounded-xl border border-white/10 bg-[#070B14]/60 p-3" data-testid="vendi-foto-section">
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-navy/70 p-3" data-testid="vendi-foto-section">
                         <Label className="text-slate-300 text-xs">Foto (max {MAX}) — {total}/{MAX}</Label>
                         <div className="flex flex-wrap gap-2">
                             {safeFoto.map((p) => (
                                 <div key={p.id} className="relative">
-                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-contain bg-[#070B14] p-0.5 border border-white/10" />
+                                    <img src={resolveFotoPath(p.path) || `${FILES_BASE}${p.path}`} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-700/70 p-0.5 border border-white/10" />
                                     <button type="button" onClick={() => delFoto(p.id)} aria-label={sm.delete} data-testid={`vendi-foto-del-${p.id}`}
-                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-[#FF6A00] hover:bg-[#e55f00] text-white flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]">
+                                        className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-brand hover:bg-brand-dark text-white flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                                         <X className="h-3 w-3" />
                                     </button>
                                 </div>
                             ))}
                             {safeStaged.map((s) => (
                                 <div key={s.id} className="relative">
-                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-contain bg-[#070B14] p-0.5 border border-[#FF6A00]/40" />
+                                    <img src={s.preview} alt="" className="h-16 w-16 rounded-lg object-contain bg-navy-700/70 p-0.5 border border-brand/40" />
                                     <button type="button" onClick={() => removeStaged(s.id)} aria-label={sm.removeLogo} data-testid={`vendi-staged-del-${s.id}`}
                                         className="absolute -top-2 -right-2 h-5 w-5 rounded-full bg-[#FF6A00] hover:bg-[#e55f00] text-white flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]">
                                         <X className="h-3 w-3" />
@@ -1325,13 +1323,13 @@ export function VenditePrivato() {
             )}
 
             {loading && items === null && !loadError && (
-                <div className="rounded-3xl border border-white/10 bg-[#101726] p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#FF6A00]" /> {t?.common?.loading || "Caricamento…"}
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-brand" /> {t?.common?.loading || "Caricamento…"}
                 </div>
             )}
 
             {!loading && !loadError && Array.isArray(items) && safeItems.length === 0 && (
-                <div className="rounded-3xl border border-white/10 bg-[#101726] p-10 text-center" data-testid="dashboard-vendite-empty">
+                <div className="rounded-3xl border border-white/10 bg-navy-700/60 p-10 text-center" data-testid="dashboard-vendite-empty">
                     <Tag className="h-10 w-10 text-slate-500 mx-auto" />
                     <h3 className="mt-4 font-display font-bold text-white text-lg">{sm.emptyProductsTitle}</h3>
                     <p className="mt-1 text-sm text-slate-400">{sm.emptyProductsSubtitle}</p>
@@ -1343,28 +1341,28 @@ export function VenditePrivato() {
                     const isHidden = a.attivo === false || a.disponibile === false;
                     const isNew = String(a.condizione || "").toLowerCase() === "nuovo" || String(a.tipo || "").toLowerCase() === "nuovo";
                     return (
-                        <div key={a.id} className="rounded-2xl border border-white/10 bg-[#101726] overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
-                            <div className="relative h-40 w-full bg-[#070B14] flex items-center justify-center p-2">
+                        <div key={a.id} className="rounded-2xl border border-white/10 bg-navy-700/60 overflow-hidden flex flex-col" data-testid={`vendita-card-${a.id}`}>
+                            <div className="relative h-40 w-full bg-navy/70 flex items-center justify-center p-2">
                                 <img src={annuncioImg(a)} alt={a.titolo} className={`max-h-full max-w-full object-contain ${a.venduto || isHidden ? "opacity-50" : ""}`} />
                                 <span
                                     className={`absolute top-2 left-2 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                                         isNew
-                                            ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
-                                            : "border-white/15 bg-[#070B14]/90 text-slate-200"
+                                            ? "border-brand/40 bg-brand/15 text-brand"
+                                            : "border-white/15 bg-navy/90 text-slate-200"
                                     }`}
                                 >
                                     {isNew ? sm.conditionNew : sm.conditionUsed}
                                 </span>
                                 {a.venduto ? (
-                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-md bg-[#070B14]/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
+                                    <span data-testid={`vendita-venduto-badge-${a.id}`} className="absolute top-2 right-2 rounded-md bg-navy/90 border border-white/20 text-slate-200 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
                                         {sm.statusSold}
                                     </span>
                                 ) : isHidden ? (
-                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-[#070B14]/90 border border-white/15 text-slate-300 font-bold px-2.5 py-1 text-[10px] uppercase tracking-wide shadow-lg">
+                                    <span data-testid={`vendita-nascosto-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-navy/90 border border-white/15 text-slate-300 font-bold px-2.5 py-1 text-[10px] uppercase tracking-wide shadow-lg">
                                         <EyeOff className="h-3 w-3" /> {sm.statusHidden}
                                     </span>
                                 ) : (
-                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-[#10B981] text-[#070B14] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
+                                    <span data-testid={`vendita-pubblicato-badge-${a.id}`} className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-brand text-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-lg">
                                         <Eye className="h-3 w-3" /> {sm.statusPublished}
                                     </span>
                                 )}
@@ -1372,10 +1370,10 @@ export function VenditePrivato() {
                             <div className="p-4 flex flex-col flex-1">
                                 <h4 className="font-display font-bold text-[#F8FAFC]">{a.titolo}</h4>
                                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-                                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-[#FF6A00]" /> {a.zona}</span>
+                                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-brand" /> {a.zona}</span>
                                     <span className="rounded-md bg-white/5 border border-white/10 px-2 py-0.5">{a.categoria}</span>
                                     <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5">
-                                        <Package className="h-3 w-3 text-[#10B981]" /> {Number(a.quantita) || 1} {sm.pcsShort}
+                                        <Package className="h-3 w-3 text-brand" /> {Number(a.quantita) || 1} {sm.pcsShort}
                                     </span>
                                     <span className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 px-2 py-0.5">
                                         <Truck className="h-3 w-3 text-slate-300" /> {deliveryLabelFor(a.consegna)}

@@ -4984,7 +4984,7 @@ export function resolveOrderCreatedAtExpr(
 ): string {
   const safeAlias = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias) ? `${alias}.` : "";
   const cols = meta?.[table];
-  if (!cols) return `${safeAlias}created_at`;
+  if (!cols) return `${safeAlias}id`;
   if (cols.created_at) return `${safeAlias}created_at`;
   if (cols.creato_il) return `${safeAlias}creato_il`;
   if (cols.updated_at) return `${safeAlias}updated_at`;
@@ -4998,7 +4998,7 @@ export function resolveSelectCreatedAtExpr(
 ): string {
   const safeAlias = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias) ? `${alias}.` : "";
   const cols = meta?.[table];
-  if (!cols) return `${safeAlias}created_at AS created_at`;
+  if (!cols) return `NOW() AS created_at`;
   if (cols.created_at) return `${safeAlias}created_at AS created_at`;
   if (cols.creato_il) return `${safeAlias}creato_il AS created_at`;
   if (cols.updated_at) return `${safeAlias}updated_at AS created_at`;
@@ -6761,7 +6761,10 @@ export function getNotificationDedupeModeCore(titolo: string): "permanent" | "by
   if (
     key === "nuova richiesta di preventivo" ||
     key === "richiesta urgente di preventivo" ||
-    key === "nuovo preventivo ricevuto"
+    key === "nuovo preventivo ricevuto" ||
+    key === "nuovo messaggio dal cliente" ||
+    key === "nuovo messaggio dall'azienda" ||
+    key.startsWith("nuovo messaggio da ")
   ) {
     return "by_text";
   }

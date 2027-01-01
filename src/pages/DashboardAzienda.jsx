@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Plus, Heart } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Plus, Heart, Bell } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -102,6 +102,7 @@ export default function DashboardAzienda() {
     const [mine, setMine] = useState(azienda);
     const [feed, setFeed] = useState(null);
     const [preferiti, setPreferiti] = useState(null);
+    const [notifiche, setNotifiche] = useState([]);
     const [unreadChat, setUnreadChat] = useState({});
     const [busy, setBusy] = useState(false);
     const [geoBusy, setGeoBusy] = useState(false);
@@ -118,10 +119,11 @@ export default function DashboardAzienda() {
 
     const load = useCallback(async () => {
         if (!user?.id || user.role !== "azienda") return;
-        const [mRes, fRes, uRes] = await Promise.allSettled([
+        const [mRes, fRes, uRes, nRes] = await Promise.allSettled([
             api.get("/aziende/mine"),
             api.get("/aziende/me/richieste"),
             api.get("/chat/unread-count"),
+            api.get("/notifiche"),
         ]);
 
         if (mRes.status === "fulfilled" && mRes.value?.data) {
@@ -141,9 +143,21 @@ export default function DashboardAzienda() {
         } else {
             setUnreadChat({});
         }
+
+        setNotifiche(nRes.status === "fulfilled" && Array.isArray(nRes.value?.data) ? nRes.value.data : []);
     }, [azienda, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
+
+    const segnaLetta = async (id) => {
+        await api.post(`/notifiche/${id}/letta`).catch(() => {});
+        setNotifiche((prev) => (Array.isArray(prev) ? prev.map((n) => (n.id === id ? { ...n, letto: true } : n)) : []));
+    };
+
+    const segnaTutteLette = async () => {
+        await api.post("/notifiche/leggi-tutte").catch(() => {});
+        setNotifiche((prev) => (Array.isArray(prev) ? prev.map((n) => ({ ...n, letto: true })) : []));
+    };
 
     const loadPreferiti = useCallback(async () => {
         if (!user?.id || user.role !== "azienda") {
@@ -416,11 +430,12 @@ export default function DashboardAzienda() {
     const verStyle =
         VER_STYLES[mine?.verification_status] ||
         (isVerified ? VER_STYLES.verificata : VER_STYLES.pending);
-    const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
+    const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti", "notifiche"];
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
     if (section === "abbonamento") return <Navigate to="/dashboard" replace />;
     const activeSection = section || "richieste";
     const openLeadsCount = Array.isArray(feed) ? feed.filter((r) => !r.risposto && r.stato !== "chiusa").length : 0;
+    const unreadNotifCount = Array.isArray(notifiche) ? notifiche.filter((n) => !n.letto).length : 0;
 
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24" data-testid="dashboard-azienda">
@@ -522,6 +537,15 @@ export default function DashboardAzienda() {
                         <TabsTrigger value="profilo" data-testid="box-profilo" className="shrink-0 data-[state=active]:text-white">
                             <Building2 className="h-4 w-4 mr-1.5" /> Profilo
                         </TabsTrigger>
+                        <TabsTrigger value="notifiche" data-testid="box-notifiche" className="shrink-0 data-[state=active]:text-white">
+                            <Bell className="h-4 w-4 mr-1.5" /> Notifiche
+                            {unreadNotifCount > 0 && (
+                                <span
+                                    data-testid="box-notifiche-dot"
+                                    className="ml-1.5 h-2 w-2 rounded-full bg-brand inline-block"
+                                />
+                            )}
+                        </TabsTrigger>
                     </TabsList>
                 </Tabs>
 
@@ -547,13 +571,13 @@ export default function DashboardAzienda() {
                             )}
                         </div>
                         {feed === null && (
-                            <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#101726] p-10 text-slate-300">
+                            <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-navy-700/60 p-10 text-slate-300">
                                 <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-brand" />
                                 <span className="text-sm">Caricamento richieste…</span>
                             </div>
                         )}
                         {feed && feed.length === 0 && (
-                            <div className="rounded-2xl border border-white/10 bg-[#101726] p-10 text-center">
+                            <div className="rounded-2xl border border-white/10 bg-navy-700/60 p-10 text-center">
                                 <Briefcase className="h-9 w-9 text-slate-500 mx-auto" />
                                 <h3 className="mt-4 font-display font-bold text-white text-lg">Nessuna richiesta aperta nella tua zona</h3>
                                 <p className="mt-1 text-sm text-slate-400">Le richieste compatibili con categorie e zone della tua azienda appariranno qui.</p>
@@ -572,7 +596,7 @@ export default function DashboardAzienda() {
                                     : "Aperta";
                             const zonaLabel = r.zona || [r.comune, r.provincia].filter(Boolean).join(" ");
                             return (
-                            <div key={r.id} className="rounded-2xl border border-white/10 bg-[#101726] p-6" data-testid={`lead-card-${r.id}`}>
+                            <div key={r.id} className="rounded-2xl border border-white/10 bg-navy-700/60 p-6" data-testid={`lead-card-${r.id}`}>
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-2">
@@ -590,8 +614,8 @@ export default function DashboardAzienda() {
                                                     r.risposto
                                                         ? "border-brand/40 bg-brand/15 text-brand"
                                                         : r.stato === "chiusa"
-                                                          ? "border-white/15 bg-white/5 text-slate-400"
-                                                          : "border-white/15 bg-[#070B14] text-slate-200"
+                                                          ? "border-white/15 bg-white/5 text-slate-300"
+                                                          : "border-white/15 bg-navy/70 text-slate-200"
                                                 }`}
                                             >
                                                 {statusLabel}
@@ -603,7 +627,7 @@ export default function DashboardAzienda() {
                                                     <MapPin className="h-3.5 w-3.5 text-brand" /> {zonaLabel}
                                                 </span>
                                             )}
-                                            <span className="rounded-md bg-[#070B14] border border-white/10 px-2 py-0.5 text-slate-300">{r.categoria}</span>
+                                            <span className="rounded-md bg-navy/70 border border-white/10 px-2 py-0.5 text-slate-300">{r.categoria}</span>
                                             {r.sottocategoria && (
                                                 <span className="rounded-md bg-brand/10 border border-brand/30 px-2 py-0.5 text-brand">{r.sottocategoria}</span>
                                             )}
@@ -942,7 +966,7 @@ export default function DashboardAzienda() {
                                         className="rounded-xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 hover:from-orange-500 hover:to-amber-400 text-white font-semibold shadow-lg shadow-orange-500/25">
                                         Salva disponibilità
                                     </Button>
-                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${mine.emergenze ? "bg-emerald-500/15 text-emerald-400" : "bg-white/5 text-slate-400"}`} data-testid="emergency-status-badge">
+                                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${mine.emergenze ? "border border-brand/40 bg-brand/15 text-brand" : "bg-white/5 text-slate-400"}`} data-testid="emergency-status-badge">
                                         {mine.emergenze ? "Emergenze 24/7 attive sul profilo" : "Emergenze non dichiarate"}
                                     </span>
                                 </div>
@@ -969,6 +993,85 @@ export default function DashboardAzienda() {
                             </div>
                         )}
                     </div>)}
+
+                    {section === "notifiche" && (
+                        <div className="mt-6 space-y-3" data-testid="dashboard-azienda-notifiche-list">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                                <div>
+                                    <h2 className="font-display text-xl font-bold text-white">Notifiche</h2>
+                                    <p className="text-xs sm:text-sm text-slate-400">Aggiornamenti su richieste di preventivo e messaggi ricevuti.</p>
+                                </div>
+                                {unreadNotifCount > 0 && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={segnaTutteLette}
+                                        data-testid="azienda-notifiche-read-all"
+                                        className="text-brand hover:text-white"
+                                    >
+                                        Segna tutte lette
+                                    </Button>
+                                )}
+                            </div>
+                            {(!Array.isArray(notifiche) || notifiche.length === 0) && (
+                                <div className="rounded-2xl border border-white/10 bg-navy-700/60 p-10 text-center">
+                                    <Bell className="h-9 w-9 text-slate-500 mx-auto" />
+                                    <p className="mt-3 text-sm text-slate-400">Nessuna notifica per ora.</p>
+                                </div>
+                            )}
+                            {(Array.isArray(notifiche) ? notifiche : []).map((n) => (
+                                <div
+                                    key={n.id}
+                                    className={`rounded-2xl border p-5 flex flex-wrap items-start justify-between gap-4 ${
+                                        n.letto ? "border-white/5 bg-navy-700/40" : "border-brand/30 bg-brand/5"
+                                    }`}
+                                    data-testid={`notifica-card-${n.id}`}
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-white text-sm">{n.titolo}</p>
+                                        <p className="mt-1 text-sm text-slate-400">{n.testo}</p>
+                                        {n.created_at && (
+                                            <p className="mt-1.5 text-[11px] text-slate-500">
+                                                {new Date(n.created_at).toLocaleString("it-IT", {
+                                                    day: "2-digit",
+                                                    month: "short",
+                                                    hour: "2-digit",
+                                                    minute: "2-digit",
+                                                })}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        {typeof n.link === "string" && n.link.startsWith("/") && (
+                                            <Button
+                                                asChild
+                                                size="sm"
+                                                variant="outline"
+                                                className="rounded-full border-white/15 bg-navy/70 text-slate-200 hover:border-brand/50 hover:text-brand"
+                                            >
+                                                <Link to={n.link} onClick={() => !n.letto && segnaLetta(n.id)}>
+                                                    Apri
+                                                </Link>
+                                            </Button>
+                                        )}
+                                        {!n.letto && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                data-testid={`notifica-read-${n.id}`}
+                                                onClick={() => segnaLetta(n.id)}
+                                                className="text-brand hover:text-white shrink-0"
+                                            >
+                                                Segna letta
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

@@ -239,7 +239,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                                 <img
                                     src={shopLogo}
                                     alt=""
-                                    className="h-5 w-5 rounded-md border border-white/15 bg-[#070B14] object-cover shrink-0"
+                                    className="h-5 w-5 rounded-md border border-white/15 bg-navy/70 object-cover shrink-0"
                                 />
                             ) : (
                                 <span
@@ -255,7 +255,7 @@ export function AnnuncioCard({ a, index = 0, fav = null }) {
                             <span
                                 className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                                     isArtisanShop
-                                        ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                        ? "border-brand/40 bg-brand/15 text-brand"
                                         : "border-white/15 bg-white/5 text-slate-300"
                                 }`}
                             >
@@ -412,7 +412,7 @@ export function ContattoAzienda({ a }) {
                         <img
                             src={shopLogo}
                             alt=""
-                            className="h-7 w-7 rounded-lg border border-white/15 bg-[#070B14] object-cover shrink-0"
+                            className="h-7 w-7 rounded-lg border border-white/15 bg-navy/70 object-cover shrink-0"
                         />
                     ) : (
                         <span
@@ -426,7 +426,7 @@ export function ContattoAzienda({ a }) {
                     <span
                         className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                             isArtisanShop
-                                ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                ? "border-brand/40 bg-brand/15 text-brand"
                                 : "border-white/15 bg-white/5 text-slate-300"
                         }`}
                     >

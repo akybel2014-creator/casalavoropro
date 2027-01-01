@@ -21,7 +21,7 @@ import RichiestaFotoGallery from "@/components/RichiestaFotoGallery";
 const STATO_STYLES = {
     aperta: "bg-blue-500/15 text-blue-400",
     in_lavorazione: "bg-amber-500/15 text-amber-400",
-    chiusa: "bg-emerald-500/15 text-emerald-400",
+    chiusa: "border border-white/15 bg-white/5 text-slate-300",
 };
 
 const STATO_LABELS = { aperta: "Aperta", in_lavorazione: "In lavorazione", chiusa: "Chiusa" };
@@ -258,7 +258,7 @@ export default function DashboardPrivato() {
                             {user?.verified || user?.verificato ? (
                                 <span
                                     data-testid="privato-verified-badge"
-                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300"
+                                    className="inline-flex items-center gap-1 rounded-full bg-brand/10 border border-brand/40 px-2.5 py-0.5 text-xs font-semibold text-brand"
                                 >
                                     <ShieldCheck className="h-3.5 w-3.5" /> Privato verificato
                                 </span>
@@ -435,7 +435,7 @@ export default function DashboardPrivato() {
                                                         <Check className="h-4 w-4 mr-1" /> Accetta preventivo
                                                     </Button>
                                                 )}
-                                                {ris.stato === "accettata" && <span className="mt-3 inline-block rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-semibold px-3 py-1">Accettato</span>}
+                                                {ris.stato === "accettata" && <span className="mt-3 inline-block rounded-full border border-brand/40 bg-brand/15 text-brand text-xs font-semibold px-3 py-1">Accettato</span>}
                                                 {ris.stato === "rifiutata" && <span className="mt-3 inline-block rounded-full bg-white/5 text-slate-500 text-xs font-semibold px-3 py-1">Non accettato</span>}
                                             </div>
                                         ))}

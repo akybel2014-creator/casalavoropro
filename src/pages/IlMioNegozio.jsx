@@ -57,7 +57,7 @@ export default function IlMioNegozio() {
               : "Torna alla dashboard";
 
     return (
-        <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 text-[#F8FAFC]" data-testid="il-mio-negozio-page">
+        <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24 text-[#F8FAFC]" data-testid="il-mio-negozio-page">
             <div className="mx-auto max-w-4xl space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <Link
@@ -71,7 +71,7 @@ export default function IlMioNegozio() {
                     {user?.role === "privato" && (
                         <Link
                             to={localizePath("/area-privato?tab=vendo")}
-                            className="inline-flex items-center rounded-lg border border-white/10 bg-[#101726] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[#FF6A00]/60 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                            className="inline-flex items-center rounded-lg border border-white/10 bg-navy-700/70 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-brand/60 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                             I miei annunci
                         </Link>
@@ -88,8 +88,8 @@ export default function IlMioNegozio() {
                 )}
 
                 {loading ? (
-                    <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-[#101726] p-12 text-slate-300">
-                        <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[#FF6A00]" aria-hidden="true" />
+                    <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-navy-700/60 p-12 text-slate-300">
+                        <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-brand" aria-hidden="true" />
                         <span>{t?.common?.loading || "Caricamento…"}</span>
                     </div>
                 ) : (

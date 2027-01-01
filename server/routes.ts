@@ -667,6 +667,15 @@ async function findDuplicateMercatinoExpress(opts: {
   });
 }
 
+async function getNotificheRecipientMetaExpress(): Promise<{ hasUtenteId: boolean; recipientExpr: string }> {
+  const meta = await getNeonSchemaMeta().catch(() => null);
+  const hasUtenteId = Boolean(meta?.notifiche?.utente_id);
+  return {
+    hasUtenteId,
+    recipientExpr: hasUtenteId ? "COALESCE(NULLIF(BTRIM(user_id::text), ''), utente_id::text)" : "user_id::text",
+  };
+}
+
 async function notifyPersistent(userId: string, titolo: string, testo: string, link = "") {
   const cleanUserId = String(userId || "").trim();
   const cleanTitolo = String(titolo || "").trim();
@@ -693,10 +702,11 @@ async function notifyPersistent(userId: string, titolo: string, testo: string, l
 
   if (isNeonConfigured()) {
     try {
+      const { hasUtenteId, recipientExpr } = await getNotificheRecipientMetaExpress();
       if (dedupeMode === "permanent") {
         const dupRes = await neonQuery(
           `SELECT 1 FROM notifiche
-           WHERE user_id::text = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+           WHERE ${recipientExpr} = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
            LIMIT 1`,
           [cleanUserId, cleanTitolo]
         );
@@ -704,7 +714,7 @@ async function notifyPersistent(userId: string, titolo: string, testo: string, l
       } else if (dedupeMode === "by_text") {
         const dupRes = await neonQuery(
           `SELECT 1 FROM notifiche
-           WHERE user_id::text = $1
+           WHERE ${recipientExpr} = $1
              AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
              AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))
            LIMIT 1`,
@@ -712,11 +722,19 @@ async function notifyPersistent(userId: string, titolo: string, testo: string, l
         );
         if (dupRes.rows.length > 0) return;
       }
-      await neonQuery(
-        `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
-         VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
-        [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
-      );
+      if (hasUtenteId) {
+        await neonQuery(
+          `INSERT INTO notifiche (id, user_id, utente_id, titolo, testo, link, letto, created_at)
+           VALUES ($1, $2, $2, $3, $4, $5, FALSE, NOW())`,
+          [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+        );
+      } else {
+        await neonQuery(
+          `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
+           VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
+          [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+        );
+      }
     } catch {
       // Non bloccare il flusso chiamante se la notifica fallisce
     }
@@ -4876,13 +4894,26 @@ apiRouter.post("/risposte/:risposta_id/messaggi", requireAuth, async (req: Authe
          VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)`,
         [doc.id, doc.risposta_id, doc.sender_id, doc.sender_role, doc.sender_name, doc.testo, doc.created_at]
       );
+      const msgPreview = testo.length > 90 ? `${testo.slice(0, 87)}...` : testo;
+      const notifTitle = `Nuovo messaggio da ${req.user!.name || (ctx.ruolo === "privato" ? "cliente" : "azienda")}`;
+      const notifBody = `${String(ctx.req.titolo || "Richiesta di preventivo")}: ${msgPreview}`;
       if (ctx.ruolo === "privato") {
         const azRes = await neonQuery(`SELECT owner_id FROM aziende WHERE id::text = $1 LIMIT 1`, [ctx.risp.azienda_id]);
         if (azRes.rows[0]?.owner_id) {
-          await notifyPersistent(String(azRes.rows[0].owner_id), "Nuovo messaggio dal cliente", `${req.user!.name} ha scritto per: ${ctx.req.titolo}`, "/dashboard");
+          await notifyPersistent(
+            String(azRes.rows[0].owner_id),
+            notifTitle,
+            notifBody,
+            `${QUOTES_DASHBOARD_LINK}?risposta=${encodeURIComponent(req.params.risposta_id)}`
+          );
         }
       } else {
-        await notifyPersistent(ctx.req.client_id, "Nuovo messaggio dall'azienda", `${req.user!.name} ha risposto per: ${ctx.req.titolo}`, "/area-privato");
+        await notifyPersistent(
+          ctx.req.client_id,
+          notifTitle,
+          notifBody,
+          `/area-privato?tab=richieste&risposta=${encodeURIComponent(req.params.risposta_id)}`
+        );
       }
       res.json(doc);
       return;
@@ -4909,11 +4940,26 @@ apiRouter.post("/risposte/:risposta_id/messaggi", requireAuth, async (req: Authe
   };
   db.messaggi.push(doc);
 
+  const msgPreviewMem = testo.length > 90 ? `${testo.slice(0, 87)}...` : testo;
+  const notifTitleMem = `Nuovo messaggio da ${req.user!.name || (ctx.ruolo === "privato" ? "cliente" : "azienda")}`;
+  const notifBodyMem = `${String(ctx.req.titolo || "Richiesta di preventivo")}: ${msgPreviewMem}`;
   if (ctx.ruolo === "privato") {
     const az = db.aziende.find((a) => a.id === ctx.risp.azienda_id);
-    if (az) notify(az.owner_id, "Nuovo messaggio dal cliente", `${req.user!.name} ha scritto per: ${ctx.req.titolo}`, "/dashboard");
+    if (az) {
+      await notifyPersistent(
+        az.owner_id,
+        notifTitleMem,
+        notifBodyMem,
+        `${QUOTES_DASHBOARD_LINK}?risposta=${encodeURIComponent(req.params.risposta_id)}`
+      );
+    }
   } else {
-    notify(ctx.req.client_id, "Nuovo messaggio dall'azienda", `${req.user!.name} ha risposto per: ${ctx.req.titolo}`, "/area-privato");
+    await notifyPersistent(
+      ctx.req.client_id,
+      notifTitleMem,
+      notifBodyMem,
+      `/area-privato?tab=richieste&risposta=${encodeURIComponent(req.params.risposta_id)}`
+    );
   }
   res.json(doc);
 });
@@ -5005,15 +5051,16 @@ apiRouter.get("/chat/unread-count", async (req: AuthedRequest, res) => {
 apiRouter.get("/notifiche", requireAuth, async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
     try {
+      const { recipientExpr } = await getNotificheRecipientMetaExpress();
       const { rows } = await neonQuery(
-        `SELECT id, user_id, titolo, testo, link, letto, created_at
-         FROM notifiche WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 40`,
+        `SELECT id, ${recipientExpr} AS user_id, titolo, testo, link, letto, created_at
+         FROM notifiche WHERE ${recipientExpr} = $1 ORDER BY created_at DESC LIMIT 40`,
         [req.user!.id]
       );
       res.json(
         rows.map((r) => ({
           id: String(r.id),
-          user_id: String(r.user_id),
+          user_id: String(r.user_id || ""),
           titolo: String(r.titolo || ""),
           testo: String(r.testo || ""),
           messaggio: String(r.testo || ""),
@@ -5037,7 +5084,8 @@ apiRouter.get("/notifiche", requireAuth, async (req: AuthedRequest, res) => {
 
 apiRouter.post("/notifiche/leggi-tutte", requireAuth, async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
-    await neonQuery(`UPDATE notifiche SET letto = TRUE WHERE user_id::text = $1`, [req.user!.id]).catch(() => {});
+    const { recipientExpr } = await getNotificheRecipientMetaExpress();
+    await neonQuery(`UPDATE notifiche SET letto = TRUE WHERE ${recipientExpr} = $1`, [req.user!.id]).catch(() => {});
   }
   for (const n of db.notifiche) {
     if (n.user_id === req.user!.id) n.letto = true;
@@ -5047,7 +5095,8 @@ apiRouter.post("/notifiche/leggi-tutte", requireAuth, async (req: AuthedRequest,
 
 apiRouter.post("/notifiche/:id/letta", requireAuth, async (req: AuthedRequest, res) => {
   if (isNeonConfigured()) {
-    await neonQuery(`UPDATE notifiche SET letto = TRUE WHERE id::text = $1 AND user_id::text = $2`, [
+    const { recipientExpr } = await getNotificheRecipientMetaExpress();
+    await neonQuery(`UPDATE notifiche SET letto = TRUE WHERE id::text = $1 AND ${recipientExpr} = $2`, [
       req.params.id,
       req.user!.id,
     ]).catch(() => {});
@@ -5228,7 +5277,7 @@ apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
                  FROM aziende
                  WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                     OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-                 ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+                 ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
                  LIMIT 1
                ) az ON TRUE
                WHERE pm.id = ANY($1::int[])`,
@@ -5981,6 +6030,14 @@ apiRouter.get("/annunci", async (req, res) => {
         args: directParams,
         raw: true,
       });
+      if (mercOrderCreated !== "m.id") {
+        attempts.push({
+          branch: "fallback_direct_mercatino_by_id",
+          sql: `SELECT m.* FROM mercatino m WHERE ${directWhere.join(" AND ")} ORDER BY m.id DESC LIMIT $${dIdx} OFFSET $${dIdx + 1}`,
+          args: directParams,
+          raw: true,
+        });
+      }
 
       let rows: any[] | null = null;
       let lastErr: any = null;
@@ -6774,7 +6831,7 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
@@ -6904,7 +6961,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -7283,7 +7340,7 @@ apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato", "ad
              SELECT owner_id FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC LIMIT 1
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1 LIMIT 1`,
           [pmNumId]
@@ -7428,7 +7485,7 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -7606,7 +7663,7 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -13939,7 +13996,7 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
       } catch (shopMercErr: any) {
         const code = String(shopMercErr?.code || shopMercErr?.pgCode || shopMercErr?.sourceError?.code || "").toUpperCase();
         const msg = String(shopMercErr?.message || "").toLowerCase();
-        if (code === "42703" && msg.includes("created_at")) {
+        if (code === "42703" || (msg.includes("column") && msg.includes("does not exist"))) {
           const fallbackRes = await runShopMercQuery("m.id");
           prodRows = fallbackRes.rows;
         } else {

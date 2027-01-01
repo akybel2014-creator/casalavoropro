@@ -1184,17 +1184,27 @@ async function findDuplicateMercatinoEdge(params: {
   return null;
 }
 
+async function getNotificheRecipientMetaEdge(): Promise<{ hasUtenteId: boolean; recipientExpr: string }> {
+  const meta = await getEdgeSchemaMeta().catch(() => null);
+  const hasUtenteId = Boolean(meta?.notifiche?.utente_id);
+  return {
+    hasUtenteId,
+    recipientExpr: hasUtenteId ? "COALESCE(NULLIF(BTRIM(user_id::text), ''), utente_id::text)" : "user_id::text",
+  };
+}
+
 async function notifyEdge(userId: string, titolo: string, testo: string, link = "") {
   const cleanUserId = String(userId || "").trim();
   const cleanTitolo = String(titolo || "").trim();
   const cleanTesto = String(testo || "").trim();
   if (!cleanUserId) return;
   try {
+    const { hasUtenteId, recipientExpr } = await getNotificheRecipientMetaEdge();
     const dedupeMode = getNotificationDedupeModeCore(cleanTitolo);
     if (dedupeMode === "permanent") {
       const dupRes = await edgeQuery(
         `SELECT 1 FROM notifiche
-         WHERE user_id::text = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
+         WHERE ${recipientExpr} = $1 AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
          LIMIT 1`,
         [cleanUserId, cleanTitolo]
       );
@@ -1202,7 +1212,7 @@ async function notifyEdge(userId: string, titolo: string, testo: string, link = 
     } else if (dedupeMode === "by_text") {
       const dupRes = await edgeQuery(
         `SELECT 1 FROM notifiche
-         WHERE user_id::text = $1
+         WHERE ${recipientExpr} = $1
            AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
            AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))
          LIMIT 1`,
@@ -1210,11 +1220,19 @@ async function notifyEdge(userId: string, titolo: string, testo: string, link = 
       );
       if (dupRes.rows.length > 0) return;
     }
-    await edgeQuery(
-      `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
-       VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
-      [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
-    );
+    if (hasUtenteId) {
+      await edgeQuery(
+        `INSERT INTO notifiche (id, user_id, utente_id, titolo, testo, link, letto, created_at)
+         VALUES ($1, $2, $2, $3, $4, $5, FALSE, NOW())`,
+        [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+      );
+    } else {
+      await edgeQuery(
+        `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
+         VALUES ($1, $2, $3, $4, $5, FALSE, NOW())`,
+        [newUuidOrHex(), cleanUserId, cleanTitolo, cleanTesto, link]
+      );
+    }
   } catch {
     // Non bloccare il flusso chiamante se la notifica fallisce
   }
@@ -1226,20 +1244,21 @@ async function notifyManyEdge(userIds: string[], titolo: string, testo: string, 
   let uniqueIds = Array.from(new Set(userIds.map((u) => String(u || "").trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return;
 
+  const { hasUtenteId, recipientExpr } = await getNotificheRecipientMetaEdge();
   const dedupeMode = getNotificationDedupeModeCore(cleanTitolo);
   if (dedupeMode) {
     try {
       const dupQuery =
         dedupeMode === "permanent"
           ? edgeQuery(
-              `SELECT DISTINCT user_id::text AS uid FROM notifiche
-               WHERE user_id::text = ANY($1::text[])
+              `SELECT DISTINCT ${recipientExpr} AS uid FROM notifiche
+               WHERE ${recipientExpr} = ANY($1::text[])
                  AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))`,
               [uniqueIds, cleanTitolo]
             )
           : edgeQuery(
-              `SELECT DISTINCT user_id::text AS uid FROM notifiche
-               WHERE user_id::text = ANY($1::text[])
+              `SELECT DISTINCT ${recipientExpr} AS uid FROM notifiche
+               WHERE ${recipientExpr} = ANY($1::text[])
                  AND LOWER(BTRIM(COALESCE(titolo, ''))) = LOWER(BTRIM($2))
                  AND LOWER(BTRIM(COALESCE(testo, ''))) = LOWER(BTRIM($3))`,
               [uniqueIds, cleanTitolo, cleanTesto]
@@ -1260,12 +1279,20 @@ async function notifyManyEdge(userIds: string[], titolo: string, testo: string, 
     const params: any[] = [];
     let idx = 1;
     for (const uid of chunk) {
-      placeholders.push(`($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, NOW())`);
-      params.push(newUuidOrHex(), uid, cleanTitolo, cleanTesto, link);
+      if (hasUtenteId) {
+        placeholders.push(`($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, NOW())`);
+        params.push(newUuidOrHex(), uid, uid, cleanTitolo, cleanTesto, link);
+      } else {
+        placeholders.push(`($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, NOW())`);
+        params.push(newUuidOrHex(), uid, cleanTitolo, cleanTesto, link);
+      }
     }
     await edgeQuery(
-      `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
-       VALUES ${placeholders.join(", ")}`,
+      hasUtenteId
+        ? `INSERT INTO notifiche (id, user_id, utente_id, titolo, testo, link, letto, created_at)
+           VALUES ${placeholders.join(", ")}`
+        : `INSERT INTO notifiche (id, user_id, titolo, testo, link, letto, created_at)
+           VALUES ${placeholders.join(", ")}`,
       params
     ).catch(() => {});
   }
@@ -7037,6 +7064,13 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         sql: `SELECT m.* FROM mercatino m WHERE ${directWhere.join(" AND ")} ORDER BY ${mercOrderCreated} DESC LIMIT $${dIdx} OFFSET $${dIdx + 1}`,
         args: directParams,
       });
+      if (mercOrderCreated !== "m.id") {
+        attempts.push({
+          branch: "fallback_direct_mercatino_by_id",
+          sql: `SELECT m.* FROM mercatino m WHERE ${directWhere.join(" AND ")} ORDER BY m.id DESC LIMIT $${dIdx} OFFSET $${dIdx + 1}`,
+          args: directParams,
+        });
+      }
 
       let rows: any[] | null = null;
       let lastErr: any = null;
@@ -7543,7 +7577,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                FROM aziende
                WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                   OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
                LIMIT 1
              ) az ON TRUE
              WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
@@ -7648,7 +7682,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -7936,7 +7970,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -8096,7 +8130,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
              FROM aziende
              WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                 OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC
+             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
              LIMIT 1
            ) az ON TRUE
            WHERE pm.id = $1
@@ -8257,7 +8291,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
                    FROM aziende
                    WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
                       OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-                   ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, created_at DESC LIMIT 1
+                   ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC LIMIT 1
                  ) az ON TRUE
                  WHERE pm.id = ANY($1::int[])`,
                 [pmNums]
@@ -8885,13 +8919,26 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
          VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7::timestamptz)`,
         [doc.id, doc.risposta_id, doc.sender_id, doc.sender_role, doc.sender_name, doc.testo, doc.created_at]
       );
+      const msgPreview = testo.length > 90 ? `${testo.slice(0, 87)}...` : testo;
+      const notifTitle = `Nuovo messaggio da ${user.name || (ruolo === "privato" ? "cliente" : "azienda")}`;
+      const notifBody = `${String(reqDoc.titolo || "Richiesta di preventivo")}: ${msgPreview}`;
       if (ruolo === "privato") {
         const azRes = await edgeQuery(`SELECT owner_id FROM aziende WHERE id::text = $1 LIMIT 1`, [String(risp.azienda_id)]);
         if (azRes.rows[0]?.owner_id) {
-          await notifyEdge(String(azRes.rows[0].owner_id), "Nuovo messaggio dal cliente", `${user.name} ha scritto per: ${reqDoc.titolo}`, "/dashboard");
+          await notifyEdge(
+            String(azRes.rows[0].owner_id),
+            notifTitle,
+            notifBody,
+            `${QUOTES_DASHBOARD_LINK}?risposta=${encodeURIComponent(rispostaId)}`
+          );
         }
       } else {
-        await notifyEdge(String(reqDoc.client_id), "Nuovo messaggio dall'azienda", `${user.name} ha risposto per: ${reqDoc.titolo}`, "/area-privato");
+        await notifyEdge(
+          String(reqDoc.client_id),
+          notifTitle,
+          notifBody,
+          `/area-privato?tab=richieste&risposta=${encodeURIComponent(rispostaId)}`
+        );
       }
       return jsonRes(doc);
     }
@@ -8900,14 +8947,18 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (!isNeonConfiguredCore()) return jsonRes([]);
+      const { recipientExpr } = await getNotificheRecipientMetaEdge();
       const { rows } = await edgeQuery(
-        `SELECT id, user_id, titolo, testo, link, letto, created_at FROM notifiche WHERE user_id::text = $1 ORDER BY created_at DESC LIMIT 40`,
+        `SELECT id, ${recipientExpr} AS user_id, titolo, testo, link, letto, created_at
+         FROM notifiche
+         WHERE ${recipientExpr} = $1
+         ORDER BY created_at DESC LIMIT 40`,
         [user.id]
       );
       return jsonRes(
         rows.map((r: any) => ({
           id: String(r.id),
-          user_id: String(r.user_id),
+          user_id: String(r.user_id || ""),
           titolo: String(r.titolo || ""),
           testo: String(r.testo || ""),
           messaggio: String(r.testo || ""),
@@ -8922,7 +8973,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (isNeonConfiguredCore()) {
-        await edgeQuery(`UPDATE notifiche SET letto = TRUE WHERE user_id::text = $1`, [user.id]).catch(() => {});
+        const { recipientExpr } = await getNotificheRecipientMetaEdge();
+        await edgeQuery(`UPDATE notifiche SET letto = TRUE WHERE ${recipientExpr} = $1`, [user.id]).catch(() => {});
       }
       return jsonRes({ ok: true });
     }
@@ -8932,7 +8984,8 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       const user = await getAuthedUser(req, url);
       if (!user) return jsonRes({ detail: "Non autenticato" }, 401);
       if (isNeonConfiguredCore()) {
-        await edgeQuery(`UPDATE notifiche SET letto = TRUE WHERE id::text = $1 AND user_id::text = $2`, [
+        const { recipientExpr } = await getNotificheRecipientMetaEdge();
+        await edgeQuery(`UPDATE notifiche SET letto = TRUE WHERE id::text = $1 AND ${recipientExpr} = $2`, [
           decodeURIComponent(notificaLettaMatch[1]),
           user.id,
         ]).catch(() => {});
@@ -9717,7 +9770,7 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
       } catch (shopMercErr: any) {
         const code = String(shopMercErr?.code || shopMercErr?.pgCode || shopMercErr?.sourceError?.code || "").toUpperCase();
         const msg = String(shopMercErr?.message || "").toLowerCase();
-        if (code === "42703" && msg.includes("created_at")) {
+        if (code === "42703" || (msg.includes("column") && msg.includes("does not exist"))) {
           const fallbackRes = await runShopMercQuery("m.id");
           prodRows = fallbackRes.rows;
         } else {

@@ -745,7 +745,7 @@ export async function recomputeAziendaRatingSafe(
     const aggOnlyCr = await queryFn(
       `SELECT COUNT(*)::int AS total_count, COALESCE(SUM(rating)::float, 0) AS total_sum
        FROM company_reviews
-       WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE`,
+       WHERE azienda_id::text = $1 AND is_active = TRUE`,
       [cleanId]
     );
     const totalCount = Number(aggOnlyCr.rows?.[0]?.total_count ?? 0);
@@ -1315,7 +1315,7 @@ export async function handlePublicSubmitReviewInvite(
       push("location", location);
       push("service_category", serviceCategory);
       push("period_label", periodLabel);
-      push("is_active", true);
+      push("is_active", false);
       if (flags.hasSource) push("source", "whatsapp_invite");
       if (flags.hasInviteId) {
         if (flags.inviteIdIsUuid) {

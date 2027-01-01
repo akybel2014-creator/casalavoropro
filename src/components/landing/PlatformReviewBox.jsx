@@ -80,23 +80,14 @@ export default function PlatformReviewBox() {
 
         setSubmitting(true);
         try {
-            const { data } = await api.post("/platform-reviews", {
+            await api.post("/platform-reviews", {
                 rating,
                 comment: cleanComment,
             });
-            if (data?.item) {
-                const nextTotal = total + 1;
-                const nextAvg =
-                    nextTotal > 0
-                        ? Math.round(((averageRating * total + Number(data.item.rating || rating)) / nextTotal) * 10) / 10
-                        : Number(data.item.rating || rating);
-                setTotal(nextTotal);
-                setAverageRating(nextAvg);
-            }
             setRating(null);
             setComment("");
             setFormOpen(false);
-            toast.success("Grazie! La tua recensione sulla piattaforma è stata pubblicata.");
+            toast.success("Grazie! La tua recensione è stata inviata ed è in attesa di approvazione.");
         } catch (err) {
             toast.error(formatApiError(err));
         } finally {

@@ -49,6 +49,7 @@ import AdminMercatinoPanel from "@/components/admin/AdminMercatinoPanel";
 import AdminNuovoProdottoPanel from "@/components/admin/AdminNuovoProdottoPanel";
 import AdminCategoriePanel from "@/components/admin/AdminCategoriePanel";
 import AdminInvitaRecensisciPanel from "@/components/admin/AdminInvitaRecensisciPanel";
+import AdminRecensioniPanel from "@/components/admin/AdminRecensioniPanel";
 
 const ADMIN_SESSION_STORAGE_KEY = "clpro_admin_session_token";
 
@@ -483,7 +484,7 @@ export default function AdminImport() {
     const [activeTab, setActiveTab] = useState(() => {
         try {
             const tab = new URLSearchParams(window.location.search).get("tab");
-            if (["aziende", "privati", "mercatino", "nuovo", "categorie", "import", "artigiano-link", "invita-recensisci"].includes(tab || "")) {
+            if (["aziende", "privati", "mercatino", "nuovo", "categorie", "recensioni", "import", "artigiano-link", "invita-recensisci"].includes(tab || "")) {
                 return tab;
             }
         } catch {
@@ -1255,6 +1256,19 @@ export default function AdminImport() {
                             </button>
                             <button
                                 type="button"
+                                data-testid="admin-tab-recensioni"
+                                onClick={() => setActiveTab("recensioni")}
+                                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+                                    activeTab === "recensioni"
+                                        ? "bg-brand text-white shadow-lg shadow-orange-500/20"
+                                        : "bg-navy-700/60 text-slate-300 hover:text-white border border-white/10"
+                                }`}
+                            >
+                                <Star className="h-4 w-4" />
+                                Recensioni
+                            </button>
+                            <button
+                                type="button"
                                 data-testid="admin-tab-invita-recensisci"
                                 onClick={() => setActiveTab("invita-recensisci")}
                                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
@@ -1267,6 +1281,15 @@ export default function AdminImport() {
                                 Invita e Recensisci
                             </button>
                         </div>
+
+                        {activeTab === "recensioni" && (
+                            <AdminRecensioniPanel
+                                authorized={status.authorized}
+                                adminHeaders={adminHeaders}
+                                onUnauthorized={handleUnauthorizedIfNeeded}
+                                onCountsChanged={loadStatus}
+                            />
+                        )}
 
                         {activeTab === "invita-recensisci" && <AdminInvitaRecensisciPanel />}
 

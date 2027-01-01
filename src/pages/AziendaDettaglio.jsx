@@ -19,8 +19,6 @@ import {
     CalendarCheck,
     Moon,
     Camera,
-    Link2,
-    MessageCircle,
     MessageSquareHeart,
     Megaphone,
     ChevronLeft,
@@ -44,11 +42,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
 import { BlurImage } from "@/components/BlurImage";
-import {
-    buildCompanyClientReviewWhatsAppUrl,
-    buildCompanyReviewPageUrl,
-    hasCorsiCategorySelected,
-} from "@/lib/serviceCategories";
+import { hasCorsiCategorySelected } from "@/lib/serviceCategories";
 import { extractCorsiFromSubcategories } from "@/components/CorsiFormazioneSelector";
 
 const FILES_BASE = "/api/files/";
@@ -226,29 +220,17 @@ export default function AziendaDettaglio() {
         setRevSubmitting(true);
         setReviewSubmitError("");
         try {
-            const { data } = await api.post(`/aziende/${encodeURIComponent(a.id)}/recensioni`, {
+            await api.post(`/aziende/${encodeURIComponent(a.id)}/recensioni`, {
                 author_name: cleanAuthor,
                 rating: revRating,
                 comment: cleanComment,
                 service_category: revService.trim() || undefined,
             });
-            if (data?.item) {
-                setRecensioni((prev) => [data.item, ...prev]);
-                setA((prev) =>
-                    prev
-                        ? {
-                              ...prev,
-                              recensioni: Number(prev.recensioni || 0) + 1,
-                              recensioni_count: Number(prev.recensioni_count ?? prev.recensioni ?? 0) + 1,
-                          }
-                        : prev
-                );
-            }
             setRevRating(null);
             setRevService("");
             setRevComment("");
             setReviewFormOpen(false);
-            toast.success("Recensione pubblicata con successo.");
+            toast.success("Grazie! La tua recensione è stata inviata ed è in attesa di approvazione.");
         } catch (err) {
             const msg = formatApiError(err);
             setReviewSubmitError(msg);
@@ -524,76 +506,28 @@ export default function AziendaDettaglio() {
                                                 (userEmail && compEmail && userEmail === compEmail)
                                             )
                                         );
-                                        const companyReviewUrl = buildCompanyReviewPageUrl(a.id);
-                                        const companyWhatsAppShareUrl = buildCompanyClientReviewWhatsAppUrl(a, companyReviewUrl);
-                                        const handleCopyCompanyReviewLink = async () => {
-                                            try {
-                                                await navigator.clipboard.writeText(companyReviewUrl);
-                                            } catch {
-                                                // fallback silenzioso: il link resta visibile nel toast
-                                            }
-                                            if (isCompanyOwner) {
-                                                const msg =
-                                                    "Questo link serve per raccogliere recensioni dai clienti esterni. Invialo a un cliente e non aprirlo con il tuo account aziendale per evitare il blocco autorecensione (403).";
-                                                setOwnerReviewNotice(msg);
-                                                setReviewFormOpen(false);
-                                                toast.info("Link copiato! Invialo a un cliente esterno (non aprirlo col tuo account aziendale).");
-                                                return;
-                                            }
-                                            setOwnerReviewNotice("");
-                                            toast.success("Link recensione copiato negli appunti.");
-                                        };
                                         return (
-                                            <div className="flex flex-wrap items-center gap-2" data-testid="company-review-actions-bar">
-                                                <a
-                                                    href={companyWhatsAppShareUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    data-testid="company-review-whatsapp-share"
-                                                    title={`Condividi su WhatsApp il link per far recensire ${a.nome} da un cliente`}
-                                                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy px-3 h-9 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
-                                                >
-                                                    <MessageCircle className="h-3.5 w-3.5 text-brand" />
-                                                    WhatsApp
-                                                </a>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    onClick={handleCopyCompanyReviewLink}
-                                                    data-testid="company-review-copy-link"
-                                                    title={
-                                                        isCompanyOwner
-                                                            ? "Copia il link da inviare a un cliente esterno"
-                                                            : "Copia il link per recensire questa azienda"
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => {
+                                                    if (isCompanyOwner) {
+                                                        const msg =
+                                                            "Non puoi lasciare una recensione alla tua stessa azienda. Invia il link recensione o il messaggio WhatsApp a un cliente esterno.";
+                                                        setOwnerReviewNotice(msg);
+                                                        setReviewFormOpen(false);
+                                                        toast.error(msg);
+                                                        return;
                                                     }
-                                                    className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs font-semibold h-9 px-3 gap-1.5"
-                                                >
-                                                    <Link2 className="h-3.5 w-3.5" />
-                                                    Link recensione
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    onClick={() => {
-                                                        if (isCompanyOwner) {
-                                                            const msg =
-                                                                "Non puoi lasciare una recensione alla tua stessa azienda. Invia il link recensione o il messaggio WhatsApp a un cliente esterno.";
-                                                            setOwnerReviewNotice(msg);
-                                                            setReviewFormOpen(false);
-                                                            toast.error(msg);
-                                                            return;
-                                                        }
-                                                        setOwnerReviewNotice("");
-                                                        setReviewFormOpen((prev) => !prev);
-                                                    }}
-                                                    data-testid="company-review-toggle-button"
-                                                    className="rounded-xl border-white/15 bg-navy/70 text-slate-200 hover:border-brand/40 hover:text-brand text-xs font-semibold h-9 px-3.5"
-                                                >
-                                                    {reviewFormOpen ? "Chiudi modulo" : "Lascia una recensione"}
-                                                </Button>
-                                            </div>
+                                                    setOwnerReviewNotice("");
+                                                    setReviewFormOpen((prev) => !prev);
+                                                }}
+                                                data-testid="company-review-toggle-button"
+                                                className="rounded-xl border-brand/40 bg-navy/70 text-brand hover:bg-brand/15 text-xs font-semibold h-9 px-3.5"
+                                            >
+                                                {reviewFormOpen ? "Chiudi modulo" : "Lascia una recensione"}
+                                            </Button>
                                         );
                                     })()}
                                 </div>

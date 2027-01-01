@@ -4453,7 +4453,7 @@ export function mapCompanyReviewRow(r: any) {
     service_category: r.service_category ? String(r.service_category).trim() : null,
     period_label: r.period_label ? String(r.period_label).trim() : null,
     source,
-    is_active: r.is_active !== false,
+    is_active: r.is_active === true,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
 }
@@ -4478,9 +4478,27 @@ export function mapPlatformReviewRow(r: any) {
       (userRole === "azienda" ? "Artigiano / Azienda iscritta" : "Privato iscritto"),
     rating,
     comment: String(r.comment || "").trim(),
-    is_active: r.is_active !== false,
+    is_active: r.is_active === true,
     created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIsoCore()),
   };
+}
+
+export function normalizeAdminReviewStatusFilter(raw: unknown): "all" | "active" | "inactive" {
+  const value = String(raw || "all").trim().toLowerCase();
+  if (value === "active" || value === "approved" || value === "approvate" || value === "approvata") {
+    return "active";
+  }
+  if (
+    value === "inactive" ||
+    value === "pending" ||
+    value === "in_attesa" ||
+    value === "attesa" ||
+    value === "hidden" ||
+    value === "nascoste"
+  ) {
+    return "inactive";
+  }
+  return "all";
 }
 
 export function parsePlatformReviewInputCore(raw: any): {

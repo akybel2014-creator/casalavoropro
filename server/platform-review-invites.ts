@@ -466,7 +466,7 @@ export async function handlePublicSubmitPlatformReviewInvite(
     const createdAt = nowIsoCore();
     const insRes = await query(
       `INSERT INTO platform_reviews (id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at)
-       VALUES ($1, $2, 'privato', NULL, $3, 'Privato iscritto', $4, $5, TRUE, $6::timestamptz)
+       VALUES ($1, $2, 'privato', NULL, $3, 'Privato iscritto', $4, $5, FALSE, $6::timestamptz)
        RETURNING id, user_id, user_role, azienda_id, author_name, author_label, rating, comment, is_active, created_at`,
       [id, String(prof.id), authorName, rating, comment, createdAt]
     );

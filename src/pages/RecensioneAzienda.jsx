@@ -161,7 +161,7 @@ const COPY = {
         successEyebrow: "Grazie per il tuo feedback",
         successTitle: (nome) => `Valutazione inviata per ${nome}`,
         successBody: (n) =>
-            `La tua valutazione (${n}/5 stelle) è stata registrata correttamente su CasaLavoroPRO.`,
+            `La tua valutazione (${n}/5 stelle) è stata inviata correttamente su CasaLavoroPRO ed è in attesa di approvazione prima della pubblicazione.`,
         verified: "Verificata",
         noLoginNote: "Nessun account richiesto. I tuoi dati di accesso non vengono mai richiesti.",
         selfReviewTitle: "Autorecensione non consentita",
@@ -201,7 +201,7 @@ const COPY = {
         successEyebrow: "Gracias por tu opinión",
         successTitle: (nome) => `Valoración enviada para ${nome}`,
         successBody: (n) =>
-            `Tu valoración (${n}/5 estrellas) se ha registrado correctamente en CasaLavoroPRO.`,
+            `Tu valoración (${n}/5 estrellas) se ha enviado correctamente en CasaLavoroPRO y está pendiente de aprobación antes de publicarse.`,
         verified: "Verificada",
         noLoginNote: "No necesitas registrarte ni iniciar sesión.",
         selfReviewTitle: "No puedes valorarte a ti mismo",
@@ -240,7 +240,7 @@ const COPY = {
         successEyebrow: "Thank you for your feedback",
         successTitle: (nome) => `Rating submitted for ${nome}`,
         successBody: (n) =>
-            `Your rating (${n}/5 stars) has been recorded on CasaLavoroPRO.`,
+            `Your rating (${n}/5 stars) has been submitted on CasaLavoroPRO and is pending approval before being published.`,
         verified: "Verified",
         noLoginNote: "No account or login required.",
         selfReviewTitle: "Self-review not allowed",
@@ -279,7 +279,7 @@ const COPY = {
         successEyebrow: "Obrigado pela sua opinião",
         successTitle: (nome) => `Avaliação enviada para ${nome}`,
         successBody: (n) =>
-            `A sua avaliação (${n}/5 estrelas) foi registada corretamente no CasaLavoroPRO.`,
+            `A sua avaliação (${n}/5 estrelas) foi enviada corretamente no CasaLavoroPRO e aguarda aprovação antes de ser publicada.`,
         verified: "Verificada",
         noLoginNote: "Não é necessário criar conta nem iniciar sessão.",
         selfReviewTitle: "Autoavaliação não permitida",
@@ -318,7 +318,7 @@ const COPY = {
         successEyebrow: "Merci pour votre retour",
         successTitle: (nome) => `Avis envoyé pour ${nome}`,
         successBody: (n) =>
-            `Votre note (${n}/5 étoiles) a bien été enregistrée sur CasaLavoroPRO.`,
+            `Votre note (${n}/5 étoiles) a bien été envoyée sur CasaLavoroPRO et est en attente de validation avant publication.`,
         verified: "Vérifiée",
         noLoginNote: "Aucun compte ni connexion requis.",
         selfReviewTitle: "Auto-évaluation non autorisée",
@@ -358,7 +358,7 @@ const COPY = {
         successEyebrow: "Vielen Dank für Ihr Feedback",
         successTitle: (nome) => `Bewertung für ${nome} gesendet`,
         successBody: (n) =>
-            `Ihre Bewertung (${n}/5 Sterne) wurde erfolgreich auf CasaLavoroPRO gespeichert.`,
+            `Ihre Bewertung (${n}/5 Sterne) wurde erfolgreich auf CasaLavoroPRO eingereicht und wartet vor der Veröffentlichung auf Freigabe.`,
         verified: "Verifiziert",
         noLoginNote: "Kein Konto und keine Anmeldung erforderlich.",
         selfReviewTitle: "Eigenbewertung nicht erlaubt",

@@ -89,7 +89,7 @@ export default function RecensionePiattaforma() {
                 comment: cleanComment,
             });
             setSubmitted(true);
-            toast.success("Grazie! La tua recensione è stata pubblicata.");
+            toast.success("Grazie! La tua recensione è stata inviata ed è in attesa di approvazione.");
         } catch (err) {
             const status = err?.response?.status;
             const detail = formatApiError(err);
@@ -141,7 +141,7 @@ export default function RecensionePiattaforma() {
                             Grazie per la tua recensione
                         </h1>
                         <p className="mt-3 text-sm text-slate-300 leading-relaxed">
-                            La tua opinione su CasaLavoroPRO è stata salvata ed è già visibile nella home page.
+                            La tua opinione su CasaLavoroPRO è stata inviata correttamente e sarà visibile nella home page dopo l&apos;approvazione.
                         </p>
                         <div className="mt-7 flex justify-center">
                             <Button

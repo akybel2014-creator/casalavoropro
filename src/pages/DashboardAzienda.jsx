@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, ArrowLeft, Plus, Heart } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Plus, Heart } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, formatApiError } from "@/lib/api";
 import { validateAndNormalizePhone } from "@/lib/phone";
 import { useAuth } from "@/context/AuthContext";
@@ -31,40 +32,6 @@ import { InterventiPanel } from "@/components/InterventiPanel";
 import RichiestaFotoGallery from "@/components/RichiestaFotoGallery";
 
 const inputCls = "bg-navy/70 border-white/10 text-white placeholder:text-slate-500";
-
-// Box arancione d'azione rapida: sfondo scuro profondo, testo bianco, bordo arancione pieno.
-function HubBox({ to, testid, Icon, title, desc, badge }) {
-    const cls =
-        "group relative rounded-2xl border-2 border-brand p-6 sm:p-7 text-left shadow-lg shadow-brand/5 transition-colors hover:bg-brand/10";
-    const inner = (
-        <>
-            <div className="flex items-start justify-between gap-2">
-                <Icon className="h-8 w-8 text-brand" />
-                {Number(badge) > 0 && (
-                    <span
-                        data-testid={`${testid}-badge`}
-                        className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-md bg-brand px-2 text-xs font-bold text-white"
-                    >
-                        {badge}
-                    </span>
-                )}
-            </div>
-            <p className="mt-4 font-display font-bold text-white text-lg sm:text-xl leading-tight">{title}</p>
-            <p className="mt-1 text-sm text-slate-300">{desc}</p>
-        </>
-    );
-
-    return (
-        <Link
-            to={to}
-            data-testid={testid}
-            style={{ backgroundColor: "#0A0F1C" }}
-            className={cls}
-        >
-            {inner}
-        </Link>
-    );
-}
 
 function RispondiDialog({ richiesta, onDone }) {
     const [open, setOpen] = useState(false);
@@ -436,11 +403,11 @@ export default function DashboardAzienda() {
     const availableSubcategories = [];
 
     const VER_STYLES = {
-        none: ["bg-white/5 text-slate-400", "Non richiesta"],
-        pending: ["bg-amber-500/15 text-amber-400", "In attesa di verifica"],
-        in_attesa: ["bg-amber-500/15 text-amber-400", "In attesa di revisione"],
-        verificata: ["bg-emerald-500/15 text-emerald-400", "Verificata"],
-        rifiutata: ["bg-red-500/15 text-red-400", "Non superata"],
+        none: ["border border-white/10 bg-white/5 text-slate-400", "Non richiesta"],
+        pending: ["border border-white/15 bg-white/5 text-slate-300", "In attesa di verifica"],
+        in_attesa: ["border border-white/15 bg-white/5 text-slate-300", "In attesa di revisione"],
+        verificata: ["border border-brand/40 bg-brand/10 text-brand", "Verificata"],
+        rifiutata: ["border border-white/15 bg-white/5 text-slate-300", "Non superata"],
     };
 
     const foto = mine?.foto || [];
@@ -452,6 +419,8 @@ export default function DashboardAzienda() {
     const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti"];
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
     if (section === "abbonamento") return <Navigate to="/dashboard" replace />;
+    const activeSection = section || "richieste";
+    const openLeadsCount = Array.isArray(feed) ? feed.filter((r) => !r.risposto && r.stato !== "chiusa").length : 0;
 
     return (
         <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24" data-testid="dashboard-azienda">
@@ -513,39 +482,57 @@ export default function DashboardAzienda() {
                     </div>
                 )}
 
-                {!section && (
-                    <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="azienda-quick-actions">
-                        <HubBox to="/dashboard/nuovo-intervento" testid="box-nuovo-intervento" Icon={Plus} title="Nuovo Intervento" desc="Registra un nuovo lavoro o cantiere" />
-                        <HubBox to="/dashboard/cerca-operai" testid="box-cerca-operai" Icon={Megaphone} title="Cerca Operai" desc="Trova personale qualificato per la tua ditta" />
-                        <HubBox to="/dashboard/profilo" testid="box-profilo" Icon={Building2} title="Profilo Aziendale" desc="Dati ditta, galleria foto, verifica ed emergenze" />
-                        <HubBox to="/dashboard/annunci" testid="box-annunci" Icon={Truck} title="I Miei Annunci" desc="Gestisci le tue inserzioni di lavoro, usato e noleggio" />
-                        <HubBox to="/dashboard/preferiti" testid="box-preferiti" Icon={Heart} title="Preferiti" desc="Gli annunci di noleggio e usato che hai salvato" />
-                        <HubBox
-                            to="/dashboard/richieste"
-                            testid="box-richieste-preventivo"
-                            Icon={Briefcase}
-                            title="Richieste di Preventivo"
-                            desc="Visualizza le richieste compatibili e invia preventivi"
-                            badge={Array.isArray(feed) ? feed.filter((r) => !r.risposto && r.stato !== "chiusa").length : 0}
-                        />
-                    </div>
-                )}
-
-                {section && (
-                    <button type="button" onClick={() => navigate("/dashboard")} data-testid="dashboard-back"
-                        className="mt-8 inline-flex items-center gap-2 text-sm font-semibold text-slate-300 hover:text-white transition-colors">
-                        <ArrowLeft className="h-4 w-4" /> Torna alla dashboard
-                    </button>
-                )}
+                <Tabs
+                    value={activeSection}
+                    onValueChange={(val) => navigate(`/dashboard/${val}`)}
+                    className="mt-8"
+                >
+                    <TabsList
+                        data-testid="azienda-quick-actions"
+                        className="bg-navy-700 border border-white/10 max-w-full overflow-x-auto justify-start"
+                    >
+                        <TabsTrigger value="richieste" data-testid="box-richieste-preventivo" className="shrink-0 data-[state=active]:text-white">
+                            <Briefcase className="h-4 w-4 mr-1.5" /> Richieste
+                            {openLeadsCount > 0 && (
+                                <span
+                                    data-testid="box-richieste-preventivo-badge"
+                                    className="ml-1.5 rounded-full bg-brand/20 text-brand text-[11px] font-bold px-1.5"
+                                >
+                                    {openLeadsCount}
+                                </span>
+                            )}
+                        </TabsTrigger>
+                        <TabsTrigger value="nuovo-intervento" data-testid="box-nuovo-intervento" className="shrink-0 data-[state=active]:text-white">
+                            <Plus className="h-4 w-4 mr-1.5" /> Interventi
+                        </TabsTrigger>
+                        <TabsTrigger value="cerca-operai" data-testid="box-cerca-operai" className="shrink-0 data-[state=active]:text-white">
+                            <Megaphone className="h-4 w-4 mr-1.5" /> Cerca operai
+                        </TabsTrigger>
+                        <TabsTrigger value="annunci" data-testid="box-annunci" className="shrink-0 data-[state=active]:text-white">
+                            <Truck className="h-4 w-4 mr-1.5" /> Annunci
+                        </TabsTrigger>
+                        <TabsTrigger value="preferiti" data-testid="box-preferiti" className="shrink-0 data-[state=active]:text-white">
+                            <Heart className="h-4 w-4 mr-1.5" /> Preferiti
+                            {Array.isArray(preferiti) && preferiti.length > 0 && (
+                                <span className="ml-1.5 rounded-full bg-brand/20 text-brand text-[11px] font-bold px-1.5">
+                                    {preferiti.length}
+                                </span>
+                            )}
+                        </TabsTrigger>
+                        <TabsTrigger value="profilo" data-testid="box-profilo" className="shrink-0 data-[state=active]:text-white">
+                            <Building2 className="h-4 w-4 mr-1.5" /> Profilo
+                        </TabsTrigger>
+                    </TabsList>
+                </Tabs>
 
                 <div className="pb-2">
-                    {section === "nuovo-intervento" && (
+                    {activeSection === "nuovo-intervento" && (
                         <div className="mt-6 space-y-5" data-testid="nuovo-intervento-panel">
                             <InterventiPanel isPro={isPro} onGoToAbbonamento={() => navigate("/dashboard/profilo")} />
                         </div>
                     )}
 
-                    {section === "richieste" && (<div className="mt-6 space-y-4" data-testid="azienda-leads-list">
+                    {activeSection === "richieste" && (<div className="mt-6 space-y-4" data-testid="azienda-leads-list">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                             <div>
                                 <h2 className="font-display text-xl font-bold text-white">Richieste di Preventivo</h2>

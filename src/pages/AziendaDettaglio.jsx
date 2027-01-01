@@ -80,6 +80,7 @@ export default function AziendaDettaglio() {
     const [revService, setRevService] = useState("");
     const [revComment, setRevComment] = useState("");
     const [revSubmitting, setRevSubmitting] = useState(false);
+    const [reviewSubmitError, setReviewSubmitError] = useState("");
     const reviewSectionRef = useRef(null);
     const reviewAuthorRef = useRef(null);
     const reviewCommentRef = useRef(null);
@@ -109,6 +110,7 @@ export default function AziendaDettaglio() {
         setProdottiFilter("all");
         setReviewFormOpen(false);
         setReviewVerifyDenied("");
+        setReviewSubmitError("");
         api.get(`/aziende/${id}`)
             .then(({ data }) => {
                 if (alive) setA(data);
@@ -215,6 +217,7 @@ export default function AziendaDettaglio() {
             return;
         }
         setRevSubmitting(true);
+        setReviewSubmitError("");
         try {
             const { data } = await api.post(`/aziende/${encodeURIComponent(a.id)}/recensioni`, {
                 author_name: cleanAuthor,
@@ -240,7 +243,9 @@ export default function AziendaDettaglio() {
             setReviewFormOpen(false);
             toast.success("Recensione pubblicata con successo.");
         } catch (err) {
-            toast.error(formatApiError(err));
+            const msg = formatApiError(err);
+            setReviewSubmitError(msg);
+            toast.error(msg);
         } finally {
             setRevSubmitting(false);
         }
@@ -562,6 +567,16 @@ export default function AziendaDettaglio() {
                                         data-testid="company-inline-review-form"
                                         className="mt-5 rounded-2xl border border-brand/30 bg-navy/80 p-5 space-y-4"
                                     >
+                                        {reviewSubmitError && (
+                                            <div
+                                                role="alert"
+                                                data-testid="inline-review-error"
+                                                className="flex items-start gap-2.5 rounded-xl border border-brand/40 bg-brand/10 px-3.5 py-2.5 text-sm text-white"
+                                            >
+                                                <AlertTriangle className="h-4 w-4 text-brand shrink-0 mt-0.5" />
+                                                <span>{reviewSubmitError}</span>
+                                            </div>
+                                        )}
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-300 mb-2">
                                                 Valutazione da 1 a 5 stelle *

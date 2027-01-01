@@ -573,12 +573,10 @@ export default function Annunci({ tipo = "noleggio" }) {
                                         onClick={() => handleSelectTipoVenditore(opt.v)}
                                         data-testid={`venditore-filter-${opt.v}`}
                                         aria-pressed={tipoVenditore === opt.v}
-                                        className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] ${
+                                        className={`px-3.5 py-1.5 rounded-full font-semibold whitespace-nowrap transition-all duration-200 border touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                                             tipoVenditore === opt.v
-                                                ? opt.v === "artigiano"
-                                                    ? "bg-[#10B981] text-[#070B14] border-[#10B981] shadow-md shadow-[#10B981]/20"
-                                                    : "bg-[#FF6A00] text-white border-[#FF6A00] shadow-md shadow-[#FF6A00]/20"
-                                                : "bg-[#101726]/90 text-slate-300 border-white/10 hover:border-[#FF6A00]/40 hover:text-white"
+                                                ? "bg-brand text-white border-brand shadow-md shadow-brand/20"
+                                                : "bg-navy-700/70 text-slate-300 border-white/10 hover:border-brand/40 hover:text-white"
                                         }`}
                                     >
                                         {opt.l}

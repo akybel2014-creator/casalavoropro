@@ -17,6 +17,31 @@ export interface ReviewInviteHttpResult {
   body: Record<string, any>;
 }
 
+export interface ReviewInviteActor {
+  id?: string | null;
+  email?: string | null;
+  role?: string | null;
+}
+
+export const SELF_REVIEW_ERROR_MESSAGE =
+  "Non puoi lasciare una recensione alla tua stessa azienda. Usa un account cliente oppure condividi il link con un tuo cliente.";
+
+export function isSelfReviewForCompany(
+  company: { id?: string | null; owner_id?: string | null; email?: string | null } | null | undefined,
+  actor: ReviewInviteActor | null | undefined
+): boolean {
+  if (!company || !actor) return false;
+  const actorId = String(actor.id || "").trim();
+  const actorEmail = String(actor.email || "").trim().toLowerCase();
+  const companyId = String(company.id || "").trim();
+  const ownerId = String(company.owner_id || "").trim();
+  const companyEmail = String(company.email || "").trim().toLowerCase();
+  if (actorId && ownerId && actorId === ownerId) return true;
+  if (actorId && companyId === `profilo-${actorId}`) return true;
+  if (actorEmail && companyEmail && actorEmail === companyEmail) return true;
+  return false;
+}
+
 const VALID_LOCALES = new Set(["it", "es", "en", "pt", "fr", "de"]);
 const TOKEN_FORMAT_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
@@ -52,7 +77,7 @@ function replacePreviewHostsInText(raw: string): string {
   return String(raw || "").replace(/https?:\/\/[a-z0-9.-]*pages\.dev/gi, PUBLIC_SITE_ORIGIN);
 }
 
-// In-memory burst rate limiter (complements DB-backed rate limit in review_invite_submissions)
+// In-memory burst rate limiter
 const burstHits = new Map<string, number[]>();
 const BURST_WINDOW_MS = 60_000;
 const BURST_MAX_PER_IP = 12;
@@ -256,7 +281,7 @@ async function inspectReviewInviteTables(
       `SELECT table_name, column_name, data_type
        FROM information_schema.columns
        WHERE table_schema = 'public'
-         AND table_name IN ('review_invites', 'review_invite_submissions')`
+         AND table_name = 'review_invites'`
     );
     const invCols = new Map<string, string>();
     const subCols = new Map<string, string>();
@@ -265,7 +290,6 @@ async function inspectReviewInviteTables(
       const col = String(r.column_name || "").toLowerCase();
       const dtype = String(r.data_type || "").toLowerCase();
       if (tbl === "review_invites") invCols.set(col, dtype);
-      if (tbl === "review_invite_submissions") subCols.set(col, dtype);
     }
 
     const exists = invCols.size > 0;
@@ -391,62 +415,40 @@ async function ensureReviewInviteSchema(
   queryFn: ReviewInviteQueryFn
 ): Promise<ReviewInvitesSchemaInfo> {
   const info = await inspectReviewInviteTables(queryFn);
-  // Se le tabelle esistono già su Neon non eseguiamo mai CREATE/ALTER/INDEX per non alterare lo schema verificato.
-  if (info.exists && info.submissionsExists) {
+  // Se la tabella review_invites esiste già su Neon non eseguiamo mai CREATE/ALTER/INDEX per non alterare lo schema verificato.
+  if (info.exists) {
     return info;
   }
 
   try {
-    if (!info.exists) {
-      await queryFn(
-        `CREATE TABLE IF NOT EXISTS review_invites (
-          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-          token_hash TEXT NOT NULL UNIQUE,
-          token_hint TEXT NOT NULL DEFAULT '',
-          company_id UUID NOT NULL,
-          recipient_name TEXT,
-          label TEXT,
-          locale TEXT NOT NULL DEFAULT 'it',
-          consent_verified BOOLEAN NOT NULL DEFAULT TRUE,
-          max_uses INTEGER NOT NULL DEFAULT 1 CHECK (max_uses >= 1 AND max_uses <= 100),
-          uses_count INTEGER NOT NULL DEFAULT 0 CHECK (uses_count >= 0),
-          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'used', 'revoked', 'expired')),
-          expires_at TIMESTAMPTZ NOT NULL,
-          last_used_at TIMESTAMPTZ,
-          created_by TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`
-      );
-      await queryFn(
-        `CREATE INDEX IF NOT EXISTS idx_review_invites_company_status
-         ON review_invites (company_id, status, created_at DESC)`
-      );
-      await queryFn(
-        `CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash
-         ON review_invites (token_hash)`
-      );
-    }
-    if (!info.submissionsExists) {
-      await queryFn(
-        `CREATE TABLE IF NOT EXISTS review_invite_submissions (
-          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-          invite_id UUID NOT NULL REFERENCES review_invites(id) ON DELETE CASCADE,
-          company_id UUID,
-          review_id TEXT,
-          ip_hash TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`
-      );
-      await queryFn(
-        `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_invite
-         ON review_invite_submissions (invite_id, created_at DESC)`
-      );
-      await queryFn(
-        `CREATE INDEX IF NOT EXISTS idx_review_invite_submissions_ip
-         ON review_invite_submissions (ip_hash, created_at DESC)`
-      );
-    }
+    await queryFn(
+      `CREATE TABLE IF NOT EXISTS review_invites (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash TEXT NOT NULL UNIQUE,
+        token_hint TEXT NOT NULL DEFAULT '',
+        company_id UUID NOT NULL,
+        recipient_name TEXT,
+        label TEXT,
+        locale TEXT NOT NULL DEFAULT 'it',
+        consent_verified BOOLEAN NOT NULL DEFAULT TRUE,
+        max_uses INTEGER NOT NULL DEFAULT 1 CHECK (max_uses >= 1 AND max_uses <= 100),
+        uses_count INTEGER NOT NULL DEFAULT 0 CHECK (uses_count >= 0),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'used', 'revoked', 'expired')),
+        expires_at TIMESTAMPTZ NOT NULL,
+        last_used_at TIMESTAMPTZ,
+        created_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`
+    );
+    await queryFn(
+      `CREATE INDEX IF NOT EXISTS idx_review_invites_company_status
+       ON review_invites (company_id, status, created_at DESC)`
+    );
+    await queryFn(
+      `CREATE INDEX IF NOT EXISTS idx_review_invites_token_hash
+       ON review_invites (token_hash)`
+    );
     return await inspectReviewInviteTables(queryFn);
   } catch {
     return info;
@@ -583,6 +585,8 @@ async function resolvePublicCompanyForReview(
     nome: string;
     categorie: string[];
     zone: string[];
+    owner_id: string | null;
+    email: string | null;
     logo: string | null;
     logo_url: string | null;
     is_verified: boolean;
@@ -594,7 +598,7 @@ async function resolvePublicCompanyForReview(
   if (!cleanId) return { found: false, active: false, company: null };
 
   const azRes = await queryFn(
-    `SELECT id, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
+    `SELECT id, owner_id, email, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
             whatsapp, telefono, suspended, attivo
      FROM aziende
      WHERE id::text = $1
@@ -612,6 +616,8 @@ async function resolvePublicCompanyForReview(
       company: mapped
         ? {
             id: String(mapped.id),
+            owner_id: az.owner_id ? String(az.owner_id).trim() : null,
+            email: az.email ? String(az.email).trim().toLowerCase() : null,
             nome: String(mapped.nome || ""),
             categorie: Array.isArray(mapped.categorie) ? mapped.categorie : [],
             zone: Array.isArray(mapped.zone) ? mapped.zone : [],
@@ -630,7 +636,7 @@ async function resolvePublicCompanyForReview(
     if (profId) {
       // Prima prova a risolvere una riga reale in public.aziende collegata tramite owner_id
       const byOwnerRes = await queryFn(
-        `SELECT id, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
+        `SELECT id, owner_id, email, nome, categorie, zone, logo_url, foto, is_verified, verificata, verified,
                 whatsapp, telefono, suspended, attivo
          FROM aziende
          WHERE owner_id::text = $1
@@ -648,6 +654,8 @@ async function resolvePublicCompanyForReview(
           company: mapped
             ? {
                 id: String(mapped.id),
+                owner_id: ownedAz.owner_id ? String(ownedAz.owner_id).trim() : profId,
+                email: ownedAz.email ? String(ownedAz.email).trim().toLowerCase() : null,
                 nome: String(mapped.nome || ""),
                 categorie: Array.isArray(mapped.categorie) ? mapped.categorie : [],
                 zone: Array.isArray(mapped.zone) ? mapped.zone : [],
@@ -678,6 +686,8 @@ async function resolvePublicCompanyForReview(
           company: fallback
             ? {
                 id: String(fallback.id),
+                owner_id: prof.id ? String(prof.id).trim() : profId,
+                email: prof.email ? String(prof.email).trim().toLowerCase() : null,
                 nome: String(fallback.nome || ""),
                 categorie: Array.isArray(fallback.categorie) ? fallback.categorie : [],
                 zone: Array.isArray(fallback.zone) ? fallback.zone : [],
@@ -732,20 +742,14 @@ export async function recomputeAziendaRatingSafe(
   const cleanId = String(aziendaId || "").trim();
   if (!cleanId) return;
   try {
-    const aggRes = await queryFn(
-      `SELECT
-         (
-           (SELECT COUNT(*)::int FROM recensioni WHERE azienda_id::text = $1) +
-           (SELECT COUNT(*)::int FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE)
-         ) AS total_count,
-         (
-           COALESCE((SELECT SUM(voto)::float FROM recensioni WHERE azienda_id::text = $1), 0) +
-           COALESCE((SELECT SUM(rating)::float FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE), 0)
-         ) AS total_sum`,
+    const aggOnlyCr = await queryFn(
+      `SELECT COUNT(*)::int AS total_count, COALESCE(SUM(rating)::float, 0) AS total_sum
+       FROM company_reviews
+       WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE`,
       [cleanId]
     );
-    const totalCount = Number(aggRes.rows?.[0]?.total_count ?? 0);
-    const totalSum = Number(aggRes.rows?.[0]?.total_sum ?? 0);
+    const totalCount = Number(aggOnlyCr.rows?.[0]?.total_count ?? 0);
+    const totalSum = Number(aggOnlyCr.rows?.[0]?.total_sum ?? 0);
     const avg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : 0;
     await queryFn(`UPDATE aziende SET rating = $1, recensioni_count = $2 WHERE id::text = $3`, [
       avg,
@@ -753,25 +757,7 @@ export async function recomputeAziendaRatingSafe(
       cleanId,
     ]);
   } catch {
-    // non bloccare il salvataggio recensione se la tabella legacy recensioni manca
-    try {
-      const aggOnlyCr = await queryFn(
-        `SELECT COUNT(*)::int AS total_count, COALESCE(SUM(rating)::float, 0) AS total_sum
-         FROM company_reviews
-         WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE`,
-        [cleanId]
-      );
-      const totalCount = Number(aggOnlyCr.rows?.[0]?.total_count ?? 0);
-      const totalSum = Number(aggOnlyCr.rows?.[0]?.total_sum ?? 0);
-      const avg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : 0;
-      await queryFn(`UPDATE aziende SET rating = $1, recensioni_count = $2 WHERE id::text = $3`, [
-        avg,
-        totalCount,
-        cleanId,
-      ]);
-    } catch {
-      // ignore
-    }
+    // ignore
   }
 }
 
@@ -1030,7 +1016,8 @@ export async function handleAdminRevokeReviewInvite(
  */
 export async function handlePublicGetReviewInvite(
   queryFn: ReviewInviteQueryFn,
-  rawToken: string
+  rawToken: string,
+  opts: { authedUser?: ReviewInviteActor | null } = {}
 ): Promise<ReviewInviteHttpResult> {
   const token = String(rawToken || "").trim();
   if (!TOKEN_FORMAT_RE.test(token)) {
@@ -1089,10 +1076,18 @@ export async function handlePublicGetReviewInvite(
       };
     }
 
+    const isSelfReview = isSelfReviewForCompany(resolved.company, opts.authedUser);
     return {
       status: 200,
       body: {
         valid: true,
+        is_self_review: isSelfReview,
+        ...(isSelfReview
+          ? {
+              reason: "self_review",
+              detail: SELF_REVIEW_ERROR_MESSAGE,
+            }
+          : {}),
         invite: {
           locale: normalizeInviteLocale(inv.locale),
           recipient_name: inv.recipient_name ? String(inv.recipient_name) : null,
@@ -1127,7 +1122,8 @@ export async function handlePublicSubmitReviewInvite(
   queryFn: ReviewInviteQueryFn,
   rawToken: string,
   rawBody: any,
-  clientIp: string
+  clientIp: string,
+  opts: { authedUser?: ReviewInviteActor | null } = {}
 ): Promise<ReviewInviteHttpResult> {
   const token = String(rawToken || "").trim();
   if (!TOKEN_FORMAT_RE.test(token)) {
@@ -1219,38 +1215,24 @@ export async function handlePublicSubmitReviewInvite(
       schema.idIsUuid,
       schema.schemaLoaded
     );
-    const subInviteCast = resolveIdParamCast(
-      inviteIdStr,
-      schema.submissionsInviteIdIsBigint,
-      schema.submissionsInviteIdIsUuid,
-      schema.schemaLoaded
-    );
 
-    // DB-backed rate limit per IP (max 10 recensioni/ora, max 1 per invito multi-uso nelle ultime 24h)
-    if (ipHash) {
-      const ipRecentRes = await queryFn(
-        `SELECT
-           COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour')::int AS hour_count,
-           COUNT(*) FILTER (WHERE invite_id = $2${subInviteCast} AND created_at > NOW() - INTERVAL '24 hours')::int AS same_invite_count
-         FROM review_invite_submissions
-         WHERE ip_hash = $1`,
-        [ipHash, inviteIdStr]
-      ).catch(() => ({ rows: [{ hour_count: 0, same_invite_count: 0 }] }));
+    const resolved = await resolvePublicCompanyForReview(queryFn, inviteCompanyId);
+    if (!resolved.found || !resolved.active || !resolved.company) {
+      return {
+        status: 410,
+        body: { valid: false, reason: "unavailable", detail: "Questo invito non è al momento disponibile." },
+      };
+    }
 
-      const hourCount = Number(ipRecentRes.rows?.[0]?.hour_count || 0);
-      const sameInviteCount = Number(ipRecentRes.rows?.[0]?.same_invite_count || 0);
-      if (hourCount >= 10) {
-        return {
-          status: 429,
-          body: { detail: "Limite temporaneo raggiunto. Riprova più tardi." },
-        };
-      }
-      if (sameInviteCount >= 1 && Number(inviteRow.max_uses || 1) > 1) {
-        return {
-          status: 409,
-          body: { reason: "duplicate_submission", detail: "Hai già inviato una valutazione con questo invito." },
-        };
-      }
+    if (isSelfReviewForCompany(resolved.company, opts.authedUser)) {
+      return {
+        status: 403,
+        body: {
+          valid: false,
+          reason: "self_review",
+          detail: SELF_REVIEW_ERROR_MESSAGE,
+        },
+      };
     }
 
     // Protezione contro commento duplicato ravvicinato sullo stesso invito
@@ -1268,14 +1250,6 @@ export async function handlePublicSubmitReviewInvite(
           body: { reason: "duplicate_submission", detail: "Questa valutazione risulta già inviata." },
         };
       }
-    }
-
-    const resolved = await resolvePublicCompanyForReview(queryFn, inviteCompanyId);
-    if (!resolved.found || !resolved.active || !resolved.company) {
-      return {
-        status: 410,
-        body: { valid: false, reason: "unavailable", detail: "Questo invito non è al momento disponibile." },
-      };
     }
 
     // Consumo atomico condizionale per evitare invii duplicati concorrenti
@@ -1365,38 +1339,6 @@ export async function handlePublicSubmitReviewInvite(
       );
       const insertedRow = inserted.rows?.[0];
       const reviewId = insertedRow?.id ? String(insertedRow.id) : null;
-
-      const subCols: string[] = [];
-      const subVals: string[] = [];
-      const subParams: any[] = [];
-      const pushSub = (col: string, val: any, cast = "") => {
-        subParams.push(val);
-        subCols.push(col);
-        subVals.push(`$${subParams.length}${cast}`);
-      };
-      pushSub("invite_id", inviteIdStr, subInviteCast);
-      if (schema.submissionsCompanyIdCol) {
-        if (schema.submissionsCompanyIdIsBigint) {
-          const numId = parseNumericCompanyId(inviteCompanyId) || parseNumericCompanyId(resolved.company.id);
-          if (numId) pushSub(schema.submissionsCompanyIdCol, numId, "::bigint");
-        } else if (schema.submissionsCompanyIdIsUuid) {
-          if (UUID_FORMAT_RE.test(resolved.company.id)) {
-            pushSub(schema.submissionsCompanyIdCol, resolved.company.id, "::uuid");
-          }
-        } else {
-          pushSub(schema.submissionsCompanyIdCol, resolved.company.id);
-        }
-      }
-      if (schema.submissionsColumns.has("review_id")) pushSub("review_id", reviewId);
-      if (schema.submissionsColumns.has("ip_hash")) pushSub("ip_hash", ipHash || null);
-
-      await queryFn(
-        `INSERT INTO review_invite_submissions (${subCols.join(", ")})
-         VALUES (${subVals.join(", ")})`,
-        subParams
-      ).catch((subErr) => {
-        console.error("[review-invites] insert review_invite_submissions failed:", subErr);
-      });
 
       await recomputeAziendaRatingSafe(queryFn, resolved.company.id);
 

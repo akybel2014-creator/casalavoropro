@@ -84,7 +84,6 @@ import {
   mapMessaggioRow,
   mapPlatformReviewRow,
   mapPrenotazioneRow,
-  mapProdottoMarketplaceRow,
   mapProfiloRow,
   mapProfiloToAziendaFallback,
   mapRichiestaRow,
@@ -166,8 +165,10 @@ import {
   handleAdminRevokeReviewInvite,
   handlePublicGetReviewInvite,
   handlePublicSubmitReviewInvite,
+  isSelfReviewForCompany,
   resolveCanonicalPublicOrigin,
   resolveSafeCompanyLogo,
+  SELF_REVIEW_ERROR_MESSAGE,
 } from "./review-invites.ts";
 import {
   buildPlatformReviewInviteSharePayload,
@@ -644,16 +645,6 @@ async function findDuplicateMercatinoExpress(opts: {
     for (const r of rows) {
       if (excludeId && String(r.id) === excludeId) continue;
       if (normalizeDuplicateTitleKeyCore(r.titolo) === targetKey) return true;
-    }
-    if (azId) {
-      const { rows: pmRows } = await neonQuery(
-        `SELECT pm.id, pm.titolo FROM prodotti_marketplace pm WHERE pm.azienda_id::text = $1`,
-        [azId]
-      ).catch(() => ({ rows: [] as any[] }));
-      for (const r of pmRows) {
-        if (excludeId && `pm-${r.id}` === excludeId) continue;
-        if (normalizeDuplicateTitleKeyCore(r.titolo) === targetKey) return true;
-      }
     }
     return false;
   }
@@ -1158,14 +1149,12 @@ apiRouter.get("/stats/hero", async (req, res) => {
         fetchActiveAziendeAndProfiliExpress(true, true),
         neonQuery(
           `SELECT
-             (COUNT(r.*) + COALESCE((SELECT COUNT(*)::int FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0))::int AS rev_count,
-             COALESCE(ROUND((
-               NULLIF((COALESCE(SUM(NULLIF(r.voto, 0)), 0) + COALESCE((SELECT SUM(cr.rating) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
-               / NULLIF((COUNT(NULLIF(r.voto, 0)) + COALESCE((SELECT COUNT(*) FROM company_reviews cr LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text WHERE COALESCE(cr.is_active, TRUE) = TRUE AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)), 0)), 0)::numeric
-             ), 1), 0)::float AS rev_avg
-           FROM recensioni r
-           JOIN aziende a ON a.id::text = r.azienda_id::text
-           WHERE COALESCE(a.suspended, FALSE) = FALSE`
+             COUNT(cr.*)::int AS rev_count,
+             COALESCE(ROUND(AVG(NULLIF(cr.rating, 0))::numeric, 1), 0)::float AS rev_avg
+           FROM company_reviews cr
+           LEFT JOIN aziende ca ON ca.id::text = cr.azienda_id::text
+           WHERE COALESCE(cr.is_active, TRUE) = TRUE
+             AND (cr.azienda_id IS NULL OR ca.id IS NULL OR COALESCE(ca.suspended, FALSE) = FALSE)`
         ).catch((err) => {
           if (isNeonQuotaErrorCore(err)) throw err;
           return { rows: [{ rev_count: 0, rev_avg: 0 }] };
@@ -1655,7 +1644,9 @@ apiRouter.get("/review-invites/:token", async (req, res) => {
     });
     return;
   }
-  const result = await handlePublicGetReviewInvite(neonQuery, String(req.params.token || ""));
+  const result = await handlePublicGetReviewInvite(neonQuery, String(req.params.token || ""), {
+    authedUser: getUserFromRequest(req),
+  });
   res.status(result.status).json(result.body);
 });
 
@@ -1675,7 +1666,8 @@ apiRouter.post("/review-invites/:token", async (req, res) => {
     neonQuery,
     String(req.params.token || ""),
     req.body || {},
-    clientIp
+    clientIp,
+    { authedUser: getUserFromRequest(req) }
   );
   res.status(result.status).json(result.body);
 });
@@ -3431,55 +3423,15 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
       const azNome = azRes.rows[0]?.nome ? String(azRes.rows[0].nome) : null;
       const schemaMeta = await getNeonSchemaMeta().catch(() => null);
       const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
-      const [jobRes, companyRevRes] = await Promise.all([
-        neonQuery(
-          `SELECT r.id, r.richiesta_id, r.azienda_id, r.client_id, r.client_name, r.voto, r.commento, r.created_at,
-                  COALESCE(p.verified, p.verificato, FALSE) AS client_verified,
-                  p.avatar_url AS client_avatar_url,
-                  COALESCE(p.citta, '') AS client_citta
-           FROM recensioni r
-           LEFT JOIN profili p ON p.id::text = r.client_id::text
-           WHERE r.azienda_id::text = $1
-           ORDER BY r.created_at DESC
-           LIMIT 50`,
-          [aziendaId]
-        ),
-        neonQuery(
-          `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, ${
-            hasSourceCol ? "source" : "NULL::text AS source"
-          }, is_active, created_at
-           FROM company_reviews
-           WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
-           ORDER BY created_at DESC LIMIT 50`,
-          [aziendaId]
-        ),
-      ]);
-      const normalizedJob = jobRes.rows.map((r: any) => {
-        const clientVerified = Boolean(r.client_verified);
-        const parsedVoto = parseReviewRatingValue(r.voto);
-        return {
-          id: String(r.id),
-          richiesta_id: r.richiesta_id || null,
-          azienda_id: String(r.azienda_id || aziendaId),
-          azienda_nome: azNome,
-          client_id: r.client_id || null,
-          client_name: String(r.client_name || "").trim(),
-          client_verified: clientVerified,
-          author_name: String(r.client_name || "").trim(),
-          author_badge: clientVerified ? "Cliente verificato" : "Cliente",
-          author_meta: null,
-          avatar_url: r.client_avatar_url ? String(r.client_avatar_url) : null,
-          voto: parsedVoto,
-          rating: parsedVoto,
-          commento: String(r.commento || "").trim(),
-          comment: String(r.commento || "").trim(),
-          positiva: null,
-          location: r.client_citta ? String(r.client_citta).trim() : null,
-          service_category: null,
-          period_label: null,
-          created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || nowIso()),
-        };
-      });
+      const companyRevRes = await neonQuery(
+        `SELECT id, azienda_id, azienda_nome, author_name, author_meta, avatar_url, rating, comment, positiva, location, service_category, period_label, ${
+          hasSourceCol ? "source" : "NULL::text AS source"
+        }, is_active, created_at
+         FROM company_reviews
+         WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE
+         ORDER BY created_at DESC LIMIT 50`,
+        [aziendaId]
+      );
       const normalizedCompany = companyRevRes.rows.map((r: any) => {
         const mapped = mapCompanyReviewRow(r)!;
         return {
@@ -3490,10 +3442,7 @@ apiRouter.get("/aziende/:azienda_id/recensioni", async (req, res) => {
           commento: mapped.comment,
         };
       });
-      const combined = [...normalizedCompany, ...normalizedJob].sort((a, b) =>
-        String(b.created_at).localeCompare(String(a.created_at))
-      );
-      res.json(combined.slice(0, 50));
+      res.json(normalizedCompany.slice(0, 50));
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore nel caricamento delle recensioni.") });
@@ -3572,7 +3521,7 @@ apiRouter.post("/aziende/:azienda_id/recensioni", async (req: AuthedRequest, res
       let targetAzId = aziendaId;
       let azNome = "";
       const azRes = await neonQuery(
-        `SELECT id, nome, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`,
+        `SELECT id, owner_id, email, nome, suspended, attivo FROM aziende WHERE id::text = $1 LIMIT 1`,
         [aziendaId]
       );
       if (azRes.rows[0]) {
@@ -3585,6 +3534,22 @@ apiRouter.post("/aziende/:azienda_id/recensioni", async (req: AuthedRequest, res
         }
         targetAzId = String(az.id).trim();
         azNome = String(az.nome || "").trim();
+        if (
+          isSelfReviewForCompany(
+            {
+              id: targetAzId,
+              owner_id: az.owner_id ? String(az.owner_id).trim() : null,
+              email: az.email ? String(az.email).trim().toLowerCase() : null,
+            },
+            authedUser
+          )
+        ) {
+          res.status(403).json({
+            reason: "self_review",
+            detail: SELF_REVIEW_ERROR_MESSAGE,
+          });
+          return;
+        }
       } else if (aziendaId.startsWith("profilo-")) {
         const profId = aziendaId.slice("profilo-".length).trim();
         const profRes = await neonQuery(
@@ -3599,6 +3564,22 @@ apiRouter.post("/aziende/:azienda_id/recensioni", async (req: AuthedRequest, res
           return;
         }
         azNome = String(prof.name || prof.email || "").trim();
+        if (
+          isSelfReviewForCompany(
+            {
+              id: aziendaId,
+              owner_id: prof.id ? String(prof.id).trim() : profId,
+              email: prof.email ? String(prof.email).trim().toLowerCase() : null,
+            },
+            authedUser
+          )
+        ) {
+          res.status(403).json({
+            reason: "self_review",
+            detail: SELF_REVIEW_ERROR_MESSAGE,
+          });
+          return;
+        }
       } else {
         res.status(403).json({
           detail: "Questa azienda non risulta registrata su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
@@ -3647,6 +3628,13 @@ apiRouter.post("/aziende/:azienda_id/recensioni", async (req: AuthedRequest, res
   if (!az || az.suspended || az.attivo === false) {
     res.status(403).json({
       detail: "Questa azienda non risulta registrata o attiva su CasaLavoroPRO. Solo le aziende iscritte possono ricevere recensioni.",
+    });
+    return;
+  }
+  if (isSelfReviewForCompany(az, authedUser)) {
+    res.status(403).json({
+      reason: "self_review",
+      detail: SELF_REVIEW_ERROR_MESSAGE,
     });
     return;
   }
@@ -4061,38 +4049,61 @@ apiRouter.get("/richieste/mine", requireRoles("privato"), async (req: AuthedRequ
         return;
       }
       const reqIds = reqRes.rows.map((r) => String(r.id));
-      const [rispRes, recRes] = await Promise.all([
-        neonQuery(`SELECT * FROM risposte WHERE richiesta_id::text = ANY($1::text[]) ORDER BY created_at DESC`, [reqIds]),
-        neonQuery(`SELECT * FROM recensioni WHERE richiesta_id::text = ANY($1::text[])`, [reqIds]),
-      ]);
+      const rispRes = await neonQuery(
+        `SELECT * FROM risposte WHERE richiesta_id::text = ANY($1::text[]) ORDER BY created_at DESC`,
+        [reqIds]
+      );
       const rispByReq = new Map<string, any[]>();
+      const acceptedAzIds = new Set<string>();
       for (const x of rispRes.rows) {
         const mapped = mapRispostaRow(x)!;
         const arr = rispByReq.get(mapped.richiesta_id) || [];
         arr.push(mapped);
         rispByReq.set(mapped.richiesta_id, arr);
+        if (mapped.stato === "accettata" && mapped.azienda_id) {
+          acceptedAzIds.add(String(mapped.azienda_id));
+        }
       }
-      const recByReq = new Map<string, any>();
-      for (const rc of recRes.rows) {
-        recByReq.set(String(rc.richiesta_id || ""), {
-          id: String(rc.id),
-          richiesta_id: String(rc.richiesta_id || ""),
-          azienda_id: String(rc.azienda_id || ""),
-          client_id: String(rc.client_id || ""),
-          client_name: String(rc.client_name || ""),
-          voto: Number(rc.voto) || 5,
-          commento: String(rc.commento || ""),
-          created_at: rc.created_at instanceof Date ? rc.created_at.toISOString() : String(rc.created_at || nowIso()),
-        });
+      const authorNameKey = String(req.user!.name || "").trim().toLowerCase();
+      const companyRevRows =
+        acceptedAzIds.size > 0 && authorNameKey
+          ? await neonQuery(
+              `SELECT id, azienda_id, author_name, rating, comment, service_category, author_meta, created_at
+               FROM company_reviews
+               WHERE azienda_id::text = ANY($1::text[])
+                 AND COALESCE(is_active, TRUE) = TRUE
+                 AND LOWER(TRIM(author_name)) = $2`,
+              [Array.from(acceptedAzIds), authorNameKey]
+            ).catch(() => ({ rows: [] as any[] }))
+          : { rows: [] as any[] };
+      const recByReqKey = new Map<string, any>();
+      for (const rc of companyRevRows.rows) {
+        const key = `${String(rc.azienda_id || "")}::${String(rc.service_category || "").trim().toLowerCase()}`;
+        if (!recByReqKey.has(key)) {
+          recByReqKey.set(key, {
+            id: String(rc.id),
+            azienda_id: String(rc.azienda_id || ""),
+            client_id: req.user!.id,
+            client_name: String(rc.author_name || ""),
+            voto: Number(rc.rating) || 5,
+            commento: String(rc.comment || ""),
+            created_at: rc.created_at instanceof Date ? rc.created_at.toISOString() : String(rc.created_at || nowIso()),
+          });
+        }
       }
       const clientVerified = Boolean(req.user!.verified ?? req.user!.verificato ?? false);
       const out = reqRes.rows.map((r) => {
         const mapped = mapRichiestaRow(r)!;
+        const risposte = rispByReq.get(mapped.id) || [];
+        const accettata = risposte.find((x) => x.stato === "accettata");
+        const lookupKey = accettata
+          ? `${String(accettata.azienda_id || "")}::${String(mapped.titolo || "").trim().slice(0, 120).toLowerCase()}`
+          : "";
         return {
           ...mapped,
           client_verified: clientVerified,
-          risposte: rispByReq.get(mapped.id) || [],
-          recensione: recByReq.get(mapped.id) || null,
+          risposte,
+          recensione: lookupKey ? recByReqKey.get(lookupKey) || null : null,
         };
       });
       res.json(out);
@@ -4657,15 +4668,9 @@ async function recomputeAziendaRatingNeon(aziendaId: string | null | undefined) 
   const cleanId = String(aziendaId || "").trim();
   if (!cleanId) return;
   const aggRes = await neonQuery(
-    `SELECT
-       (
-         (SELECT COUNT(*)::int FROM recensioni WHERE azienda_id::text = $1) +
-         (SELECT COUNT(*)::int FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE)
-       ) AS total_count,
-       (
-         COALESCE((SELECT SUM(voto)::float FROM recensioni WHERE azienda_id::text = $1), 0) +
-         COALESCE((SELECT SUM(rating)::float FROM company_reviews WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE), 0)
-       ) AS total_sum`,
+    `SELECT COUNT(*)::int AS total_count, COALESCE(SUM(rating)::float, 0) AS total_sum
+     FROM company_reviews
+     WHERE azienda_id::text = $1 AND COALESCE(is_active, TRUE) = TRUE`,
     [cleanId]
   );
   const totalCount = Number(aggRes.rows[0]?.total_count ?? 0);
@@ -4711,37 +4716,106 @@ apiRouter.post("/risposte/:risposta_id/recensione", requireRoles("privato"), asy
         res.status(400).json({ detail: "Puoi recensire solo dopo aver accettato un preventivo" });
         return;
       }
-      const dupRes = await neonQuery(`SELECT id FROM recensioni WHERE richiesta_id::text = $1 LIMIT 1`, [String(r.id)]);
+      const azRes = await neonQuery(`SELECT owner_id, email, nome FROM aziende WHERE id::text = $1 LIMIT 1`, [
+        String(risp.azienda_id),
+      ]);
+      const targetAz = azRes.rows[0];
+      if (
+        targetAz &&
+        isSelfReviewForCompany(
+          {
+            id: String(risp.azienda_id),
+            owner_id: targetAz.owner_id ? String(targetAz.owner_id).trim() : null,
+            email: targetAz.email ? String(targetAz.email).trim().toLowerCase() : null,
+          },
+          req.user
+        )
+      ) {
+        res.status(403).json({ reason: "self_review", detail: SELF_REVIEW_ERROR_MESSAGE });
+        return;
+      }
+      const serviceCategory = String(r.titolo || "").trim().slice(0, 120) || null;
+      const authorName = String(req.user!.name || "Cliente").trim().slice(0, 80);
+      const dupRes = await neonQuery(
+        `SELECT id FROM company_reviews
+         WHERE azienda_id::text = $1
+           AND COALESCE(is_active, TRUE) = TRUE
+           AND LOWER(TRIM(author_name)) = LOWER(TRIM($2))
+           AND LOWER(TRIM(COALESCE(service_category, ''))) = LOWER(TRIM($3))
+         LIMIT 1`,
+        [String(risp.azienda_id), authorName, serviceCategory || ""]
+      );
       if (dupRes.rows.length > 0) {
         res.status(400).json({ detail: "Hai gia recensito questo lavoro" });
         return;
       }
-      const doc = {
-        id: newUuidOrHex(),
-        richiesta_id: String(r.id),
-        azienda_id: String(risp.azienda_id),
-        client_id: req.user!.id,
-        client_name: req.user!.name,
+      const schemaMeta = await getNeonSchemaMeta().catch(() => null);
+      const useAutoId = isIntegerColumn(schemaMeta, "company_reviews", "id");
+      const hasSourceCol = Boolean(schemaMeta?.company_reviews?.source);
+      const createdAt = nowIso();
+      const azNome = targetAz?.nome ? String(targetAz.nome).trim() : null;
+      const cols = [
+        ...(useAutoId ? [] : ["id"]),
+        "azienda_id",
+        "azienda_nome",
+        "author_name",
+        "author_meta",
+        "avatar_url",
+        "rating",
+        "comment",
+        "positiva",
+        "location",
+        "service_category",
+        "period_label",
+        ...(hasSourceCol ? ["source"] : []),
+        "is_active",
+        "created_at",
+      ];
+      const params: any[] = [
+        ...(useAutoId ? [] : [newUuidOrHex()]),
+        String(risp.azienda_id),
+        azNome,
+        authorName,
+        "Cliente verificato",
+        null,
         voto,
         commento,
-        created_at: nowIso(),
-      };
-      await neonQuery(
-        `INSERT INTO recensioni (id, richiesta_id, azienda_id, client_id, client_name, voto, commento, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)`,
-        [doc.id, doc.richiesta_id, doc.azienda_id, doc.client_id, doc.client_name, doc.voto, doc.commento, doc.created_at]
+        null,
+        null,
+        serviceCategory,
+        "Lavoro completato",
+        ...(hasSourceCol ? ["job_review"] : []),
+        true,
+        createdAt,
+      ];
+      const placeholders = params.map((_, idx) =>
+        idx === params.length - 1 ? `$${idx + 1}::timestamptz` : `$${idx + 1}`
       );
-      await recomputeAziendaRatingNeon(doc.azienda_id);
-      const azRes = await neonQuery(`SELECT owner_id FROM aziende WHERE id::text = $1 LIMIT 1`, [doc.azienda_id]);
-      if (azRes.rows[0]?.owner_id) {
+      const inserted = await neonQuery(
+        `INSERT INTO company_reviews (${cols.join(", ")}) VALUES (${placeholders.join(", ")}) RETURNING *`,
+        params
+      );
+      await recomputeAziendaRatingNeon(String(risp.azienda_id));
+      if (targetAz?.owner_id) {
         await notifyPersistent(
-          String(azRes.rows[0].owner_id),
+          String(targetAz.owner_id),
           "Nuova recensione ricevuta",
-          `${req.user!.name} ha lasciato una recensione (${voto}/5) per: ${r.titolo}`,
+          `${authorName} ha lasciato una recensione (${voto}/5) per: ${r.titolo}`,
           "/dashboard"
         );
       }
-      res.json(doc);
+      const mapped = mapCompanyReviewRow(inserted.rows[0]);
+      res.json({
+        ...(mapped || {}),
+        id: mapped?.id || String(inserted.rows[0]?.id || ""),
+        richiesta_id: String(r.id),
+        azienda_id: String(risp.azienda_id),
+        client_id: req.user!.id,
+        client_name: authorName,
+        voto,
+        commento,
+        created_at: mapped?.created_at || createdAt,
+      });
       return;
     } catch (err: any) {
       res.status(500).json({ detail: sanitizePgError(err, "Errore durante il salvataggio della recensione.") });
@@ -5244,55 +5318,17 @@ apiRouter.get("/preferiti-annunci", async (req: AuthedRequest, res) => {
         res.json([]);
         return;
       }
-      const pmNums = favIds
-        .filter((id) => id.startsWith("pm-"))
-        .map((id) => Number(id.slice(3)))
-        .filter((n) => Number.isInteger(n) && n > 0);
       const mercIds = favIds.filter((id) => !id.startsWith("pm-"));
-      const [mercRes, pmRes] = await Promise.all([
+      const mercRes =
         mercIds.length > 0
-          ? neonQuery(`SELECT * FROM mercatino WHERE id::text = ANY($1::text[])`, [mercIds]).catch(() => ({
+          ? await neonQuery(`SELECT * FROM mercatino WHERE id::text = ANY($1::text[])`, [mercIds]).catch(() => ({
               rows: [] as any[],
             }))
-          : Promise.resolve({ rows: [] as any[] }),
-        pmNums.length > 0
-          ? neonQuery(
-              `SELECT
-                 pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-                 pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-                 pm.condizione, pm.stato_prodotto, pm.prezzo, pm.disponibilita,
-                 pm.immagine_url, pm.creato_il,
-                 a.nome_ditta, a.email AS azienda_email, a.citta,
-                 COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-                 COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
-                 az.telefono AS azienda_telefono,
-                 az.whatsapp AS azienda_whatsapp,
-                 COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-                 COALESCE(az.rating, 0) AS rating,
-                 COALESCE(az.recensioni_count, 0) AS recensioni
-               FROM prodotti_marketplace pm
-               LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-               LEFT JOIN LATERAL (
-                 SELECT id, nome, telefono, whatsapp, verified, verificata, is_verified, rating, recensioni_count
-                 FROM aziende
-                 WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                    OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-                 ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
-                 LIMIT 1
-               ) az ON TRUE
-               WHERE pm.id = ANY($1::int[])`,
-              [pmNums]
-            ).catch(() => ({ rows: [] as any[] }))
-          : Promise.resolve({ rows: [] as any[] }),
-      ]);
+          : { rows: [] as any[] };
       const byId = new Map<string, any>();
       for (const r of mercRes.rows) {
         const m = mapMercatinoRow(r, true);
         if (m) byId.set(String(m.id), m);
-      }
-      for (const r of pmRes.rows) {
-        const p = mapProdottoMarketplaceRow(r);
-        if (p) byId.set(String(p.id), p);
       }
       res.json(favIds.map((id) => byId.get(id)).filter(Boolean));
       return;
@@ -5319,13 +5355,7 @@ apiRouter.put("/preferiti-annunci/:annuncio_id", requireRoles("azienda", "privat
       await ensureNeonSchema();
       const annId = String(req.params.annuncio_id || "").trim();
       let found = false;
-      if (annId.startsWith("pm-")) {
-        const pmNumId = Number(annId.slice(3));
-        if (Number.isInteger(pmNumId) && pmNumId > 0) {
-          const check = await neonQuery(`SELECT id FROM prodotti_marketplace WHERE id = $1 LIMIT 1`, [pmNumId]);
-          found = Boolean(check.rows[0]);
-        }
-      } else {
+      if (!annId.startsWith("pm-")) {
         const check = await neonQuery(`SELECT id FROM mercatino WHERE id::text = $1 LIMIT 1`, [annId]);
         found = Boolean(check.rows[0]);
       }
@@ -5567,53 +5597,8 @@ apiRouter.get("/annunci/mine", requireRoles("azienda", "privato", "admin"), asyn
       }
       const mercItems = mercRows.map((r) => mapMercatinoRow(r, false));
 
-      let pmItems: any[] = [];
-      if (req.user!.role === "azienda" || req.user!.role === "admin") {
-        const userEmail = String(req.user!.email || "").trim().toLowerCase();
-        const { rows: pmRows } = await neonQuery(
-          `SELECT
-             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-             pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa, pm.disponibilita,
-             pm.immagine_url, pm.creato_il,
-             a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
-             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
-             az.telefono AS azienda_telefono,
-             az.whatsapp AS azienda_whatsapp,
-             az.zone AS azienda_zone,
-             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-             COALESCE(az.rating, 0) AS rating,
-             COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, owner_id
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE ($1 <> '' AND a.email IS NOT NULL AND LOWER(a.email) = $1)
-              OR az.owner_id::text = ANY($2::text[])
-              OR (cardinality($3::text[]) > 0 AND pm.azienda_id::text = ANY($3::text[]))
-           ORDER BY pm.creato_il DESC
-           LIMIT 300`,
-          [userEmail, scope.ownerIds, scope.aziendaIds]
-        );
-        pmItems = pmRows
-          .map((r) =>
-            mapProdottoMarketplaceRow({
-              ...r,
-              citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
-            })
-          )
-          .filter(Boolean);
-      }
-
       const seenIds = new Set<string>();
-      const combined = [...mercItems, ...pmItems]
+      const combined = mercItems
         .filter((item) => {
           const k = String(item?.id || "");
           if (!k || seenIds.has(k)) return false;
@@ -5665,7 +5650,6 @@ apiRouter.get("/annunci", async (req, res) => {
 
   if (isNeonConfigured()) {
     try {
-      const includeMarketplaceProducts = tipo !== "noleggio";
       const mercConditions: string[] = [
         `COALESCE(m.disponibile, true) = true`,
         `COALESCE(m.attivo, true) = true`,
@@ -5877,82 +5861,11 @@ apiRouter.get("/annunci", async (req, res) => {
         WHERE ${mercConditions.join(" AND ")}
       `;
 
-      const prodottiSelect = `
-        UNION ALL
-        SELECT
-          ('pm-' || pm.id::text) AS id,
-          (CASE
-            WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
-              THEN 'usato'
-            ELSE 'nuovo'
-          END)::text AS tipo,
-          pm.titolo::text AS titolo,
-          COALESCE(pm.descrizione, '')::text AS descrizione,
-          COALESCE(NULLIF(BTRIM(pm.categoria), ''), 'Vendita & Usato')::text AS categoria,
-          NULLIF(BTRIM(pm.sottocategoria), '')::text AS sottocategoria,
-          pm.categoria_id::int AS categoria_id,
-          pm.categoria_slug::text AS categoria_slug,
-          pm.categoria_path::text AS categoria_path,
-          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS comune,
-          COALESCE(NULLIF(BTRIM(a.citta), ''), NULLIF(BTRIM(az.zone[1]), ''), '')::text AS zona,
-          pm.prezzo::numeric AS prezzo,
-          'fisso'::text AS unita,
-          'fisso'::text AS unita_misura,
-          (CASE WHEN pm.prezzo IS NULL THEN 'chiedi_info' ELSE 'fisso' END)::text AS modalita_prezzo,
-          (pm.prezzo IS NULL) AS chiedi_info,
-          COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
-          (CASE
-            WHEN LOWER(COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')) = 'usato'
-              THEN 'Buono'
-            ELSE 'Nuovo'
-          END)::text AS stato,
-          COALESCE(NULLIF(BTRIM(pm.condizione), ''), NULLIF(BTRIM(pm.stato_prodotto), ''), 'nuovo')::text AS condizione,
-          NULL::numeric AS cauzione,
-          pm.immagine_url::text AS immagine_url,
-          '[]'::jsonb AS foto,
-          COALESCE(pm.disponibilita, TRUE) AS disponibile,
-          TRUE AS attivo,
-          FALSE AS venduto,
-          COALESCE(az.telefono, '')::text AS contatto_telefono,
-          COALESCE(az.telefono, '')::text AS azienda_telefono,
-          COALESCE(NULLIF(BTRIM(az.whatsapp), ''), az.telefono, '')::text AS telefono_whatsapp,
-          COALESCE(a.email, az.email, '')::text AS email_contatto,
-          COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-          COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '')::text AS azienda_nome,
-          COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-          FALSE AS venditore_privato,
-          1::int AS quantita,
-          'ritiro'::text AS consegna,
-          NULL::text AS negozio_slug,
-          NULL::text AS negozio_nome,
-          NULL::text AS negozio_logo_url,
-          'artigiano'::text AS negozio_tipo_venditore,
-          NULL::text AS negozio_citta,
-          NULL::text AS negozio_provincia,
-          COALESCE(a.email, az.email, '')::text AS azienda_email,
-          COALESCE(az.rating, 0)::numeric AS rating,
-          COALESCE(az.recensioni_count, 0)::int AS recensioni,
-          COALESCE(pm.creato_il, NOW()) AS created_at
-        FROM prodotti_marketplace pm
-        LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-        LEFT JOIN LATERAL (
-          SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
-          FROM aziende
-          WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-             OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-          ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
-          LIMIT 1
-        ) az ON TRUE
-        WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
-          AND COALESCE(az.suspended, FALSE) = FALSE
-      `;
-
       const whereOuter = outerConditions.length > 0 ? `WHERE ${outerConditions.join(" AND ")}` : "";
       const queryParams = [...params, limit + 1, offset];
-      const buildCombinedSql = (withShops: boolean, withMarketplace: boolean) => `
+      const buildCombinedSql = (withShops: boolean) => `
         SELECT * FROM (
           ${buildMercSelect(withShops)}
-          ${withMarketplace ? prodottiSelect : ""}
         ) combined
         ${whereOuter}
         ORDER BY created_at DESC
@@ -5973,7 +5886,7 @@ apiRouter.get("/annunci", async (req, res) => {
       const attempts: Array<{ branch: string; sql: string; args: any[]; raw: boolean }> = [
         {
           branch: includeShops ? "primary_with_shops" : "primary_legacy_no_shops",
-          sql: buildCombinedSql(includeShops, includeMarketplaceProducts),
+          sql: buildCombinedSql(includeShops),
           args: queryParams,
           raw: true,
         },
@@ -5981,21 +5894,13 @@ apiRouter.get("/annunci", async (req, res) => {
       if (includeShops) {
         attempts.push({
           branch: "fallback_no_shops",
-          sql: buildCombinedSql(false, includeMarketplaceProducts),
-          args: queryParams,
-          raw: true,
-        });
-      }
-      if (includeMarketplaceProducts) {
-        attempts.push({
-          branch: "fallback_mercatino_only",
-          sql: buildCombinedSql(false, false),
+          sql: buildCombinedSql(false),
           args: queryParams,
           raw: true,
         });
       }
 
-      // Fallback minimo diretto su mercatino (nessun JOIN negozi/aziende/prodotti_marketplace)
+      // Fallback minimo diretto su mercatino (fonte unica)
       const directWhere: string[] = [...mercConditions];
       const directParams: any[] = [];
       let dIdx = 1;
@@ -6064,7 +5969,7 @@ apiRouter.get("/annunci", async (req, res) => {
       const hasMore = rows.length > limit;
       const mappedItems = rows
         .slice(0, limit)
-        .map((r) => (String(r.id || "").startsWith("pm-") ? mapProdottoMarketplaceRow(r) : mapMercatinoRow(r, true)))
+        .map((r) => mapMercatinoRow(r, true))
         .filter(Boolean);
       const reqLang = resolveRequestTranslationLang({
         queryLang: req.query.lang ?? req.query.locale,
@@ -6527,11 +6432,8 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     const targetAzIdStr = String(targetAz?.id || requestedAzId || "").trim();
     const existingKeys = new Set<string>();
     if (targetAzIdStr) {
-      const [exPm, exMerc] = await Promise.all([
-        neonQuery(`SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`, [targetAzIdStr]).catch(() => ({ rows: [] as any[] })),
-        neonQuery(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [targetAzIdStr]).catch(() => ({ rows: [] as any[] })),
-      ]);
-      for (const r of [...exPm.rows, ...exMerc.rows]) {
+      const exMerc = await neonQuery(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [targetAzIdStr]).catch(() => ({ rows: [] as any[] }));
+      for (const r of exMerc.rows) {
         const k = normalizeDuplicateTitleKeyCore(r.titolo);
         if (k) existingKeys.add(k);
       }
@@ -6556,6 +6458,11 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
     }
 
     const catIdBySlug = await resolveProductCategoryIdMapExpress(itemsToInsert.map((p) => p.categoria_slug));
+    const bulkSchemaMeta = await getNeonSchemaMeta().catch(() => null);
+    const bulkOwnerId = String(targetAz?.owner_id || req.user!.id || "");
+    const bulkAzTel = String(targetAz?.telefono || "");
+    const bulkAzWhatsapp = String(targetAz?.whatsapp || bulkAzTel || "");
+    const bulkAzVerified = Boolean(targetAz?.verified);
 
     const result = await withNeonTransaction(async (client) => {
       let artigianoId = Number(b.artigiano_id || 0);
@@ -6573,7 +6480,8 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
       }
 
       let imported = 0;
-      const BATCH_SIZE = 200;
+      const BATCH_SIZE = 100;
+      const bulkCreatedAt = nowIso();
       for (let i = 0; i < itemsToInsert.length; i += BATCH_SIZE) {
         const batch = itemsToInsert.slice(i, i + BATCH_SIZE);
         const placeholders: string[] = [];
@@ -6581,32 +6489,55 @@ apiRouter.post("/annunci/bulk-csv", requireRoles("azienda", "admin"), async (req
         let idx = 1;
         for (const prod of batch) {
           const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
+          const dbId = adaptIdForColumn(bulkSchemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || newUuidOrHex();
+          const cond = prod.condizione === "usato" ? "usato" : "nuovo";
+          const statoLabel = cond === "usato" ? "Buono" : "Nuovo";
+          const hasPrice = prod.prezzo !== null && prod.prezzo !== undefined && Number.isFinite(Number(prod.prezzo));
+          const disp = prod.disponibilita !== false;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, $${idx++}, $${idx++}, '[]'::jsonb, $${idx++}::timestamptz)`
           );
           batchParams.push(
-            artigianoId,
-            targetAz?.id || (requestedAzId || null),
+            dbId,
+            cond,
             prod.titolo,
+            prod.descrizione || "",
             prod.categoria,
             prod.sottocategoria,
             catId,
             prod.categoria_slug,
             prod.categoria_path,
-            prod.condizione,
-            prod.stato_prodotto,
-            prod.descrizione,
-            prod.prezzo,
+            dittaCitta,
+            dittaCitta,
+            hasPrice ? Number(prod.prezzo) : null,
+            "fisso",
+            "fisso",
+            hasPrice ? "fisso" : "chiedi_info",
+            !hasPrice,
             Boolean(prod.iva_inclusa),
-            prod.disponibilita,
-            prod.immagine_url
+            statoLabel,
+            cond,
+            disp,
+            disp,
+            targetAzIdStr || null,
+            dittaNome,
+            bulkAzVerified,
+            bulkAzTel,
+            bulkAzTel,
+            bulkAzWhatsapp,
+            dittaEmail,
+            bulkOwnerId || null,
+            prod.immagine_url,
+            bulkCreatedAt
           );
         }
         await client.query(
-          `INSERT INTO prodotti_marketplace (
-             artigiano_id, azienda_id, titolo, categoria, sottocategoria,
-             categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-             descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+             venditore_privato, owner_id, immagine_url, foto, created_at
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );
@@ -6804,53 +6735,7 @@ apiRouter.get("/annunci/:annuncio_id", async (req, res) => {
     try {
       const rawId = String(req.params.annuncio_id || "").trim();
       if (rawId.startsWith("pm-")) {
-        const pmNumId = Number(rawId.slice(3));
-        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
-          res.status(404).json({ detail: "Annuncio non trovato" });
-          return;
-        }
-        const { rows: pmRows } = await neonQuery(
-          `SELECT
-             pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-             pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-             pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
-             pm.disponibilita, pm.immagine_url, pm.creato_il,
-             a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
-             COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-             COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
-             az.telefono AS azienda_telefono,
-             az.whatsapp AS azienda_whatsapp,
-             az.zone AS azienda_zone,
-             COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-             COALESCE(az.rating, 0) AS rating,
-             COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE pm.id = $1 AND COALESCE(az.suspended, FALSE) = FALSE
-           LIMIT 1`,
-          [pmNumId]
-        );
-        if (!pmRows[0]) {
-          res.status(404).json({ detail: "Annuncio non trovato" });
-          return;
-        }
-        const row = pmRows[0];
-        const mappedPm = mapProdottoMarketplaceRow({ ...row, citta: row.citta || (Array.isArray(row.azienda_zone) ? row.azienda_zone[0] : "") });
-        const reqLangPm = resolveRequestTranslationLang({
-          queryLang: req.query.lang ?? req.query.locale,
-          headerLang: req.headers["x-lang"],
-          cookieHeader: req.headers.cookie,
-        });
-        const outPm = mappedPm ? (await localizeListingItemsForRead([mappedPm as any], reqLangPm, neonQuery))[0] : mappedPm;
-        res.json(outPm);
+        res.status(404).json({ detail: "Annuncio non trovato" });
         return;
       }
 
@@ -6944,131 +6829,7 @@ apiRouter.put("/annunci/:annuncio_id", requireRoles("azienda", "privato", "admin
   if (isNeonConfigured()) {
     try {
       if (rawId.startsWith("pm-")) {
-        const pmNumId = Number(rawId.slice(3));
-        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const { rows: pmRows } = await neonQuery(
-          `SELECT pm.*, a.nome_ditta, COALESCE(a.email, az.email, '') AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.whatsapp AS az_whatsapp, az.owner_id AS az_owner_id,
-                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
-                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, email, telefono, whatsapp, owner_id, verified, verificata, is_verified, rating, recensioni_count
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE pm.id = $1
-           LIMIT 1`,
-          [pmNumId]
-        );
-        const curPm = pmRows[0];
-        if (!curPm) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const userEmail = String(req.user!.email || "").trim().toLowerCase();
-        const isOwner =
-          req.user!.role === "admin" ||
-          String(curPm.az_owner_id || "") === req.user!.id ||
-          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
-        if (!isOwner) {
-          res.status(403).json({ detail: "Permesso negato" });
-          return;
-        }
-
-        const nextCond =
-          b.condizione !== undefined || b.stato !== undefined || b.tipo !== undefined
-            ? normalizeProductCondizione(b.condizione ?? b.stato ?? b.tipo, "nuovo")
-            : normalizeProductCondizione(curPm.condizione ?? curPm.stato_prodotto, "nuovo");
-        const nextDisp =
-          b.attivo !== undefined
-            ? Boolean(b.attivo)
-            : b.disponibilita !== undefined
-              ? Boolean(b.disponibilita)
-              : Boolean(curPm.disponibilita !== false);
-
-        const catInput = b.categoria !== undefined ? String(b.categoria).trim() : curPm.categoria;
-        const subInput = b.sottocategoria !== undefined ? String(b.sottocategoria || "").trim() : curPm.sottocategoria;
-        const slugInput =
-          b.categoria_slug !== undefined
-            ? b.categoria_slug
-            : b.categoria === undefined && b.sottocategoria === undefined
-              ? curPm.categoria_slug
-              : "";
-        const catFields = buildResolvedAnnuncioCategoryFields(catInput, subInput, slugInput);
-        const nextCatId = catFields.categoria_slug
-          ? await resolveProductCategoryIdExpress(catFields.categoria_slug)
-          : null;
-
-        const nextIvaInclusa =
-          b.iva_inclusa !== undefined
-            ? normalizeIvaInclusaCore(b.iva_inclusa, false)
-            : normalizeIvaInclusaCore(curPm.iva_inclusa, false);
-        let nextTitoloPm = b.titolo !== undefined ? String(b.titolo).trim() : String(curPm.titolo || "").trim();
-        let nextDescPm = b.descrizione !== undefined ? String(b.descrizione).trim() : String(curPm.descrizione || "").trim();
-        const pmTextChanged = b.titolo !== undefined || b.descrizione !== undefined;
-        if (pmTextChanged) {
-          const pmTr = await translateListingToItalianSilently(nextTitoloPm, nextDescPm);
-          nextTitoloPm = pmTr.titolo;
-          nextDescPm = pmTr.descrizione;
-        }
-        const upd = await neonQuery(
-          `UPDATE prodotti_marketplace SET
-             titolo = $1,
-             descrizione = $2,
-             categoria = $3,
-             sottocategoria = $4,
-             categoria_id = $5,
-             categoria_slug = $6,
-             categoria_path = $7,
-             condizione = $8,
-             stato_prodotto = $9,
-             prezzo = $10,
-             iva_inclusa = $11,
-             disponibilita = $12
-           WHERE id = $13
-           RETURNING *`,
-          [
-            nextTitoloPm,
-            nextDescPm,
-            catFields.categoria || curPm.categoria,
-            catFields.sottocategoria,
-            nextCatId,
-            catFields.categoria_slug,
-            catFields.categoria_path,
-            nextCond,
-            nextCond,
-            b.prezzo !== undefined ? Number(b.prezzo) : Number(curPm.prezzo),
-            nextIvaInclusa,
-            nextDisp,
-            pmNumId,
-          ]
-        );
-        if (pmTextChanged) {
-          await invalidateListingTranslationsCache(neonQuery, `pm-${pmNumId}`);
-        }
-        res.json(
-          mapProdottoMarketplaceRow({
-            ...upd.rows[0],
-            nome_ditta: curPm.nome_ditta,
-            azienda_email: curPm.artigiano_email,
-            citta: curPm.citta,
-            azienda_id: curPm.azienda_id || curPm.az_id,
-            azienda_nome: curPm.az_nome,
-            azienda_telefono: curPm.az_telefono,
-            azienda_whatsapp: curPm.az_whatsapp,
-            azienda_verified: curPm.az_verified,
-            rating: curPm.rating,
-            recensioni: curPm.recensioni,
-          })
-        );
+        res.status(404).json({ detail: "Prodotto non trovato" });
         return;
       }
 
@@ -7327,39 +7088,7 @@ apiRouter.delete("/annunci/:annuncio_id", requireRoles("azienda", "privato", "ad
   if (isNeonConfigured()) {
     try {
       if (rawId.startsWith("pm-")) {
-        const pmNumId = Number(rawId.slice(3));
-        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const { rows: pmRows } = await neonQuery(
-          `SELECT pm.id, a.email AS artigiano_email, az.owner_id AS az_owner_id
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT owner_id FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC LIMIT 1
-           ) az ON TRUE
-           WHERE pm.id = $1 LIMIT 1`,
-          [pmNumId]
-        );
-        if (!pmRows[0]) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const userEmail = String(req.user!.email || "").trim().toLowerCase();
-        const isOwner =
-          req.user!.role === "admin" ||
-          String(pmRows[0].az_owner_id || "") === req.user!.id ||
-          (userEmail && String(pmRows[0].artigiano_email || "").trim().toLowerCase() === userEmail);
-        if (!isOwner) {
-          res.status(403).json({ detail: "Permesso negato" });
-          return;
-        }
-        await neonQuery(`DELETE FROM prodotti_marketplace WHERE id = $1`, [pmNumId]);
-        res.json({ ok: true });
+        res.status(404).json({ detail: "Prodotto non trovato" });
         return;
       }
 
@@ -7468,65 +7197,7 @@ apiRouter.post("/annunci/:annuncio_id/foto", requireRoles("azienda", "privato", 
   if (isNeonConfigured()) {
     try {
       if (annuncioId.startsWith("pm-")) {
-        const pmNumId = Number(annuncioId.slice(3));
-        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const { rows: pmRows } = await neonQuery(
-          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
-                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
-                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE pm.id = $1
-           LIMIT 1`,
-          [pmNumId]
-        );
-        const curPm = pmRows[0];
-        if (!curPm) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const userEmail = String(req.user!.email || "").trim().toLowerCase();
-        const isOwner =
-          req.user!.role === "admin" ||
-          String(curPm.az_owner_id || "") === req.user!.id ||
-          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
-        if (!isOwner) {
-          res.status(403).json({ detail: "Permesso negato" });
-          return;
-        }
-        const f = files[0];
-        const entry = await storeUploadedFilePersistent(req.user!.id, `annunci/${annuncioId}`, f.buffer, normalizedMimes[0], f.originalname, true);
-        const imageUrl = `/api/files/${entry.path}`;
-        const upd = await neonQuery(
-          `UPDATE prodotti_marketplace SET immagine_url = $1 WHERE id = $2 RETURNING *`,
-          [imageUrl, pmNumId]
-        );
-        res.json(
-          mapProdottoMarketplaceRow({
-            ...upd.rows[0],
-            nome_ditta: curPm.nome_ditta,
-            azienda_email: curPm.artigiano_email,
-            citta: curPm.citta,
-            azienda_id: curPm.azienda_id || curPm.az_id,
-            azienda_nome: curPm.az_nome,
-            azienda_telefono: curPm.az_telefono,
-            azienda_verified: curPm.az_verified,
-            rating: curPm.rating,
-            recensioni: curPm.recensioni,
-          })
-        );
+        res.status(404).json({ detail: "Prodotto non trovato" });
         return;
       }
 
@@ -7646,66 +7317,7 @@ apiRouter.delete("/annunci/:annuncio_id/foto/:foto_id", requireRoles("azienda", 
   if (isNeonConfigured()) {
     try {
       if (annuncioId.startsWith("pm-")) {
-        const pmNumId = Number(annuncioId.slice(3));
-        if (!Number.isInteger(pmNumId) || pmNumId <= 0) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const { rows: pmRows } = await neonQuery(
-          `SELECT pm.*, a.nome_ditta, a.email AS artigiano_email, a.citta,
-                  az.id AS az_id, az.nome AS az_nome, az.telefono AS az_telefono, az.owner_id AS az_owner_id,
-                  COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS az_verified,
-                  COALESCE(az.rating, 0) AS rating, COALESCE(az.recensioni_count, 0) AS recensioni
-           FROM prodotti_marketplace pm
-           LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-           LEFT JOIN LATERAL (
-             SELECT id, nome, telefono, owner_id, verified, verificata, is_verified, rating, recensioni_count
-             FROM aziende
-             WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-             ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, id DESC
-             LIMIT 1
-           ) az ON TRUE
-           WHERE pm.id = $1
-           LIMIT 1`,
-          [pmNumId]
-        );
-        const curPm = pmRows[0];
-        if (!curPm) {
-          res.status(404).json({ detail: "Prodotto non trovato" });
-          return;
-        }
-        const userEmail = String(req.user!.email || "").trim().toLowerCase();
-        const isOwner =
-          req.user!.role === "admin" ||
-          String(curPm.az_owner_id || "") === req.user!.id ||
-          (userEmail && String(curPm.artigiano_email || "").trim().toLowerCase() === userEmail);
-        if (!isOwner) {
-          res.status(403).json({ detail: "Permesso negato" });
-          return;
-        }
-        const imgUrl = String(curPm.immagine_url || "").trim();
-        if (imgUrl.startsWith("/api/files/")) {
-          await markFileDeletedPersistent(imgUrl.slice("/api/files/".length));
-        }
-        const upd = await neonQuery(
-          `UPDATE prodotti_marketplace SET immagine_url = NULL WHERE id = $1 RETURNING *`,
-          [pmNumId]
-        );
-        res.json(
-          mapProdottoMarketplaceRow({
-            ...upd.rows[0],
-            nome_ditta: curPm.nome_ditta,
-            azienda_email: curPm.artigiano_email,
-            citta: curPm.citta,
-            azienda_id: curPm.azienda_id || curPm.az_id,
-            azienda_nome: curPm.az_nome,
-            azienda_telefono: curPm.az_telefono,
-            azienda_verified: curPm.az_verified,
-            rating: curPm.rating,
-            recensioni: curPm.recensioni,
-          })
-        );
+        res.status(404).json({ detail: "Prodotto non trovato" });
         return;
       }
 
@@ -13481,20 +13093,17 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         );
       }
 
-      const existingPmKeys = new Set<string>();
-      const [exPmRes, exMercRes] = await Promise.all([
-        client.query(`SELECT titolo FROM prodotti_marketplace WHERE azienda_id::text = $1`, [aziendaId]).catch(() => ({ rows: [] as any[] })),
-        client.query(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [aziendaId]).catch(() => ({ rows: [] as any[] })),
-      ]);
-      for (const r of [...exPmRes.rows, ...exMercRes.rows]) {
+      const existingKeys = new Set<string>();
+      const exMercRes = await client.query(`SELECT titolo FROM mercatino WHERE azienda_id::text = $1`, [aziendaId]).catch(() => ({ rows: [] as any[] }));
+      for (const r of exMercRes.rows) {
         const k = normalizeDuplicateTitleKeyCore(r.titolo);
-        if (k) existingPmKeys.add(k);
+        if (k) existingKeys.add(k);
       }
       const uniqueProdotti: NormalizedMarketplaceProduct[] = [];
       for (const prod of prodottiNormalizzati) {
         const k = normalizeDuplicateTitleKeyCore(prod.titolo);
-        if (!k || existingPmKeys.has(k)) continue;
-        existingPmKeys.add(k);
+        if (!k || existingKeys.has(k)) continue;
+        existingKeys.add(k);
         if (prod.immagine_url) {
           prod.immagine_url =
             (await externalizeImageDataUrlExpress(prod.immagine_url, "admin", `noleggio/${aziendaId || "import"}`)) || null;
@@ -13504,7 +13113,7 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
 
       const catIdBySlug = await resolveProductCategoryIdMapExpress(uniqueProdotti.map((p) => p.categoria_slug));
       let prodottiImportati = 0;
-      const BATCH_SIZE = 200;
+      const BATCH_SIZE = 100;
       for (let i = 0; i < uniqueProdotti.length; i += BATCH_SIZE) {
         const batch = uniqueProdotti.slice(i, i + BATCH_SIZE);
         const placeholders: string[] = [];
@@ -13512,32 +13121,51 @@ apiRouter.post("/admin/import", requireAdminAccess, async (req, res) => {
         let idx = 1;
         for (const prod of batch) {
           const catId = prod.categoria_slug ? (catIdBySlug.get(prod.categoria_slug) ?? null) : null;
+          const dbId = adaptIdForColumn(schemaMeta, "mercatino", "id", null, { allowNull: false, generateIfEmpty: true }) || newUuidOrHex();
+          const cond = prod.condizione === "usato" ? "usato" : "nuovo";
+          const statoLabel = cond === "usato" ? "Buono" : "Nuovo";
+          const hasPrice = prod.prezzo !== null && prod.prezzo !== undefined && Number.isFinite(Number(prod.prezzo));
+          const disp = prod.disponibilita !== false;
           placeholders.push(
-            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++})`
+            `($${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, $${idx++}, FALSE, $${idx++}, $${idx++}, FALSE, '', '', '', $${idx++}, FALSE, $${idx++}, $${idx++}, '[]'::jsonb, $${idx++}::timestamptz)`
           );
           batchParams.push(
-            artigianoId,
-            aziendaId,
+            dbId,
+            cond,
             prod.titolo,
+            prod.descrizione || "",
             prod.categoria,
             prod.sottocategoria,
             catId,
             prod.categoria_slug,
             prod.categoria_path,
-            prod.condizione,
-            prod.stato_prodotto,
-            prod.descrizione,
-            prod.prezzo,
+            citta || "",
+            citta || "",
+            hasPrice ? Number(prod.prezzo) : null,
+            "fisso",
+            "fisso",
+            hasPrice ? "fisso" : "chiedi_info",
+            !hasPrice,
             Boolean(prod.iva_inclusa),
-            prod.disponibilita,
-            prod.immagine_url
+            statoLabel,
+            cond,
+            disp,
+            disp,
+            aziendaId,
+            nomeDitta,
+            email,
+            profileId,
+            prod.immagine_url,
+            now
           );
         }
         await client.query(
-          `INSERT INTO prodotti_marketplace (
-             artigiano_id, azienda_id, titolo, categoria, sottocategoria,
-             categoria_id, categoria_slug, categoria_path, condizione, stato_prodotto,
-             descrizione, prezzo, iva_inclusa, disponibilita, immagine_url
+          `INSERT INTO mercatino (
+             id, tipo, titolo, descrizione, categoria, sottocategoria,
+             categoria_id, categoria_slug, categoria_path, comune, zona,
+             prezzo, unita, unita_misura, modalita_prezzo, chiedi_info, iva_inclusa, stato, condizione, disponibile, attivo, venduto,
+             azienda_id, azienda_nome, azienda_verified, azienda_telefono, contatto_telefono, telefono_whatsapp, email_contatto,
+             venditore_privato, owner_id, immagine_url, foto, created_at
            ) VALUES ${placeholders.join(", ")}`,
           batchParams
         );
@@ -14005,70 +13633,8 @@ apiRouter.get("/negozi/:slug", async (req, res) => {
       }
       const mercItems = prodRows.map((r) => mapMercatinoRow(r, true));
 
-      let pmItems: any[] = [];
-      if (ownerAziendaIds.length > 0 || ownerAziendaEmails.length > 0) {
-        try {
-          const { rows: pmRows } = await neonQuery(
-            `SELECT
-               pm.id, pm.titolo, pm.descrizione, pm.categoria, pm.sottocategoria,
-               pm.categoria_id, pm.categoria_slug, pm.categoria_path,
-               pm.condizione, pm.stato_prodotto, pm.prezzo, COALESCE(pm.iva_inclusa, FALSE) AS iva_inclusa,
-               pm.disponibilita, pm.immagine_url, pm.creato_il,
-               a.nome_ditta, COALESCE(a.email, az.email, '') AS azienda_email, a.citta,
-               COALESCE(NULLIF(BTRIM(pm.azienda_id), ''), az.id::text) AS azienda_id,
-               COALESCE(NULLIF(BTRIM(az.nome), ''), a.nome_ditta, '') AS azienda_nome,
-               az.telefono AS azienda_telefono,
-               az.whatsapp AS azienda_whatsapp,
-               az.zone AS azienda_zone,
-               COALESCE(az.verified, az.verificata, az.is_verified, TRUE) AS azienda_verified,
-               COALESCE(az.rating, 0) AS rating,
-               COALESCE(az.recensioni_count, 0) AS recensioni
-             FROM prodotti_marketplace pm
-             LEFT JOIN artigiani a ON a.id = pm.artigiano_id
-             LEFT JOIN LATERAL (
-               SELECT id, nome, email, telefono, whatsapp, zone, verified, verificata, is_verified, rating, recensioni_count, suspended
-               FROM aziende
-               WHERE (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text)
-                  OR (a.email IS NOT NULL AND LOWER(email) = LOWER(a.email))
-               ORDER BY (pm.azienda_id IS NOT NULL AND id::text = pm.azienda_id::text) DESC, ${azOrderCreated} DESC
-               LIMIT 1
-             ) az ON TRUE
-             WHERE COALESCE(pm.disponibilita, TRUE) = TRUE
-               AND COALESCE(az.suspended, FALSE) = FALSE
-               AND (
-                 (cardinality($1::text[]) > 0 AND pm.azienda_id::text = ANY($1::text[]))
-                 OR (cardinality($1::text[]) > 0 AND az.id::text = ANY($1::text[]))
-                 OR (cardinality($2::text[]) > 0 AND a.email IS NOT NULL AND LOWER(BTRIM(a.email)) = ANY($2::text[]))
-               )
-             ORDER BY pm.creato_il DESC
-             LIMIT 200`,
-            [ownerAziendaIds, ownerAziendaEmails]
-          );
-          pmItems = pmRows
-            .map((r: any) => {
-              const mapped = mapProdottoMarketplaceRow({
-                ...r,
-                citta: r.citta || (Array.isArray(r.azienda_zone) ? r.azienda_zone[0] : ""),
-              });
-              if (!mapped) return null;
-              return {
-                ...mapped,
-                negozio_slug: shopMeta.slug || null,
-                negozio_nome: shopMeta.nome || null,
-                negozio_logo_url: shopMeta.logoUrl || null,
-                negozio_tipo_venditore: shopMeta.tipoVenditore,
-                negozio_citta: shopMeta.citta || null,
-                negozio_provincia: shopMeta.provincia || null,
-              };
-            })
-            .filter(Boolean);
-        } catch {
-          pmItems = [];
-        }
-      }
-
       const seenIds = new Set<string>();
-      const prodotti = [...mercItems, ...pmItems]
+      const prodotti = mercItems
         .filter((item) => {
           const k = String(item?.id || "");
           if (!k || seenIds.has(k)) return false;

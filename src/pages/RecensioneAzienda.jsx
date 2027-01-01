@@ -164,6 +164,9 @@ const COPY = {
             `La tua valutazione (${n}/5 stelle) è stata registrata correttamente su CasaLavoroPRO.`,
         verified: "Verificata",
         noLoginNote: "Nessun account richiesto. I tuoi dati di accesso non vengono mai richiesti.",
+        selfReviewTitle: "Autorecensione non consentita",
+        selfReviewBody:
+            "Non puoi lasciare una recensione alla tua stessa azienda. Usa un account cliente oppure condividi questo link con un tuo cliente.",
     },
     es: {
         backHome: "Volver al inicio",
@@ -201,6 +204,9 @@ const COPY = {
             `Tu valoración (${n}/5 estrellas) se ha registrado correctamente en CasaLavoroPRO.`,
         verified: "Verificada",
         noLoginNote: "No necesitas registrarte ni iniciar sesión.",
+        selfReviewTitle: "No puedes valorarte a ti mismo",
+        selfReviewBody:
+            "No puedes dejar una reseña a tu propia empresa. Usa una cuenta de cliente o comparte este enlace con un cliente.",
     },
     en: {
         backHome: "Back to home",
@@ -237,6 +243,9 @@ const COPY = {
             `Your rating (${n}/5 stars) has been recorded on CasaLavoroPRO.`,
         verified: "Verified",
         noLoginNote: "No account or login required.",
+        selfReviewTitle: "Self-review not allowed",
+        selfReviewBody:
+            "You cannot leave a review for your own company. Use a customer account or share this link with a client.",
     },
     pt: {
         backHome: "Voltar ao início",
@@ -273,6 +282,9 @@ const COPY = {
             `A sua avaliação (${n}/5 estrelas) foi registada corretamente no CasaLavoroPRO.`,
         verified: "Verificada",
         noLoginNote: "Não é necessário criar conta nem iniciar sessão.",
+        selfReviewTitle: "Autoavaliação não permitida",
+        selfReviewBody:
+            "Não pode deixar uma avaliação na sua própria empresa. Use uma conta de cliente ou partilhe este link com um cliente.",
     },
     fr: {
         backHome: "Retour à l'accueil",
@@ -309,6 +321,9 @@ const COPY = {
             `Votre note (${n}/5 étoiles) a bien été enregistrée sur CasaLavoroPRO.`,
         verified: "Vérifiée",
         noLoginNote: "Aucun compte ni connexion requis.",
+        selfReviewTitle: "Auto-évaluation non autorisée",
+        selfReviewBody:
+            "Vous ne pouvez pas laisser d'avis sur votre propre entreprise. Utilisez un compte client ou partagez ce lien avec un client.",
     },
     de: {
         backHome: "Zur Startseite",
@@ -346,6 +361,9 @@ const COPY = {
             `Ihre Bewertung (${n}/5 Sterne) wurde erfolgreich auf CasaLavoroPRO gespeichert.`,
         verified: "Verifiziert",
         noLoginNote: "Kein Konto und keine Anmeldung erforderlich.",
+        selfReviewTitle: "Eigenbewertung nicht erlaubt",
+        selfReviewBody:
+            "Sie können Ihr eigenes Unternehmen nicht selbst bewerten. Nutzen Sie ein Kundenkonto oder teilen Sie diesen Link mit einem Kunden.",
     },
 };
 
@@ -358,6 +376,9 @@ function resolveNeutralErrorCopy(copy, reason) {
     }
     if (reason === "revoked") {
         return { title: copy.revokedTitle, body: copy.revokedBody };
+    }
+    if (reason === "self_review") {
+        return { title: copy.selfReviewTitle, body: copy.selfReviewBody };
     }
     return { title: copy.invalidTitle, body: copy.invalidGeneric };
 }
@@ -409,6 +430,14 @@ export default function RecensioneAzienda() {
                 .then(({ data }) => {
                     if (!alive) return;
                     if (data?.valid && data?.azienda?.id) {
+                        if (data?.is_self_review || data?.reason === "self_review") {
+                            setErrorState({
+                                title: copy.selfReviewTitle,
+                                body: String(data?.detail || copy.selfReviewBody),
+                            });
+                            setCompany(null);
+                            return;
+                        }
                         setCompany(data.azienda);
                         if (data?.invite?.recipient_name) {
                             setAuthorName((prev) => prev || String(data.invite.recipient_name));
@@ -504,7 +533,12 @@ export default function RecensioneAzienda() {
         } catch (err) {
             const status = err?.response?.status;
             const reason = err?.response?.data?.reason;
-            if (status === 410 || status === 404 || reason === "already_used" || reason === "expired" || reason === "revoked") {
+            if (reason === "self_review" || status === 403) {
+                const msg = sanitizePublicErrorMessage(err?.response?.data?.detail, copy.selfReviewBody);
+                setErrorState({ title: copy.selfReviewTitle, body: msg });
+                setCompany(null);
+                toast.error(msg);
+            } else if (status === 410 || status === 404 || reason === "already_used" || reason === "expired" || reason === "revoked") {
                 setErrorState(resolveNeutralErrorCopy(copy, reason));
                 setCompany(null);
             } else {

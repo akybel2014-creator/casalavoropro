@@ -15,7 +15,7 @@ function ShopLogo({ name, logoUrl }) {
             <img
                 src={resolved}
                 alt={name}
-                className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl border border-white/15 bg-[#070B14] object-cover shrink-0 shadow-lg"
+                className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl border border-white/15 bg-navy object-cover shrink-0 shadow-lg"
             />
         );
     }
@@ -23,7 +23,7 @@ function ShopLogo({ name, logoUrl }) {
     return (
         <div
             aria-hidden="true"
-            className="flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center rounded-2xl border border-[#FF6A00]/30 bg-[#FF6A00]/15 font-display text-3xl sm:text-4xl font-black text-[#FF6A00] shadow-lg"
+            className="flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center rounded-2xl border border-brand/30 bg-brand/15 font-display text-3xl sm:text-4xl font-black text-brand shadow-lg"
         >
             {initial}
         </div>
@@ -140,8 +140,8 @@ export default function NegozioPubblico() {
 
     if (loading) {
         return (
-            <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 flex items-center justify-center text-slate-300">
-                <Loader2 className="h-6 w-6 animate-spin text-[#FF6A00] mr-2.5" aria-hidden="true" />
+            <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24 flex items-center justify-center text-slate-300">
+                <Loader2 className="h-6 w-6 animate-spin text-brand mr-2.5" aria-hidden="true" />
                 <span>{t?.common?.loading || "Caricamento…"}</span>
             </div>
         );
@@ -149,8 +149,8 @@ export default function NegozioPubblico() {
 
     if (!negozio || error === "not_found") {
         return (
-            <div className="min-h-screen bg-[#070B14] px-4 pt-32 pb-24 flex items-center justify-center">
-                <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#101726] p-8 text-center text-[#F8FAFC] shadow-2xl">
+            <div className="min-h-screen bg-navy grid-pattern px-4 pt-32 pb-24 flex items-center justify-center">
+                <div className="w-full max-w-md rounded-2xl border border-white/10 bg-navy-700/60 p-8 text-center text-[#F8FAFC] shadow-2xl">
                     <div className="mx-auto mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-white/5 text-slate-400">
                         <Store className="h-6 w-6" aria-hidden="true" />
                     </div>
@@ -158,7 +158,7 @@ export default function NegozioPubblico() {
                     <p className="mt-2 text-sm text-slate-400">{error && error !== "not_found" ? error : sm.publicNotFoundBody}</p>
                     <Link
                         to={localizePath("/marketplace")}
-                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6A00] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#e55f00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                     >
                         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                         {sm.backToMarketplace}
@@ -185,18 +185,18 @@ export default function NegozioPubblico() {
             : `${prodotti.length} ${sm.publicProductsCountPlural}`;
 
     return (
-        <div className="min-h-screen bg-[#070B14] text-[#F8FAFC] pt-28 sm:pt-32 pb-24" data-testid="negozio-pubblico-page">
+        <div className="min-h-screen bg-navy grid-pattern text-[#F8FAFC] pt-28 sm:pt-32 pb-24" data-testid="negozio-pubblico-page">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                 <Link
                     to={localizePath("/marketplace")}
-                    className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 transition-colors hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] rounded-lg px-1 py-0.5"
+                    className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 transition-colors hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-lg px-1 py-0.5"
                 >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                     {sm.backToMarketplace}
                 </Link>
 
                 {/* Header vetrina */}
-                <section className="rounded-3xl border border-white/10 bg-[#101726] p-6 sm:p-8 shadow-2xl">
+                <section className="rounded-3xl border border-white/10 bg-navy-700/60 p-6 sm:p-8 shadow-2xl">
                     <div className="flex flex-col sm:flex-row sm:items-start gap-5 sm:gap-6">
                         <ShopLogo name={negozio.nome} logoUrl={negozio.logo_url} />
 
@@ -208,7 +208,7 @@ export default function NegozioPubblico() {
                                 <span
                                     className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
                                         isArtigiano
-                                            ? "border-[#10B981]/30 bg-[#10B981]/15 text-[#10B981]"
+                                            ? "border-brand/40 bg-brand/15 text-brand"
                                             : "border-white/15 bg-white/5 text-slate-200"
                                     }`}
                                 >
@@ -218,7 +218,7 @@ export default function NegozioPubblico() {
 
                             {hasRagioneSociale && (
                                 <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-300">
-                                    <Building2 className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
+                                    <Building2 className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
                                     {negozio.ragione_sociale}
                                 </p>
                             )}
@@ -226,23 +226,23 @@ export default function NegozioPubblico() {
                             <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-300">
                                 {zoneLabel && (
                                     <span className="inline-flex items-center gap-1.5">
-                                        <MapPin className="h-4 w-4 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        <MapPin className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
                                         {zoneLabel}
                                     </span>
                                 )}
                                 <span className="inline-flex items-center gap-1.5 text-slate-400">
-                                    <Package className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
+                                    <Package className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
                                     {countLabel}
                                 </span>
                                 {negozio.ritiro_mano !== false && (
                                     <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-200">
-                                        <Check className="h-3.5 w-3.5 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        <Check className="h-3.5 w-3.5 text-brand shrink-0" aria-hidden="true" />
                                         Ritiro a mano
                                     </span>
                                 )}
                                 {negozio.spedizione && (
                                     <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-200">
-                                        <Truck className="h-3.5 w-3.5 text-[#FF6A00] shrink-0" aria-hidden="true" />
+                                        <Truck className="h-3.5 w-3.5 text-brand shrink-0" aria-hidden="true" />
                                         Spedizione
                                     </span>
                                 )}
@@ -261,7 +261,7 @@ export default function NegozioPubblico() {
                                             href={waHref}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="inline-flex items-center gap-2 rounded-xl bg-[#FF6A00] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#e55f00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                            className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                                         >
                                             <MessageCircle className="h-4 w-4" aria-hidden="true" />
                                             {sm.contactWhatsApp}
@@ -270,7 +270,7 @@ export default function NegozioPubblico() {
                                     {negozio.telefono && (
                                         <a
                                             href={`tel:${negozio.telefono.replace(/\s/g, "")}`}
-                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/50 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-brand/50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                                         >
                                             <Phone className="h-4 w-4" aria-hidden="true" />
                                             {sm.contactCall}
@@ -279,7 +279,7 @@ export default function NegozioPubblico() {
                                     {negozio.email_contatto && (
                                         <a
                                             href={`mailto:${negozio.email_contatto}`}
-                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-[#FF6A00]/50 hover:text-[#FF6A00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-[#F8FAFC] transition-colors hover:border-brand/50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                                         >
                                             <Mail className="h-4 w-4" aria-hidden="true" />
                                             {sm.contactEmail}
@@ -288,7 +288,7 @@ export default function NegozioPubblico() {
                                     {safeAziendaId && (
                                         <Link
                                             to={localizePath(`/aziende/${encodeURIComponent(safeAziendaId)}`)}
-                                            className="inline-flex items-center gap-2 rounded-xl border border-[#10B981]/35 bg-[#10B981]/10 px-4 py-2 text-sm font-semibold text-[#10B981] transition-colors hover:bg-[#10B981]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101726]"
+                                            className="inline-flex items-center gap-2 rounded-xl border border-brand/40 bg-brand/15 px-4 py-2 text-sm font-semibold text-brand transition-colors hover:bg-brand/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-navy-700"
                                         >
                                             <Building2 className="h-4 w-4" aria-hidden="true" />
                                             Scheda aziendale
@@ -303,7 +303,7 @@ export default function NegozioPubblico() {
                 {/* Griglia prodotti */}
                 <section className="mt-10">
                     {prodotti.length === 0 ? (
-                        <div className="rounded-2xl border border-white/10 bg-[#101726] p-12 text-center">
+                        <div className="rounded-2xl border border-white/10 bg-navy-700/60 p-12 text-center">
                             <Package className="mx-auto h-10 w-10 text-slate-500" aria-hidden="true" />
                             <p className="mt-3 text-sm text-slate-300">{sm.publicEmptyProducts}</p>
                         </div>

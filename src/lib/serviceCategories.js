@@ -1552,30 +1552,64 @@ export function buildQuickMailtoUrl(email, toolTitle, tipo = "noleggio") {
     return `mailto:${cleanEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+export function resolveShareOrigin(origin = "") {
+    const explicit = String(origin || "").trim();
+    if (explicit) return explicit.replace(/\/+$/, "");
+    if (typeof window !== "undefined" && window.location?.origin) {
+        const current = window.location.origin.replace(/\/+$/, "");
+        if (/^https?:\/\/[a-z0-9.-]*pages\.dev$/i.test(current)) {
+            return "https://casalavoropro.com";
+        }
+        return current;
+    }
+    return "https://casalavoropro.com";
+}
+
+export function buildPlatformReviewPageUrl(origin = "") {
+    return `${resolveShareOrigin(origin)}/?recensione-piattaforma=1#recensione-piattaforma`;
+}
+
+export function buildPlatformReviewShareWhatsAppUrl(origin = "") {
+    const reviewUrl = buildPlatformReviewPageUrl(origin);
+    const text = `Ciao! Se hai usato CasaLavoroPRO, puoi lasciare una breve recensione sulla piattaforma cliccando qui: ${reviewUrl}\nGrazie per il tuo supporto!`;
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
 export function buildCompanyReviewPageUrl(aziendaId, origin = "") {
     const cleanId = String(aziendaId || "").trim();
-    const base =
-        String(origin || "").trim() ||
-        (typeof window !== "undefined" ? window.location.origin : "https://casalavoropro.pages.dev");
-    if (!cleanId) return `${base.replace(/\/+$/, "")}/recensione`;
-    return `${base.replace(/\/+$/, "")}/recensione?azienda=${encodeURIComponent(cleanId)}`;
+    const base = resolveShareOrigin(origin);
+    if (!cleanId) return buildPlatformReviewPageUrl(base);
+    return `${base}/recensione?azienda=${encodeURIComponent(cleanId)}`;
+}
+
+export function buildCompanyClientReviewWhatsAppUrl(azienda, reviewUrl = "", phone = "", origin = "") {
+    const digits = normalizeItalianPhoneForWhatsApp(phone);
+    const nome = String(azienda?.nome || "la nostra azienda").trim();
+    const targetUrl = String(reviewUrl || "").trim() || buildCompanyReviewPageUrl(azienda?.id, origin);
+    const text = `Ciao, grazie per aver scelto ${nome}. Puoi lasciare una breve recensione sul lavoro svolto cliccando qui: ${targetUrl}\nGrazie per il tuo tempo!`;
+    if (digits) {
+        return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+    }
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 export function buildReviewRequestWhatsAppUrl(azienda, origin = "") {
     const digits = normalizeItalianPhoneForWhatsApp(azienda?.whatsapp || azienda?.telefono || "");
-    if (!digits) return "";
     const nome = String(azienda?.nome || "artigiano").trim();
-    const reviewUrl = buildCompanyReviewPageUrl(azienda?.id, origin);
+    const reviewUrl = buildPlatformReviewPageUrl(origin);
     const text = `Ciao ${nome}, siamo lo staff di CasaLavoroPRO. Se hai avuto una buona esperienza sulla nostra piattaforma, puoi lasciarci una breve recensione cliccando qui: ${reviewUrl}\nGrazie per il tuo supporto!`;
-    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+    if (digits) {
+        return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+    }
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 export function buildReviewRequestMailtoUrl(azienda, origin = "") {
     const email = String(azienda?.email || azienda?.pec || "").trim();
     if (!email || !email.includes("@")) return "";
     const nome = String(azienda?.nome || "artigiano").trim();
-    const reviewUrl = buildCompanyReviewPageUrl(azienda?.id, origin);
-    const subject = `CasaLavoroPRO - Richiesta recensione per ${nome}`;
+    const reviewUrl = buildPlatformReviewPageUrl(origin);
+    const subject = `CasaLavoroPRO - Lascia una recensione sulla piattaforma`;
     const body = `Ciao ${nome},\n\nsiamo lo staff di CasaLavoroPRO. Se hai avuto una buona esperienza sulla nostra piattaforma, puoi lasciarci una breve recensione aprendo questo link:\n${reviewUrl}\n\nGrazie per la collaborazione!\nStaff CasaLavoroPRO`;
     return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

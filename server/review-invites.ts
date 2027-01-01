@@ -1388,7 +1388,8 @@ export async function handlePublicSubmitReviewInvite(
  */
 export async function handlePublicVerifyCompanyForReview(
   queryFn: ReviewInviteQueryFn,
-  aziendaId: string
+  aziendaId: string,
+  opts?: { authedUser?: ReviewInviteActor | null }
 ): Promise<ReviewInviteHttpResult> {
   const cleanId = String(aziendaId || "").trim();
   if (!cleanId) {
@@ -1423,10 +1424,18 @@ export async function handlePublicVerifyCompanyForReview(
         },
       };
     }
+    const isSelfReview = isSelfReviewForCompany(resolved.company, opts?.authedUser);
     return {
       status: 200,
       body: {
         registered: true,
+        ...(isSelfReview
+          ? {
+              is_self_review: true,
+              reason: "self_review",
+              detail: SELF_REVIEW_ERROR_MESSAGE,
+            }
+          : {}),
         azienda: {
           id: resolved.company.id,
           nome: resolved.company.nome,

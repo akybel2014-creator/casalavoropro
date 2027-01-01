@@ -686,11 +686,18 @@ export default function Hero() {
                     </div>
                 </div>
 
-                <LazySection minHeight={132} rootMargin="300px">
+                {searchParams.get("recensione-piattaforma") === "1" ||
+                (typeof window !== "undefined" && window.location.hash === "#recensione-piattaforma") ? (
                     <Suspense fallback={null}>
                         <PlatformReviewBox />
                     </Suspense>
-                </LazySection>
+                ) : (
+                    <LazySection minHeight={132} rootMargin="300px">
+                        <Suspense fallback={null}>
+                            <PlatformReviewBox />
+                        </Suspense>
+                    </LazySection>
+                )}
             </div>
         </section>
     );

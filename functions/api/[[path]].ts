@@ -2090,7 +2090,10 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
           url.searchParams.get("aziendaId") ||
           ""
       ).trim();
-      const result = await handlePublicVerifyCompanyForReview(edgeQuery, azId);
+      const authedActor = await getAuthedUser(req, url).catch(() => null);
+      const result = await handlePublicVerifyCompanyForReview(edgeQuery, azId, {
+        authedUser: authedActor ? { id: authedActor.id, email: authedActor.email } : null,
+      });
       return jsonRes(result.body, result.status, new Headers({ "Cache-Control": "no-store" }));
     }
 

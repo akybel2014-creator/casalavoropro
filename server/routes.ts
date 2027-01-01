@@ -1689,7 +1689,7 @@ apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
   if (isNeonConfigured()) {
     try {
       const azRes = await neonQuery(
-        `SELECT id, nome, zone, logo_url, foto, is_verified, verificata, verified, rating, recensioni_count, suspended, attivo
+        `SELECT id, nome, owner_id, email, zone, logo_url, foto, is_verified, verificata, verified, rating, recensioni_count, suspended, attivo
          FROM aziende
          WHERE id::text = $1
          LIMIT 1`,
@@ -1707,8 +1707,20 @@ apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
         }
         const mapped = mapAziendaRow(az, true)!;
         const safeLogo = resolveSafeCompanyLogo(az, mapped);
+        const authedActor = getUserFromRequest(req);
+        const isSelfReview = isSelfReviewForCompany(
+          { id: mapped.id, owner_id: az.owner_id, email: az.email },
+          authedActor
+        );
         res.json({
           registered: true,
+          ...(isSelfReview
+            ? {
+                is_self_review: true,
+                reason: "self_review",
+                detail: SELF_REVIEW_ERROR_MESSAGE,
+              }
+            : {}),
           azienda: {
             id: mapped.id,
             nome: mapped.nome,
@@ -1737,8 +1749,20 @@ apiRouter.get("/recensioni/verifica-azienda", async (req, res) => {
             const fallbackAz = mapProfiloToAziendaFallback(prof);
             if (fallbackAz) {
               const safeLogo = resolveSafeCompanyLogo(prof, fallbackAz);
+              const authedActor = getUserFromRequest(req);
+              const isSelfReview = isSelfReviewForCompany(
+                { id: fallbackAz.id, owner_id: prof.id, email: prof.email },
+                authedActor
+              );
               res.json({
                 registered: true,
+                ...(isSelfReview
+                  ? {
+                      is_self_review: true,
+                      reason: "self_review",
+                      detail: SELF_REVIEW_ERROR_MESSAGE,
+                    }
+                  : {}),
                 azienda: {
                   id: fallbackAz.id,
                   nome: fallbackAz.nome,
@@ -10383,7 +10407,7 @@ apiRouter.post("/admin/aziende/:azienda_id/send-review-request", requireAdminAcc
   const aziendaId = String(req.params.azienda_id || "").trim();
   const b = req.body || {};
   const origin = resolveBaseAppOrigin(getRequestOriginForEmail(req));
-  const reviewUrl = `${origin.replace(/\/+$/, "")}/recensione?azienda=${encodeURIComponent(aziendaId)}`;
+  const reviewUrl = `${origin.replace(/\/+$/, "")}/?recensione-piattaforma=1#recensione-piattaforma`;
 
   if (isNeonConfigured()) {
     try {

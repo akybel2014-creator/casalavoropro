@@ -32,6 +32,7 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
+import { buildPlatformReviewPageUrl, normalizeItalianPhoneForWhatsApp } from "@/lib/serviceCategories";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -316,19 +317,25 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
     };
 
     const composedReviewWaMessage = useMemo(() => {
-        if (!reviewLinkData) return "";
+        const targetLink = String(reviewLinkData?.review_url || "").trim() || buildPlatformReviewPageUrl();
         return buildPlatformReviewWhatsappMessage(reviewWaTemplate, {
-            nome: getPrivatoFirstName(reviewLinkModal, reviewLinkData.author_name),
-            link: reviewLinkData.review_url || "",
+            nome: getPrivatoFirstName(reviewLinkModal, reviewLinkData?.author_name),
+            link: targetLink,
         });
     }, [reviewWaTemplate, reviewLinkModal, reviewLinkData]);
 
     const composedReviewWaUrl = useMemo(() => {
-        if (!reviewLinkData || !composedReviewWaMessage) return "";
-        const rawBase = String(reviewLinkData.whatsapp_url || "").split("?")[0].trim();
-        const base = rawBase.startsWith("https://wa.me/") ? rawBase : "https://wa.me/";
-        return `${base}?text=${encodeURIComponent(composedReviewWaMessage)}`;
-    }, [reviewLinkData, composedReviewWaMessage]);
+        const msg = composedReviewWaMessage || `Lascia una recensione su CasaLavoroPRO: ${buildPlatformReviewPageUrl()}`;
+        const rawBase = String(reviewLinkData?.whatsapp_url || "").split("?")[0].trim();
+        let base = rawBase.startsWith("https://wa.me/") ? rawBase : "";
+        if (!base) {
+            const digits = normalizeItalianPhoneForWhatsApp(
+                reviewLinkData?.recipient_phone || reviewLinkModal?.telefono || ""
+            );
+            base = digits ? `https://wa.me/${digits}` : "https://wa.me/";
+        }
+        return `${base}?text=${encodeURIComponent(msg)}`;
+    }, [reviewLinkData, reviewLinkModal, composedReviewWaMessage]);
 
     const composedReviewMailtoUrl = useMemo(() => {
         const email = String(reviewLinkData?.recipient_email || reviewLinkModal?.email || "").trim();
@@ -1585,15 +1592,33 @@ export default function AdminPrivatiPanel({ authorized, adminHeaders, onUnauthor
                         ) : reviewLinkError ? (
                             <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-200 space-y-3">
                                 <p>{reviewLinkError}</p>
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleOpenReviewLink(reviewLinkModal)}
-                                    className="rounded-xl border-red-400/40 text-red-200 hover:bg-red-500/20 text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
-                                >
-                                    <RefreshCw className="h-3.5 w-3.5" /> Riprova
-                                </Button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleOpenReviewLink(reviewLinkModal)}
+                                        className="rounded-xl border-red-400/40 text-red-200 hover:bg-red-500/20 text-xs gap-1.5 focus-visible:ring-2 focus-visible:ring-brand"
+                                    >
+                                        <RefreshCw className="h-3.5 w-3.5" /> Riprova
+                                    </Button>
+                                    <Button
+                                        asChild
+                                        size="sm"
+                                        variant="outline"
+                                        className="rounded-xl border-white/15 text-slate-100 hover:border-brand/50 hover:text-brand text-xs gap-1.5"
+                                    >
+                                        <a
+                                            href={composedReviewWaUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="privato-review-link-whatsapp-fallback"
+                                        >
+                                            <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                            WhatsApp (link piattaforma)
+                                        </a>
+                                    </Button>
+                                </div>
                             </div>
                         ) : reviewLinkData ? (
                             <div className="space-y-4">

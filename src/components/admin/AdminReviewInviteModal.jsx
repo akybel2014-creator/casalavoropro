@@ -14,6 +14,7 @@ import {
     X,
 } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
+import { buildCompanyReviewPageUrl } from "@/lib/serviceCategories";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -187,7 +188,11 @@ export default function AdminReviewInviteModal({
         );
     }, [locale, companyName, recipientName, hasCustomEdit]);
 
-    const previewReviewUrl = createdResult?.review_url || SAMPLE_REVIEW_URL;
+    const fallbackCompanyReviewUrl = useMemo(
+        () => buildCompanyReviewPageUrl(companyId, CANONICAL_SITE_ORIGIN),
+        [companyId]
+    );
+    const previewReviewUrl = createdResult?.review_url || fallbackCompanyReviewUrl || SAMPLE_REVIEW_URL;
     const composedPreviewMessage = useMemo(
         () => composeInviteMessage(customMessage, previewReviewUrl),
         [customMessage, previewReviewUrl]
@@ -270,6 +275,80 @@ export default function AdminReviewInviteModal({
         }
     };
 
+    const handleOpenWhatsAppWithFallback = async () => {
+        const currentWaBase = extractWhatsAppBase(phone, createdResult?.whatsapp_url);
+        const buildWaHref = (msgText, baseOverride) => {
+            const safeBase = baseOverride || currentWaBase || "https://wa.me/";
+            return `${safeBase}?text=${encodeURIComponent(msgText)}`;
+        };
+
+        if (createdResult?.review_url) {
+            const directHref = buildWaHref(composedFinalMessage);
+            const opened = window.open(directHref, "_blank", "noopener,noreferrer");
+            if (!opened) {
+                toast.info("Popup bloccato dal browser: usa il link \"Apri su WhatsApp\" qui sotto.");
+            }
+            return;
+        }
+
+        const draftFallbackHref = buildWaHref(composedPreviewMessage);
+        const popup = window.open("about:blank", "_blank");
+        if (popup) {
+            try {
+                popup.opener = null;
+            } catch {
+                // ignore cross-origin restriction
+            }
+        }
+
+        let targetHref = draftFallbackHref;
+        if (consentVerified && !creating) {
+            setCreating(true);
+            try {
+                const { data } = await api.post(
+                    `/admin/aziende/${encodeURIComponent(companyId)}/review-invites`,
+                    {
+                        locale,
+                        recipient_name: recipientName.trim() || undefined,
+                        phone: phone.trim() || undefined,
+                        expires_in_days: Number(expiresInDays),
+                        max_uses: Number(maxUses),
+                        consent_verified: true,
+                    },
+                    { headers: adminHeaders() }
+                );
+                const normalized = normalizeInviteShareResult(data);
+                setCreatedResult(normalized);
+                const finalMsg = composeInviteMessage(customMessage, normalized.review_url);
+                const generatedBase = extractWhatsAppBase(phone, normalized.whatsapp_url);
+                targetHref = buildWaHref(finalMsg, generatedBase);
+                toast.success("Link diretto generato: apertura WhatsApp…");
+                loadInvites();
+            } catch (err) {
+                if (err?.response?.status === 401 || err?.response?.status === 403) {
+                    await onUnauthorized?.(err);
+                }
+                toast.info("Apertura WhatsApp con link scheda azienda (token non ancora generato).");
+            } finally {
+                setCreating(false);
+            }
+        }
+
+        if (popup && !popup.closed) {
+            popup.location.href = targetHref;
+        } else {
+            const opened = window.open(targetHref, "_blank", "noopener,noreferrer");
+            if (!opened) {
+                toast.info("Popup bloccato dal browser: clicca di nuovo per aprire WhatsApp.", {
+                    action: {
+                        label: "Apri WhatsApp",
+                        onClick: () => window.open(targetHref, "_blank", "noopener,noreferrer"),
+                    },
+                });
+            }
+        }
+    };
+
     const safeReviewUrl = getSafeExternalUrl(createdResult?.review_url);
     const activeMessageForShare = createdResult?.review_url ? composedFinalMessage : composedPreviewMessage;
     const encodedActiveMessage = encodeURIComponent(activeMessageForShare);
@@ -307,6 +386,9 @@ export default function AdminReviewInviteModal({
                 </div>
 
                 <div className="p-6 space-y-6">
+                    <div className="rounded-2xl border border-brand/35 bg-brand/10 px-4 py-3 text-xs text-slate-100 leading-relaxed">
+                        <strong className="text-brand">Solo per clienti esterni:</strong> invia questo link al cliente che ha ricevuto il lavoro per recensire <strong>{company.nome}</strong>. Non aprirlo per inviare la recensione con l&apos;account dell&apos;azienda (altrimenti verrà bloccato con errore 403 autorecensione).
+                    </div>
                     <form onSubmit={handleGenerate} className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-1.5">
@@ -456,19 +538,31 @@ export default function AdminReviewInviteModal({
                             </span>
                         </label>
 
-                        <Button
-                            type="submit"
-                            disabled={creating || !consentVerified}
-                            data-testid="admin-review-invite-generate-button"
-                            className="w-full h-10 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold gap-2"
-                        >
-                            {creating ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                                <Sparkles className="h-4 w-4" />
-                            )}
-                            {creating ? "Generazione…" : "Genera link e messaggio"}
-                        </Button>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <Button
+                                type="submit"
+                                disabled={creating || !consentVerified}
+                                data-testid="admin-review-invite-generate-button"
+                                className="w-full h-10 rounded-xl bg-brand hover:bg-brand-dark text-white font-semibold gap-2"
+                            >
+                                {creating ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                    <Sparkles className="h-4 w-4" />
+                                )}
+                                {creating ? "Generazione…" : "Genera link e messaggio"}
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={handleOpenWhatsAppWithFallback}
+                                disabled={creating}
+                                data-testid="admin-review-invite-whatsapp-primary"
+                                className="w-full h-10 rounded-xl border border-white/15 bg-navy text-slate-100 hover:border-brand/50 hover:text-brand font-semibold gap-2"
+                            >
+                                <MessageCircle className="h-4 w-4 text-brand" />
+                                Apri su WhatsApp
+                            </Button>
+                        </div>
                     </form>
 
                     {createdResult && (
@@ -525,7 +619,7 @@ export default function AdminReviewInviteModal({
                                             className="inline-flex items-center justify-center rounded-xl border border-brand/40 bg-brand/15 hover:bg-brand/25 text-brand text-xs font-semibold px-3 h-8 gap-1.5 transition-colors"
                                         >
                                             <ExternalLink className="h-3.5 w-3.5" />
-                                            Apri in nuova scheda (test)
+                                            Anteprima link (non inviare come azienda)
                                         </a>
                                     )}
                                     <Button

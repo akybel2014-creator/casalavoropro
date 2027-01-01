@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Loader2, Lock, LogIn, MessageSquarePlus, ShieldCheck, Star, UserPlus } from "lucide-react";
 import { api, formatApiError } from "@/lib/api";
@@ -9,6 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 
 export default function PlatformReviewBox() {
     const { user, loading: authLoading } = useAuth();
+    const [searchParams] = useSearchParams();
+    const boxRef = useRef(null);
     const [total, setTotal] = useState(0);
     const [averageRating, setAverageRating] = useState(0);
 
@@ -38,6 +40,27 @@ export default function PlatformReviewBox() {
     const isRegisteredMember = Boolean(
         user && ["privato", "azienda", "company", "admin"].includes(String(user.role || "").toLowerCase())
     );
+
+    useEffect(() => {
+        const wantsPlatformReview =
+            searchParams.get("recensione-piattaforma") === "1" ||
+            (typeof window !== "undefined" && window.location.hash === "#recensione-piattaforma");
+        if (wantsPlatformReview) {
+            if (isRegisteredMember) setFormOpen(true);
+            setTimeout(() => {
+                boxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }, 150);
+        }
+    }, [searchParams, isRegisteredMember]);
+
+    useEffect(() => {
+        const handleOpenPlatformForm = () => {
+            if (isRegisteredMember) setFormOpen(true);
+            boxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        };
+        window.addEventListener("open-platform-review-form", handleOpenPlatformForm);
+        return () => window.removeEventListener("open-platform-review-form", handleOpenPlatformForm);
+    }, [isRegisteredMember]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -83,7 +106,9 @@ export default function PlatformReviewBox() {
 
     return (
         <div
-            className="mt-10 sm:mt-12 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-5 sm:p-6"
+            id="recensione-piattaforma"
+            ref={boxRef}
+            className="mt-10 sm:mt-12 scroll-mt-24 rounded-2xl border border-white/10 bg-navy-700/70 backdrop-blur-xl p-5 sm:p-6"
             data-testid="hero-platform-review-box"
         >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

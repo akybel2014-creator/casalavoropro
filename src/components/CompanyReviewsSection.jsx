@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck, Star } from "lucide-react";
+import { toast } from "sonner";
+import { Link2, MessageCircle, ShieldCheck, Star } from "lucide-react";
 import { api } from "@/lib/api";
+import {
+    buildPlatformReviewPageUrl,
+    buildPlatformReviewShareWhatsAppUrl,
+} from "@/lib/serviceCategories";
 import { Stars } from "@/components/StarRating";
 import ReviewCard from "@/components/ReviewCard";
 import { Button } from "@/components/ui/button";
@@ -25,6 +30,27 @@ export default function CompanyReviewsSection({
     const [showAll, setShowAll] = useState(false);
 
     const isCompanyScoped = Boolean(aziendaId);
+    const platformReviewUrl = buildPlatformReviewPageUrl();
+    const platformWhatsAppUrl = buildPlatformReviewShareWhatsAppUrl();
+
+    const handleCopyPlatformReviewLink = async () => {
+        try {
+            await navigator.clipboard.writeText(platformReviewUrl);
+            toast.success("Link recensione CasaLavoroPRO copiato negli appunti.");
+        } catch {
+            toast.info(`Link recensione CasaLavoroPRO: ${platformReviewUrl}`);
+        }
+    };
+
+    const handleOpenPlatformReviewForm = () => {
+        const el = document.getElementById("recensione-piattaforma");
+        if (el) {
+            window.dispatchEvent(new CustomEvent("open-platform-review-form"));
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+        }
+        window.location.assign(platformReviewUrl);
+    };
 
     useEffect(() => {
         let alive = true;
@@ -89,6 +115,45 @@ export default function CompanyReviewsSection({
                             {title}
                         </h2>
                         <p className="mt-3 text-sm sm:text-base text-slate-400 leading-relaxed">{subtitle}</p>
+                        {!isCompanyScoped && (
+                            <div
+                                className="mt-4 flex flex-wrap items-center gap-2"
+                                data-testid="platform-reviews-share-bar"
+                            >
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={handleOpenPlatformReviewForm}
+                                    data-testid="platform-reviews-open-form"
+                                    className="rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold h-9 px-3.5"
+                                >
+                                    Recensisci CasaLavoroPRO
+                                </Button>
+                                <a
+                                    href={platformWhatsAppUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="platform-reviews-whatsapp-share"
+                                    title="Condividi su WhatsApp il link per recensire CasaLavoroPRO"
+                                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-700 px-3 h-9 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
+                                >
+                                    <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                    WhatsApp
+                                </a>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={handleCopyPlatformReviewLink}
+                                    data-testid="platform-reviews-copy-link"
+                                    title="Copia il link al modulo recensioni di CasaLavoroPRO"
+                                    className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs font-semibold h-9 px-3 gap-1.5"
+                                >
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    Link recensione
+                                </Button>
+                            </div>
+                        )}
                     </div>
 
                     <div
@@ -105,7 +170,7 @@ export default function CompanyReviewsSection({
                         <div>
                             <Stars value={averageRating > 0 ? Math.round(averageRating) : 0} className="h-4 w-4" />
                             <p className="mt-1 text-xs text-slate-300 flex items-center gap-1.5">
-                                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                <ShieldCheck className="h-3.5 w-3.5 text-brand shrink-0" />
                                 {total > 0 ? (
                                     <span>
                                         Su <strong className="text-white">{total}</strong>{" "}

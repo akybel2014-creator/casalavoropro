@@ -459,6 +459,14 @@ export default function RecensioneAzienda() {
                 .then(({ data }) => {
                     if (!alive) return;
                     if (data?.registered && data?.azienda?.id) {
+                        if (data?.is_self_review || data?.reason === "self_review") {
+                            setErrorState({
+                                title: copy.selfReviewTitle,
+                                body: String(data?.detail || copy.selfReviewBody),
+                            });
+                            setCompany(null);
+                            return;
+                        }
                         setCompany(data.azienda);
                     } else {
                         setErrorState({

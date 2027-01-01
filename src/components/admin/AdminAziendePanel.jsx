@@ -3131,27 +3131,21 @@ export default function AdminAziendePanel({
                                                                     Copia messaggio
                                                                 </Button>
 
-                                                                {waUrl ? (
-                                                                    <a
-                                                                        href={waUrl}
-                                                                        target="_blank"
-                                                                        rel="noopener noreferrer"
-                                                                        data-testid={`admin-azienda-whatsapp-review-${az.id}`}
-                                                                        title={`Chiedi recensione su WhatsApp a ${az.nome}`}
-                                                                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-2.5 h-8 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1"
-                                                                    >
-                                                                        <MessageCircle className="h-3.5 w-3.5 text-brand" />
-                                                                        WhatsApp
-                                                                    </a>
-                                                                ) : (
-                                                                    <span
-                                                                        title="Numero WhatsApp o telefono non presente"
-                                                                        className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-navy-800/40 px-2.5 h-8 text-xs text-slate-500 cursor-not-allowed gap-1"
-                                                                    >
-                                                                        <MessageCircle className="h-3.5 w-3.5" />
-                                                                        WhatsApp
-                                                                    </span>
-                                                                )}
+                                                                <a
+                                                                    href={waUrl}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    data-testid={`admin-azienda-whatsapp-review-${az.id}`}
+                                                                    title={
+                                                                        az.whatsapp || az.telefono
+                                                                            ? `Chiedi su WhatsApp a ${az.nome} una recensione su CasaLavoroPRO`
+                                                                            : `Apri WhatsApp generico per invitare ${az.nome} a recensire CasaLavoroPRO (numero mancante)`
+                                                                    }
+                                                                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-2.5 h-8 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1"
+                                                                >
+                                                                    <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                                                    WhatsApp
+                                                                </a>
 
                                                                 <Button
                                                                     type="button"
@@ -3159,7 +3153,7 @@ export default function AdminAziendePanel({
                                                                     variant="outline"
                                                                     onClick={() => setReviewInviteCompany(az)}
                                                                     data-testid={`admin-azienda-review-invite-${az.id}`}
-                                                                    title={`Genera link diretto recensione WhatsApp (no login) per ${az.nome}`}
+                                                                    title={`Genera link recensione da inviare a un cliente esterno di ${az.nome}`}
                                                                     className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs h-8 px-2.5 gap-1 font-semibold"
                                                                 >
                                                                     <Link2 className="h-3.5 w-3.5" />
@@ -4787,24 +4781,28 @@ export default function AdminAziendePanel({
                                                         <Copy className="h-3.5 w-3.5 text-emerald-300" />
                                                         Copia messaggio
                                                     </Button>
-                                                    {waUrl && (
-                                                        <a
-                                                            href={waUrl}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            data-testid="admin-modal-whatsapp-review"
-                                                            className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-3 h-9 text-xs font-semibold text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
-                                                        >
-                                                            <MessageCircle className="h-3.5 w-3.5 text-brand" />
-                                                            Chiedi recensione WhatsApp
-                                                        </a>
-                                                    )}
+                                                    <a
+                                                        href={waUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        data-testid="admin-modal-whatsapp-review"
+                                                        title={
+                                                            modalCompany.whatsapp || modalCompany.telefono
+                                                                ? `Chiedi su WhatsApp a ${modalCompany.nome} una recensione su CasaLavoroPRO`
+                                                                : `Apri WhatsApp generico per invitare ${modalCompany.nome} a recensire CasaLavoroPRO`
+                                                        }
+                                                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy-800 px-3 h-9 text-xs font-semibold text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
+                                                    >
+                                                        <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                                        Chiedi recensione WhatsApp
+                                                    </a>
                                                     <Button
                                                         type="button"
                                                         size="sm"
                                                         variant="outline"
                                                         onClick={() => setReviewInviteCompany(modalCompany)}
                                                         data-testid="admin-modal-review-invite"
+                                                        title={`Genera link recensione da inviare a un cliente esterno di ${modalCompany.nome}`}
                                                         className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs h-9 px-3 gap-1.5 font-semibold"
                                                     >
                                                         <Link2 className="h-3.5 w-3.5" />

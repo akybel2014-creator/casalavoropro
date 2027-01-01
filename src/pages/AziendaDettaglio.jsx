@@ -19,6 +19,8 @@ import {
     CalendarCheck,
     Moon,
     Camera,
+    Link2,
+    MessageCircle,
     MessageSquareHeart,
     Megaphone,
     ChevronLeft,
@@ -42,7 +44,11 @@ import { useLanguage } from "@/context/LanguageContext";
 import { usePreferiti } from "@/hooks/usePreferiti";
 import { PreferitaButton } from "@/components/PreferitaButton";
 import { BlurImage } from "@/components/BlurImage";
-import { hasCorsiCategorySelected } from "@/lib/serviceCategories";
+import {
+    buildCompanyClientReviewWhatsAppUrl,
+    buildCompanyReviewPageUrl,
+    hasCorsiCategorySelected,
+} from "@/lib/serviceCategories";
 import { extractCorsiFromSubcategories } from "@/components/CorsiFormazioneSelector";
 
 const FILES_BASE = "/api/files/";
@@ -81,6 +87,7 @@ export default function AziendaDettaglio() {
     const [revComment, setRevComment] = useState("");
     const [revSubmitting, setRevSubmitting] = useState(false);
     const [reviewSubmitError, setReviewSubmitError] = useState("");
+    const [ownerReviewNotice, setOwnerReviewNotice] = useState("");
     const reviewSectionRef = useRef(null);
     const reviewAuthorRef = useRef(null);
     const reviewCommentRef = useRef(null);
@@ -507,19 +514,100 @@ export default function AziendaDettaglio() {
                                     <h2 className="font-display font-bold text-white text-xl flex items-center gap-2">
                                         <MessageSquareHeart className="h-5 w-5 text-brand" /> Recensioni dei clienti
                                     </h2>
-                                    {!reviewVerifyDenied && a && !a.suspended && a.attivo !== false && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={() => setReviewFormOpen((prev) => !prev)}
-                                            data-testid="company-review-toggle-button"
-                                            className="rounded-xl border-brand/40 bg-navy/70 text-brand hover:bg-brand/15 text-xs font-semibold h-9 px-3.5"
-                                        >
-                                            {reviewFormOpen ? "Chiudi modulo" : "Lascia una recensione"}
-                                        </Button>
-                                    )}
+                                    {!reviewVerifyDenied && a && !a.suspended && a.attivo !== false && (() => {
+                                        const userEmail = String(user?.email || "").trim().toLowerCase();
+                                        const compEmail = String(a?.email || "").trim().toLowerCase();
+                                        const isCompanyOwner = Boolean(
+                                            user && (
+                                                (user.id && a.owner_id && String(user.id) === String(a.owner_id)) ||
+                                                (user.id && String(a.id) === `profilo-${user.id}`) ||
+                                                (userEmail && compEmail && userEmail === compEmail)
+                                            )
+                                        );
+                                        const companyReviewUrl = buildCompanyReviewPageUrl(a.id);
+                                        const companyWhatsAppShareUrl = buildCompanyClientReviewWhatsAppUrl(a, companyReviewUrl);
+                                        const handleCopyCompanyReviewLink = async () => {
+                                            try {
+                                                await navigator.clipboard.writeText(companyReviewUrl);
+                                            } catch {
+                                                // fallback silenzioso: il link resta visibile nel toast
+                                            }
+                                            if (isCompanyOwner) {
+                                                const msg =
+                                                    "Questo link serve per raccogliere recensioni dai clienti esterni. Invialo a un cliente e non aprirlo con il tuo account aziendale per evitare il blocco autorecensione (403).";
+                                                setOwnerReviewNotice(msg);
+                                                setReviewFormOpen(false);
+                                                toast.info("Link copiato! Invialo a un cliente esterno (non aprirlo col tuo account aziendale).");
+                                                return;
+                                            }
+                                            setOwnerReviewNotice("");
+                                            toast.success("Link recensione copiato negli appunti.");
+                                        };
+                                        return (
+                                            <div className="flex flex-wrap items-center gap-2" data-testid="company-review-actions-bar">
+                                                <a
+                                                    href={companyWhatsAppShareUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    data-testid="company-review-whatsapp-share"
+                                                    title={`Condividi su WhatsApp il link per far recensire ${a.nome} da un cliente`}
+                                                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-navy px-3 h-9 text-xs font-medium text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10 transition-colors gap-1.5"
+                                                >
+                                                    <MessageCircle className="h-3.5 w-3.5 text-brand" />
+                                                    WhatsApp
+                                                </a>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={handleCopyCompanyReviewLink}
+                                                    data-testid="company-review-copy-link"
+                                                    title={
+                                                        isCompanyOwner
+                                                            ? "Copia il link da inviare a un cliente esterno"
+                                                            : "Copia il link per recensire questa azienda"
+                                                    }
+                                                    className="rounded-xl border-brand/40 bg-brand/15 text-brand hover:bg-brand/25 hover:border-brand/60 text-xs font-semibold h-9 px-3 gap-1.5"
+                                                >
+                                                    <Link2 className="h-3.5 w-3.5" />
+                                                    Link recensione
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => {
+                                                        if (isCompanyOwner) {
+                                                            const msg =
+                                                                "Non puoi lasciare una recensione alla tua stessa azienda. Invia il link recensione o il messaggio WhatsApp a un cliente esterno.";
+                                                            setOwnerReviewNotice(msg);
+                                                            setReviewFormOpen(false);
+                                                            toast.error(msg);
+                                                            return;
+                                                        }
+                                                        setOwnerReviewNotice("");
+                                                        setReviewFormOpen((prev) => !prev);
+                                                    }}
+                                                    data-testid="company-review-toggle-button"
+                                                    className="rounded-xl border-white/15 bg-navy/70 text-slate-200 hover:border-brand/40 hover:text-brand text-xs font-semibold h-9 px-3.5"
+                                                >
+                                                    {reviewFormOpen ? "Chiudi modulo" : "Lascia una recensione"}
+                                                </Button>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
+
+                                {ownerReviewNotice && (
+                                    <div
+                                        role="alert"
+                                        data-testid="company-owner-review-link-notice"
+                                        className="mt-4 flex items-start gap-2.5 rounded-2xl border border-brand/40 bg-brand/10 px-4 py-3 text-xs sm:text-sm text-white leading-relaxed"
+                                    >
+                                        <AlertTriangle className="h-4 w-4 text-brand shrink-0 mt-0.5" />
+                                        <span>{ownerReviewNotice}</span>
+                                    </div>
+                                )}
 
                                 {reviewVerifyDenied && (
                                     <div

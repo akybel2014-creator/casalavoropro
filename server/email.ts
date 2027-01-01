@@ -319,7 +319,9 @@ export async function sendReviewRequestEmail(params: {
 }): Promise<EmailSendResult> {
   const to = String(params.to || "").trim().toLowerCase();
   const companyName = String(params.companyName || "la tua attività").trim();
-  const safeUrl = enforceCanonicalAppUrl(String(params.reviewUrl || "")) || `${CANONICAL_APP_ORIGIN}/recensione`;
+  const safeUrl =
+    enforceCanonicalAppUrl(String(params.reviewUrl || "")) ||
+    `${CANONICAL_APP_ORIGIN}/?recensione-piattaforma=1#recensione-piattaforma`;
 
   const subject = `CasaLavoroPRO - Richiesta recensione per ${companyName}`;
   const text = [

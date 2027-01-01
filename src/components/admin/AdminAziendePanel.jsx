@@ -228,7 +228,6 @@ function emptyCompanyForm() {
         verified: false,
         suspended: false,
         emergenze: false,
-        plan: "free",
         is_public: false,
         create_account: true,
         send_welcome_email: false,
@@ -910,7 +909,6 @@ export default function AdminAziendePanel({
             verified: Boolean(company.is_verified ?? company.verificato ?? company.verificata ?? company.verified),
             suspended: Boolean(company.suspended) || company.attivo === false,
             emergenze: Boolean(company.emergenze),
-            plan: company.is_premium || company.plan === "pro" || company.piano === "pro" ? "pro" : "free",
             is_public: !company.created_by_admin,
             create_account: false,
             send_welcome_email: false,
@@ -1754,10 +1752,6 @@ export default function AdminAziendePanel({
                 suspended: Boolean(formModal.suspended),
                 attivo: !Boolean(formModal.suspended),
                 emergenze: Boolean(formModal.emergenze),
-                plan: formModal.plan === "pro" ? "pro" : "free",
-                piano: formModal.plan === "pro" ? "pro" : "free",
-                is_premium: formModal.plan === "pro",
-                subscription_status: formModal.plan === "pro" ? "active" : "none",
             };
             const modalCoords = extractLatLngFromLocation(formModal.location);
             if (modalCoords && (formModal.mode === "create" || formModal.locationManual)) {
@@ -2791,7 +2785,6 @@ export default function AdminAziendePanel({
                                     const isGeocodeBusy = geocodeBusyId === az.id;
                                     const isSuspended = Boolean(az.suspended) || az.attivo === false;
                                     const isVerified = Boolean(az.is_verified ?? az.verificato ?? az.verificata ?? az.verified);
-                                    const isProPlan = Boolean(az.is_premium || az.plan === "pro" || az.piano === "pro");
                                     const hasCoords = Boolean(extractLatLngFromLocation(az.location));
                                     return (
                                         <tr
@@ -2909,22 +2902,6 @@ export default function AdminAziendePanel({
                                                     )}
 
                                                     <div className="flex flex-wrap items-center gap-1.5">
-                                                        {isProPlan ? (
-                                                            <span
-                                                                data-testid={`admin-azienda-status-pro-${az.id}`}
-                                                                className="rounded-full bg-brand/20 border border-brand/40 px-2.5 py-0.5 text-[11px] font-bold text-brand uppercase"
-                                                            >
-                                                                PRO
-                                                            </span>
-                                                        ) : (
-                                                            <span
-                                                                data-testid={`admin-azienda-status-free-${az.id}`}
-                                                                className="rounded-full bg-white/5 border border-white/15 px-2.5 py-0.5 text-[11px] font-medium text-slate-300"
-                                                            >
-                                                                Free
-                                                            </span>
-                                                        )}
-
                                                         {isSuspended ? (
                                                             <span
                                                                 data-testid={`admin-azienda-status-suspended-${az.id}`}
@@ -2992,36 +2969,6 @@ export default function AdminAziendePanel({
                                                                 <CheckCircle2 className="h-3.5 w-3.5" /> Verifica
                                                             </>
                                                         )}
-                                                    </Button>
-
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="outline"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                            handleQuickUpdate(
-                                                                az,
-                                                                {
-                                                                    plan: isProPlan ? "free" : "pro",
-                                                                    piano: isProPlan ? "free" : "pro",
-                                                                    is_premium: !isProPlan,
-                                                                    subscription_status: isProPlan ? "none" : "active",
-                                                                },
-                                                                isProPlan
-                                                                    ? `Piano PRO disattivato per "${az.nome}".`
-                                                                    : `Piano PRO attivato per "${az.nome}".`
-                                                            )
-                                                        }
-                                                        data-testid={`admin-azienda-pro-${az.id}`}
-                                                        className={`rounded-xl text-xs h-8 px-2.5 gap-1 ${
-                                                            isProPlan
-                                                                ? "border-brand/50 bg-brand/15 text-brand hover:bg-white/10 hover:text-slate-200"
-                                                                : "border-white/15 text-slate-200 hover:border-brand/50 hover:text-brand hover:bg-brand/10"
-                                                        }`}
-                                                    >
-                                                        <Star className="h-3.5 w-3.5" />
-                                                        {isProPlan ? "Disattiva PRO" : "Attiva PRO"}
                                                     </Button>
 
                                                     <Button
@@ -3932,21 +3879,6 @@ export default function AdminAziendePanel({
                                         Attiva come registrata (visibile ai match/ricerche)
                                     </label>
                                 )}
-                                <div className="flex items-center gap-2">
-                                    <Label className="text-slate-300 text-xs">Piano:</Label>
-                                    <Select
-                                        value={formModal.plan}
-                                        onValueChange={(v) => setFormModal((p) => ({ ...p, plan: v }))}
-                                    >
-                                        <SelectTrigger className="w-28 h-8 bg-navy/80 border-white/10 text-white text-xs">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent className="bg-navy-700 border-white/10 text-white">
-                                            <SelectItem value="free">Free</SelectItem>
-                                            <SelectItem value="pro">PRO</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
                             </div>
 
                             {/* Foto dei lavori svolti (Galleria portfolio) */}

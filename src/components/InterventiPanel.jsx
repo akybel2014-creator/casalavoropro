@@ -19,7 +19,7 @@ const STATO_STYLES = {
 
 const EMPTY = { titolo: "", cliente: "", indirizzo: "", data: "", importo: "", note: "", stato: "pianificato" };
 
-export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
+export function InterventiPanel({ isActive = true, onGoToProfilo }) {
     const { user } = useAuth();
     const [list, setList] = useState(null);
     const [form, setForm] = useState(EMPTY);
@@ -27,7 +27,7 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
     const [filter, setFilter] = useState("tutti");
 
     const load = useCallback(async () => {
-        if (!isPro || !user?.id || user.role !== "azienda") {
+        if (!isActive || !user?.id || user.role !== "azienda") {
             setList([]);
             return;
         }
@@ -40,7 +40,7 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
                 toast.error(formatApiError(e));
             }
         }
-    }, [isPro, user?.id, user?.role]);
+    }, [isActive, user?.id, user?.role]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -95,10 +95,10 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
         { key: "completato", label: "Completati" },
     ];
 
-    if (!isPro) {
+    if (!isActive) {
         return (
             <ProUpsell
-                testid="interventi-upsell"
+                testid="interventi-suspended"
                 title="Gestione cantieri momentaneamente sospesa"
                 desc="Verifica lo stato del tuo profilo aziendale per tornare a registrare interventi e cantieri."
                 bullets={[
@@ -106,7 +106,7 @@ export function InterventiPanel({ isPro = true, onGoToAbbonamento }) {
                     "Stati pianificato / in corso / completato",
                     "Promemoria email automatico il giorno prima",
                 ]}
-                onGoToAbbonamento={onGoToAbbonamento}
+                onGoToAbbonamento={onGoToProfilo}
             />
         );
     }

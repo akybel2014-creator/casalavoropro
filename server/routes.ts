@@ -9140,9 +9140,8 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
   const verified = rawVerifiedInput !== undefined && rawVerifiedInput !== null ? Boolean(rawVerifiedInput) : false;
   const attivo = b.attivo !== undefined ? Boolean(b.attivo) : !Boolean(b.suspended);
   const suspended = !attivo;
-  const plan =
-    String(b.plan ?? b.piano ?? (b.is_premium ? "pro" : "free")).trim().toLowerCase() === "pro" ? "pro" : "free";
-  const isPremium = plan === "pro";
+  const plan = "free";
+  const isPremium = false;
   const emergenze = Boolean(b.emergenze);
   const emergenzeWeekend = Boolean(b.emergenze_weekend);
   const emergenzeNotturno = Boolean(b.emergenze_notturno);
@@ -9510,12 +9509,12 @@ apiRouter.post("/admin/aziende", requireAdminAccess, async (req, res) => {
     verificata: verified,
     is_claimed: isClaimed,
     is_verified: verified,
-    is_premium: isPremium,
+    is_premium: false,
     verification_status: verified ? "verificata" : "pending",
     verified_at: verified ? createdAt : null,
-    plan,
-    piano: plan,
-    subscription_status: isPremium ? "active" : "none",
+    plan: "free",
+    piano: "free",
+    subscription_status: "none",
     founder50: false,
     emergenze,
     emergenze_weekend: emergenzeWeekend,
@@ -9701,19 +9700,8 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
           : normalizeJsonb(cur.foto, [], "foto");
       const nextLogoUrl = await externalizeImageDataUrlExpress(nextLogoUrlRaw, "admin", `logo/${aziendaId}`, "logo.webp");
       const nextFoto = await externalizeFotoArrayExpress(nextFotoRaw, "admin", `gallery/${aziendaId}`);
-      const nextPlan =
-        b.plan !== undefined || b.piano !== undefined
-          ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
-            ? "pro"
-            : "free"
-          : b.is_premium !== undefined
-            ? Boolean(b.is_premium)
-              ? "pro"
-              : "free"
-            : Boolean(cur.is_premium || cur.plan === "pro" || cur.piano === "pro")
-              ? "pro"
-              : "free";
-      const nextPremium = nextPlan === "pro";
+      const nextPlan = "free";
+      const nextPremium = false;
       const nextVerificationStatus = nextVerified ? "verificata" : "pending";
       const nextVerifiedAt = nextVerified ? cur.verified_at || nowIso() : null;
       const hasEmailIn = b.email !== undefined || b.email_ordinaria !== undefined;
@@ -10078,20 +10066,10 @@ const handleAdminUpdateAziendaExpress = async (req: express.Request, res: expres
     az.verification_status = nextVer ? "verificata" : "pending";
     az.verified_at = nextVer ? az.verified_at || nowIso() : null;
   }
-  if (b.plan !== undefined || b.piano !== undefined || b.is_premium !== undefined) {
-    const nextPlan =
-      b.plan !== undefined || b.piano !== undefined
-        ? String(b.plan ?? b.piano).trim().toLowerCase() === "pro"
-          ? "pro"
-          : "free"
-        : Boolean(b.is_premium)
-          ? "pro"
-          : "free";
-    az.plan = nextPlan;
-    az.piano = nextPlan;
-    az.is_premium = nextPlan === "pro";
-    az.subscription_status = nextPlan === "pro" ? "active" : "none";
-  }
+  az.plan = "free";
+  az.piano = "free";
+  az.is_premium = false;
+  az.subscription_status = "none";
   const explicitMemLoc = normalizeGeoLocationPoint(b.location, b.lat, b.lng);
   if (explicitMemLoc) az.location = explicitMemLoc;
 

@@ -124,7 +124,7 @@ function OffertaDialog({ tipiContratto, zonaDefault, offerta, onSaved }) {
     );
 }
 
-export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento }) {
+export function OfferteLavoroPanel({ azienda, isActive = true, onGoToProfilo }) {
     const [items, setItems] = useState(null);
     const [tipiContratto, setTipiContratto] = useState(["Full-time", "Part-time", "Stagionale", "Apprendistato", "A chiamata", "Tirocinio"]);
     const zonaDefault = azienda?.zone?.[0] || "";
@@ -139,10 +139,10 @@ export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento })
     };
 
     useEffect(() => {
-        if (!isPro) return;
+        if (!isActive) return;
         api.get("/offerte-lavoro/meta").then(({ data }) => setTipiContratto(data.tipi_contratto)).catch(() => {});
         load();
-    }, [isPro]);
+    }, [isActive]);
 
     const onSaved = (saved, mode) => {
         setItems((list) => {
@@ -162,10 +162,10 @@ export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento })
         }
     };
 
-    if (!isPro) {
+    if (!isActive) {
         return (
             <ProUpsell
-                testid="offerte-lavoro-upsell"
+                testid="offerte-lavoro-suspended"
                 title="Offerte di lavoro momentaneamente sospese"
                 desc="Controlla il profilo della tua azienda per pubblicare e gestire le posizioni aperte nella tua zona."
                 bullets={[
@@ -173,7 +173,7 @@ export function OfferteLavoroPanel({ azienda, isPro = true, onGoToAbbonamento })
                     "Visibili sul profilo pubblico e nella bacheca lavoro",
                     "Gestione contatti e candidature",
                 ]}
-                onGoToAbbonamento={onGoToAbbonamento}
+                onGoToAbbonamento={onGoToProfilo}
             />
         );
     }

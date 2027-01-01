@@ -3444,8 +3444,6 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     r.is_claimed !== undefined && r.is_claimed !== null ? Boolean(r.is_claimed) : hasOwner;
   const rawVerified = r.is_verified ?? r.verificato ?? r.verificata ?? r.verified;
   const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : false;
-  const isPremium = Boolean(r.is_premium || r.piano === "pro" || r.plan === "pro");
-  const plan = isPremium ? "pro" : r.plan || r.piano || "free";
   const isSuspended = Boolean(r.suspended) || r.attivo === false;
   const isActive = !isSuspended;
   const rawCats = r.categorie ?? r.categoria;
@@ -3481,12 +3479,12 @@ export function mapAziendaRow(r: any, dropOwner = false) {
     verificata: isVerified,
     is_claimed: isClaimed,
     is_verified: isVerified,
-    is_premium: isPremium,
+    is_premium: false,
     unclaimed: hasOwner ? false : !isClaimed,
     verification_status: r.verification_status || (isVerified ? "verificata" : "pending"),
-    plan,
-    piano: plan,
-    subscription_status: r.subscription_status || (plan === "pro" ? "active" : "none"),
+    plan: "free",
+    piano: "free",
+    subscription_status: "none",
     founder50: Boolean(r.founder50),
     trial_used: Boolean(r.trial_used),
     trial_ends_at:
@@ -3535,8 +3533,6 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
   const rawZones = p.zone ?? p.zona ?? p.citta ?? p.comune;
   const rawVerified = p.is_verified ?? p.verificato ?? p.verificata ?? p.verified;
   const isVerified = rawVerified !== undefined && rawVerified !== null ? Boolean(rawVerified) : false;
-  const isPremium = Boolean(p.is_premium || p.piano === "pro" || p.plan === "pro");
-  const plan = isPremium ? "pro" : p.plan || p.piano || "free";
   const isSuspended = Boolean(p.suspended) || p.attivo === false;
 
   const out: any = {
@@ -3569,12 +3565,12 @@ export function mapProfiloToAziendaFallback(p: any, dropOwner = true) {
     verificata: isVerified,
     is_claimed: true,
     is_verified: isVerified,
-    is_premium: isPremium,
+    is_premium: false,
     unclaimed: false,
     verification_status: p.verification_status || (isVerified ? "verificata" : "pending"),
-    plan,
-    piano: plan,
-    subscription_status: p.subscription_status || (plan === "pro" ? "active" : "none"),
+    plan: "free",
+    piano: "free",
+    subscription_status: "none",
     founder50: Boolean(p.founder50),
     trial_used: Boolean(p.trial_used),
     trial_ends_at:
@@ -3740,9 +3736,6 @@ export function filterAndSortAziendeCore(
     const av = Boolean(a.is_verified ?? a.verificato ?? a.verificata ?? a.verified);
     const bv = Boolean(b.is_verified ?? b.verificato ?? b.verificata ?? b.verified);
     if (av !== bv) return av ? -1 : 1;
-    const ap = Boolean(a.is_premium || a.plan === "pro" || a.piano === "pro");
-    const bp = Boolean(b.is_premium || b.plan === "pro" || b.piano === "pro");
-    if (ap !== bp) return ap ? -1 : 1;
     const ac = String(a.created_at || "");
     const bc = String(b.created_at || "");
     if (ac !== bc) return bc.localeCompare(ac);
@@ -5657,11 +5650,8 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
     const id = String(raw.id || "").trim() || newUuidOrHex();
     const isVerified = normalizeBoolean(raw.is_verified ?? raw.verificato ?? raw.verificata ?? raw.verified, false);
     const isClaimed = normalizeBoolean(raw.is_claimed, Boolean(raw.owner_id));
-    const planRaw = String(raw.plan || raw.piano || (normalizeBoolean(raw.is_premium, false) ? "pro" : "free"))
-      .trim()
-      .toLowerCase();
-    const plan = planRaw === "pro" ? "pro" : "free";
-    const isPremium = plan === "pro" && normalizeBoolean(raw.is_premium, true);
+    const plan = "free";
+    const isPremium = false;
     const rawSuspended = normalizeBoolean(raw.suspended, false);
     const isActive = raw.attivo !== undefined ? normalizeBoolean(raw.attivo, !rawSuspended) : !rawSuspended;
     const isSuspended = !isActive;
@@ -5715,9 +5705,9 @@ export function normalizeImportRow(table: AllowedImportTable, raw: Record<string
       is_verified: isVerified,
       is_premium: isPremium,
       verification_status: String(raw.verification_status || (isVerified ? "verificata" : "pending")).trim(),
-      plan,
-      piano: plan,
-      subscription_status: String(raw.subscription_status || (isPremium ? "active" : "none")).trim(),
+      plan: "free",
+      piano: "free",
+      subscription_status: "none",
       founder50: false,
       trial_used: normalizeBoolean(raw.trial_used, false),
       emergenze: normalizeBoolean(raw.emergenze, false),

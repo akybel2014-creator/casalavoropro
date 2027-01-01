@@ -1358,7 +1358,7 @@ function AnnuncioRow({ a, meta, azienda, onChange, onDelete }) {
     );
 }
 
-export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
+export function AnnunciPanel({ azienda, onGoToProfilo }) {
     const { user, loading: authLoading } = useAuth();
     const [items, setItems] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -1366,7 +1366,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
     const [prenotazioni, setPrenotazioni] = useState(null);
     const [meta, setMeta] = useState(DEFAULT_ANNUNCI_META);
     const [bulkOpen, setBulkOpen] = useState(false);
-    const isPro = !azienda?.suspended;
+    const isActive = !azienda?.suspended;
 
     const load = useCallback(async () => {
         if (authLoading) return;
@@ -1471,7 +1471,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
         }
     };
 
-    if (!isPro) {
+    if (!isActive) {
         return (
             <div className="rounded-3xl border-2 border-brand/40 bg-gradient-to-b from-brand/10 to-navy-700/70 p-8 text-center" data-testid="annunci-locked">
                 <Lock className="h-10 w-10 text-brand mx-auto" />
@@ -1479,7 +1479,7 @@ export function AnnunciPanel({ azienda, onGoToAbbonamento }) {
                 <p className="mt-2 text-sm text-slate-300 max-w-xl mx-auto">
                     Verifica lo stato del tuo profilo aziendale per pubblicare annunci di noleggio, usato e nuovo sul Marketplace.
                 </p>
-                <Button onClick={onGoToAbbonamento} data-testid="annunci-upgrade-button" className="mt-6 rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
+                <Button onClick={onGoToProfilo} data-testid="annunci-profile-button" className="mt-6 rounded-full bg-brand hover:bg-brand-dark text-white font-semibold">
                     Vai al profilo azienda
                 </Button>
             </div>

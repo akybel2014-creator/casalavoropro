@@ -425,14 +425,13 @@ export default function DashboardAzienda() {
     };
 
     const foto = mine?.foto || [];
-    const isPro = !mine?.suspended;
+    const isActive = !mine?.suspended;
     const isVerified = Boolean(mine?.is_verified ?? mine?.verificato ?? mine?.verificata ?? mine?.verified);
     const verStyle =
         VER_STYLES[mine?.verification_status] ||
         (isVerified ? VER_STYLES.verificata : VER_STYLES.pending);
-    const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "abbonamento", "preferiti", "notifiche"];
+    const KNOWN_SECTIONS = ["nuovo-intervento", "cerca-operai", "profilo", "annunci", "richieste", "preferiti", "notifiche"];
     if (section && !KNOWN_SECTIONS.includes(section)) return <Navigate to="/dashboard" replace />;
-    if (section === "abbonamento") return <Navigate to="/dashboard" replace />;
     const activeSection = section || "richieste";
     const openLeadsCount = Array.isArray(feed) ? feed.filter((r) => !r.risposto && r.stato !== "chiusa").length : 0;
     const unreadNotifCount = Array.isArray(notifiche) ? notifiche.filter((n) => !n.letto).length : 0;
@@ -552,7 +551,7 @@ export default function DashboardAzienda() {
                 <div className="pb-2">
                     {activeSection === "nuovo-intervento" && (
                         <div className="mt-6 space-y-5" data-testid="nuovo-intervento-panel">
-                            <InterventiPanel isPro={isPro} onGoToAbbonamento={() => navigate("/dashboard/profilo")} />
+                            <InterventiPanel isActive={isActive} onGoToProfilo={() => navigate("/dashboard/profilo")} />
                         </div>
                     )}
 
@@ -883,11 +882,11 @@ export default function DashboardAzienda() {
                     </div>)}
 
                     {section === "annunci" && (<div className="mt-6">
-                        <AnnunciPanel azienda={mine} onGoToAbbonamento={() => navigate("/dashboard/profilo")} />
+                        <AnnunciPanel azienda={mine} onGoToProfilo={() => navigate("/dashboard/profilo")} />
                     </div>)}
 
                     {section === "cerca-operai" && (<div className="mt-6">
-                        <OfferteLavoroPanel azienda={mine} isPro={isPro} onGoToAbbonamento={() => navigate("/dashboard/profilo")} />
+                        <OfferteLavoroPanel azienda={mine} isActive={isActive} onGoToProfilo={() => navigate("/dashboard/profilo")} />
                     </div>)}
 
                     {section === "profilo" && (<div className="mt-6">

@@ -44,7 +44,6 @@ function normalizeHomeCompany(raw) {
         logo: raw.logo_url || raw.logo || raw.avatar_url || null,
         foto: Array.isArray(raw.foto) ? raw.foto : [],
         verified: Boolean(raw.is_verified ?? raw.verificato ?? raw.verificata ?? raw.verified ?? false),
-        plan: raw.is_premium || raw.plan === "pro" || raw.piano === "pro" ? "pro" : "free",
         rating: Number(raw.rating) || 0,
         recensioni: Number(raw.recensioni_count ?? raw.recensioni ?? 0) || 0,
     };

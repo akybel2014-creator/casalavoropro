@@ -2588,10 +2588,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
         const suspended =
           b.suspended !== undefined ? Boolean(b.suspended) : b.attivo !== undefined ? !Boolean(b.attivo) : false;
         const attivo = !suspended;
-        const rawPlan = String(b.plan ?? b.piano ?? "").trim().toLowerCase();
-        const isPremium = b.is_premium !== undefined ? Boolean(b.is_premium) : rawPlan === "pro";
-        const plan = isPremium || rawPlan === "pro" ? "pro" : "free";
-        const subscriptionStatus = String(b.subscription_status || (isPremium ? "active" : "none")).trim() || (isPremium ? "active" : "none");
+        const isPremium = false;
+        const plan = "free";
+        const subscriptionStatus = "none";
         const verificationStatus = String(b.verification_status || (verified ? "verificata" : "pending")).trim() || (verified ? "verificata" : "pending");
         const verifiedAt = verified ? nowIsoCore() : null;
         const emergenze = Boolean(b.emergenze);
@@ -3020,20 +3019,9 @@ export async function onRequest(context: CloudflarePagesContext): Promise<Respon
             ? b.foto ?? b.work_photos ?? b.portfolio
             : cur.foto;
         const nextFoto = await externalizeFotoArrayEdge(rawNextFoto, `aziende/${aziendaId}/foto`, "admin");
-        const rawNextPlan = b.plan ?? b.piano;
-        const nextPremium =
-          b.is_premium !== undefined
-            ? Boolean(b.is_premium)
-            : rawNextPlan !== undefined
-              ? String(rawNextPlan).trim().toLowerCase() === "pro"
-              : Boolean(cur.is_premium) || String(cur.plan || cur.piano || "").trim().toLowerCase() === "pro";
-        const nextPlan = nextPremium || String(rawNextPlan ?? "").trim().toLowerCase() === "pro" ? "pro" : "free";
-        const nextSubscriptionStatus =
-          b.subscription_status !== undefined
-            ? String(b.subscription_status || (nextPremium ? "active" : "none")).trim()
-            : nextPremium
-              ? "active"
-              : "none";
+        const nextPremium = false;
+        const nextPlan = "free";
+        const nextSubscriptionStatus = "none";
         const hasEmailIn = b.email !== undefined || b.email_ordinaria !== undefined;
         const hasPecIn = b.pec !== undefined || b.email_pec !== undefined;
         const nextEmail = hasEmailIn

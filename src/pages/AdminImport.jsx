@@ -107,7 +107,6 @@ const JSON_SAMPLES = {
                 indirizzo: "Via Torino 45, Milano",
                 emergenze: true,
                 verificata: false,
-                piano: "free",
                 foto: [
                     { id: "f1", path: "https://images.unsplash.com/photo-1581578731548-c64645cc6952?w=800", filename: "cantiere.jpg" },
                 ],

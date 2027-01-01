@@ -115,7 +115,6 @@ export default function Hero() {
             verified: isVerif,
             is_claimed: Boolean(a?.is_claimed ?? a?.owner_id ?? true),
             is_verified: isVerif,
-            is_premium: Boolean(a?.is_premium || a?.piano === "pro" || a?.plan === "pro"),
             rating,
             recensioni,
             created_at: a?.created_at || new Date().toISOString(),

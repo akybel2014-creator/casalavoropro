@@ -492,12 +492,11 @@ export function cleanAzienda(a: AziendaDoc | Record<string, any>, dropOwner = fa
   copy.is_verified = isVerified;
   copy.verificato = isVerified;
   copy.verificata = isVerified;
-  const isPremium = Boolean(copy.is_premium || copy.plan === "pro" || copy.piano === "pro");
-  copy.is_premium = isPremium;
-  copy.plan = isPremium ? "pro" : copy.plan || copy.piano || "free";
-  copy.piano = copy.plan;
+  copy.is_premium = false;
+  copy.plan = "free";
+  copy.piano = "free";
   copy.verification_status = copy.verification_status || (isVerified ? "verificata" : "pending");
-  copy.subscription_status = copy.subscription_status || (isPremium ? "active" : "none");
+  copy.subscription_status = "none";
   const isSuspended = Boolean(copy.suspended) || copy.attivo === false;
   copy.suspended = isSuspended;
   copy.attivo = !isSuspended;

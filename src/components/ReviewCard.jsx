@@ -200,7 +200,38 @@ export default function ReviewCard({
                                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" title="Cliente verificato" />
                                 )}
                             </p>
-                            {secondaryText && (
+                            {review.is_platform_review && (
+                                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                                    <span
+                                        data-testid={`platform-review-role-badge-${review.id}`}
+                                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                                            (review.platform_role_label ||
+                                                (String(review.user_role || "").trim().toLowerCase() === "azienda" ||
+                                                String(review.user_role || "").trim().toLowerCase() === "company"
+                                                    ? "Azienda"
+                                                    : "Privato iscritto")) === "Azienda"
+                                                ? "border-brand/40 bg-brand/15 text-brand"
+                                                : "border-white/15 bg-white/5 text-slate-200"
+                                        }`}
+                                    >
+                                        {review.platform_role_label ||
+                                            (String(review.user_role || "").trim().toLowerCase() === "azienda" ||
+                                            String(review.user_role || "").trim().toLowerCase() === "company"
+                                                ? "Azienda"
+                                                : "Privato iscritto")}
+                                    </span>
+                                    {secondaryText &&
+                                        secondaryText !==
+                                            (review.platform_role_label ||
+                                                (String(review.user_role || "").trim().toLowerCase() === "azienda" ||
+                                                String(review.user_role || "").trim().toLowerCase() === "company"
+                                                    ? "Azienda"
+                                                    : "Privato iscritto")) && (
+                                            <span className="truncate">{secondaryText}</span>
+                                        )}
+                                </p>
+                            )}
+                            {!review.is_platform_review && secondaryText && (
                                 <p className="text-xs text-slate-400 truncate">
                                     {secondaryText}
                                 </p>

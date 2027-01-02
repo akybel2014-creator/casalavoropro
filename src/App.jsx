@@ -305,6 +305,7 @@ function AppRoutes() {
                 <Route path="recensione" element={<RecensioneAzienda />} />
                 <Route path="recensione/:token" element={<RecensioneAzienda />} />
                 <Route path="recensione-piattaforma" element={<RecensionePiattaforma />} />
+                <Route path="recensisci-casalavoropro" element={<RecensionePiattaforma />} />
                 <Route path="*" element={<NotFound />} />
             </Route>
             <Route path="login" element={<Login />} />

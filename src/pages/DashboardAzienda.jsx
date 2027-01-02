@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate, Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Plus, Heart, Bell } from "lucide-react";
+import { Briefcase, Building2, ShieldCheck, MapPin, Mail, Phone, Send, Check, Loader2, Siren, ImagePlus, Trash2, Camera, Truck, Megaphone, Plus, Heart, Bell, Link2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, formatApiError } from "@/lib/api";
+import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
 import { validateAndNormalizePhone } from "@/lib/phone";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -462,6 +462,37 @@ export default function DashboardAzienda() {
                         )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="dashboard-copy-platform-review-link"
+                            onClick={async () => {
+                                const url = `${getCanonicalOrigin()}/recensione-piattaforma?ruolo=azienda`;
+                                try {
+                                    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                                        await navigator.clipboard.writeText(url);
+                                    } else if (typeof document !== "undefined") {
+                                        const ta = document.createElement("textarea");
+                                        ta.value = url;
+                                        ta.setAttribute("readonly", "");
+                                        ta.style.position = "fixed";
+                                        ta.style.opacity = "0";
+                                        document.body.appendChild(ta);
+                                        ta.select();
+                                        document.execCommand("copy");
+                                        document.body.removeChild(ta);
+                                    }
+                                    toast.success("Link recensione piattaforma copiato.");
+                                } catch {
+                                    toast.error("Impossibile copiarlo automaticamente. URL: " + url);
+                                }
+                            }}
+                            className="rounded-full border-brand/40 bg-brand/10 text-brand hover:bg-brand/20 hover:text-brand text-xs font-semibold"
+                        >
+                            <Link2 className="h-3.5 w-3.5 mr-1.5" />
+                            Copia link recensione piattaforma
+                        </Button>
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${verStyle[0]}`}>
                             {verStyle[1]}
                         </span>

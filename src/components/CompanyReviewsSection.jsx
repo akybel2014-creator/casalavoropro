@@ -168,6 +168,11 @@ export default function CompanyReviewsSection({
                                             : {
                                                   ...rev,
                                                   author_meta: rev.author_meta || rev.author_label || "",
+                                                  platform_role_label:
+                                                      String(rev.user_role || "").trim().toLowerCase() === "azienda" ||
+                                                      String(rev.user_role || "").trim().toLowerCase() === "company"
+                                                          ? "Azienda"
+                                                          : "Privato iscritto",
                                                   is_platform_review: true,
                                               }
                                     }

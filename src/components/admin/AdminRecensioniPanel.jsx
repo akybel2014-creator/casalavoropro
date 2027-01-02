@@ -5,13 +5,14 @@ import {
     CheckCircle2,
     Clock,
     Globe,
+    Link2,
     Loader2,
     RefreshCw,
     Search,
     Star,
     Trash2,
 } from "lucide-react";
-import { api, formatApiError } from "@/lib/api";
+import { api, formatApiError, getCanonicalOrigin } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -185,6 +186,28 @@ export default function AdminRecensioniPanel({
         }
     };
 
+    const handleCopyCompanyPlatformReviewLink = async () => {
+        const url = `${getCanonicalOrigin()}/recensione-piattaforma?ruolo=azienda`;
+        try {
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(url);
+            } else if (typeof document !== "undefined") {
+                const ta = document.createElement("textarea");
+                ta.value = url;
+                ta.setAttribute("readonly", "");
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+            }
+            toast.success("Link recensione piattaforma copiato.");
+        } catch {
+            toast.error("Impossibile copiarlo automaticamente. URL: " + url);
+        }
+    };
+
     return (
         <div className="space-y-5" data-testid="admin-recensioni-panel">
             {/* Riepilogo contatori */}
@@ -309,6 +332,16 @@ export default function AdminRecensioniPanel({
                     <Button
                         type="button"
                         variant="outline"
+                        onClick={handleCopyCompanyPlatformReviewLink}
+                        data-testid="admin-recensioni-copy-platform-link"
+                        className="rounded-xl border-brand/40 bg-brand/10 text-brand hover:bg-brand/20 hover:text-brand"
+                    >
+                        <Link2 className="h-4 w-4 mr-1.5" />
+                        Copia link recensione piattaforma
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
                         onClick={loadReviews}
                         disabled={loading}
                         data-testid="admin-recensioni-refresh"
@@ -366,6 +399,22 @@ export default function AdminRecensioniPanel({
                                                 )}
                                                 {isCompany ? "Azienda" : "Piattaforma"}
                                             </span>
+                                            {!isCompany && (
+                                                <span
+                                                    data-testid={`admin-recensione-role-${item.id}`}
+                                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                                        String(item.user_role || "").trim().toLowerCase() === "azienda" ||
+                                                        String(item.user_role || "").trim().toLowerCase() === "company"
+                                                            ? "border-brand/40 bg-brand/15 text-brand"
+                                                            : "border-white/15 bg-white/5 text-slate-200"
+                                                    }`}
+                                                >
+                                                    {String(item.user_role || "").trim().toLowerCase() === "azienda" ||
+                                                    String(item.user_role || "").trim().toLowerCase() === "company"
+                                                        ? "Azienda"
+                                                        : "Privato iscritto"}
+                                                </span>
+                                            )}
                                             <span
                                                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
                                                     isApproved
